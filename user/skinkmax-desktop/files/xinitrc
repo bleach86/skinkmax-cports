@@ -1,0 +1,4 @@
+#!/bin/sh
+# The X session startx runs for users without a ~/.xinitrc of their own:
+# IceWM, with its taskbar, menus and background
+exec icewm-session

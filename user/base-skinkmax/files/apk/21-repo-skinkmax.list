@@ -1,3 +1,5 @@
-set -default SKINKMAX_REPO_URL=http://192.168.12.215:8090
+# Skink Max's own packages, published on GitHub Pages (skinkmax-os's
+# tools/publish.sh); tagged, so they're installed as name@skinkmax
+set -default SKINKMAX_REPO_URL=https://bleach86.github.io/skinkmax-packages
 v3 @skinkmax ${SKINKMAX_REPO_URL}/main
 v3 @skinkmax ${SKINKMAX_REPO_URL}/user

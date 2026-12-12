@@ -1,15 +1,15 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
 depends = ["linux-skinkmax", "opensbi-skinkmax", "ppp"]
 # Skink Max's name in base-files' os-release and login banner,
-# dinit-chimera's sysctl files and openssh's ssh-keygen service (below);
-# versioned, so subpackages follow (base-skinkmax-dinit replaces
-# openssh-dinit)
-replaces = ["base-files>=0", "dinit-chimera>=0", "openssh>=0"]
+# dinit-chimera's sysctl files, openssh's ssh-keygen service and shadow's
+# useradd defaults (below); versioned, so subpackages follow
+# (base-skinkmax-dinit replaces openssh-dinit)
+replaces = ["base-files>=0", "dinit-chimera>=0", "openssh>=0", "shadow>=0"]
 replaces_priority = 100
 # OpenSBI or the picture changing makes SKINKMAX.BIN again
 triggers = ["/usr/lib/opensbi/skinkmax", "/usr/lib/skinkmax"]
@@ -24,7 +24,8 @@ skip_dependencies = ["usr/lib/dinit.d/*"]
 # svc:ssh-keygen too: two providers of it conflict, and apk would leave
 # base-skinkmax-dinit (an install-if) out
 skip_providers = ["usr/lib/dinit.d/ssh-keygen"]
-# pppd reads its peers only from /etc/ppp/peers
+# pppd reads its peers only from /etc/ppp/peers, useradd its defaults
+# only from /etc/default/useradd
 options = ["etcfiles"]
 
 
@@ -71,6 +72,13 @@ def install(self):
     # /etc/sysctl.d stays the admin's
     for f in ["10-chimera.conf", "10-chimera-user.conf", "20-bpf.conf"]:
         self.install_file(self.files_path / "sysctl" / f, "usr/lib/sysctl.d")
+
+    # bash: the prompt, history and ls colours for every account, and
+    # the shell new accounts get
+    self.install_file(
+        self.files_path / "bash/skinkmax.sh", "usr/share/bash/bashrc.d"
+    )
+    self.install_file(self.files_path / "default/useradd", "etc/default")
 
     # the network: PPP to the MiSTer
     self.install_file("pppfresh", "usr/lib/skinkmax", mode=0o755)

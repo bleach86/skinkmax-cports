@@ -1,6 +1,6 @@
 pkgname = "opentyrian"
 pkgver = "2.1.20260913"
-pkgrel = 0
+pkgrel = 1
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]

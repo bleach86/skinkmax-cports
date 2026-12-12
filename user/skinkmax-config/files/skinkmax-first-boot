@@ -1,0 +1,10 @@
+# The first boot's setup (skinkmax-config --first-boot): on the console,
+# before the login prompt, and after the filesystems (the FAT partition's
+# userconf.txt and authorized_keys) and the keyboard. Nothing on any boot
+# after the first. No time limit: it waits on the person at the keyboard
+type = scripted
+command = /usr/bin/env TERM=linux /usr/bin/skinkmax-config --first-boot
+start-timeout = 0
+options = starts-on-console
+depends-on: local.target
+before: login.target

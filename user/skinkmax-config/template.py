@@ -1,9 +1,9 @@
 pkgname = "skinkmax-config"
 pkgver = "1"
-pkgrel = 0
+pkgrel = 1
 # what it runs: dialog for the menus, tput, console-setup's setupcon and
 # kbd's keymaps, shadow's useradd, usermod and passwd, dinitctl for SSH,
-# util-linux's sfdisk and hwclock, e2fsprogs' resize2fs (the
+# util-linux's sfdisk, resizepart and hwclock, e2fsprogs' resize2fs (the
 # resize2fs_once service), tzdb's zones
 depends = [
     "console-setup",
@@ -35,5 +35,8 @@ def install(self):
         name="resize2fs_once",
     )
     self.install_service(self.files_path / "resize2fs_once", enable=True)
+    # the first boot's setup, which does nothing without card/mkroot.sh's
+    # /etc/skinkmax-first-boot
+    self.install_service(self.files_path / "skinkmax-first-boot", enable=True)
     # raspi-config's, from the same commit as the script
     self.install_license(self.files_path / "LICENSE")

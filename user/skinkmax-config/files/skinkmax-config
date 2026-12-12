@@ -10,6 +10,7 @@
 #
 #   skinkmax-config                         the menus
 #   skinkmax-config nonint do_... [args]    one setting, no menus
+#   skinkmax-config --first-boot            the first boot's setup
 #
 # raspi-config is licensed under the terms of the MIT license reproduced below.
 #
@@ -132,6 +133,26 @@ do_expand_rootfs() {
       do_reboot
     fi
   fi
+}
+
+# The root's partition grown to the end of the card, and its filesystem
+# with it, now, while both are in use, as the first boot does it (no
+# reboot, as resize2fs_once needs): the table by sfdisk, the kernel's idea
+# of the partition by resizepart (BLKPG, which works on a disk in use,
+# where re-reading the table doesn't), and ext4 by resize2fs, which grows
+# it mounted. Nothing when there's less than 16 MiB to gain: a mounted
+# card image, say, is exactly as big as its partitions
+expand_rootfs_now() {
+  get_root_part
+  [ "$(get_can_expand)" -eq 0 ] || return 1
+  d=${ROOT_DEV#/dev/}
+  p=${ROOT_PART#/dev/}
+  free=$(( $(cat "/sys/block/$d/size") - $(cat "/sys/block/$d/$p/start") - $(cat "/sys/block/$d/$p/size") ))
+  [ "$free" -ge 32768 ] || return 0
+  echo ", +" | sfdisk --force --no-reread --no-tell-kernel -N "$PART_NUM" "$ROOT_DEV" > /dev/null 2>&1 || return 1
+  size=$(sfdisk --dump "$ROOT_DEV" | sed -n "s|^$ROOT_PART :.*size= *\([0-9]*\).*|\1|p")
+  resizepart "$ROOT_DEV" "$PART_NUM" "$size" &&
+  resize2fs "$ROOT_PART" > /dev/null 2>&1
 }
 
 # ---- System Options ----
@@ -383,12 +404,90 @@ nonint() {
   "$@"
 }
 
+# ---- First boot ----
+
+# The first boot's setup, on the console before the login prompt, as
+# Raspberry Pi OS's has it (userconf-pi): the root filesystem grown to
+# fill the card, the keyboard, the time zone, and the first user, an
+# administrator, its password typed twice. root has no password
+# (card/mkroot.sh): the first user runs doas. With no screen,
+# files on the FAT partition do it instead, as the Pi's boot partition
+# takes them: userconf.txt, a line "name:hash" (openssl passwd -6), makes
+# the user without asking; authorized_keys is installed as that user's.
+# Both are removed once read, the hash being on a partition any computer
+# reads. Once only: the card's build leaves FIRST_BOOT, removed at the end
+FIRST_BOOT=/etc/skinkmax-first-boot
+FAT=/boot
+
+do_first_boot() {
+  [ -e "$FIRST_BOOT" ] || return 0
+  FIRST_USER=
+  # all of the card for the root first, as Raspberry Pi OS's first boot
+  # does, without asking
+  calc_wt_size
+  dialog --infobox "Growing the root filesystem to fill the card..." 5 60
+  if ! expand_rootfs_now; then
+    dialog --msgbox "The root filesystem couldn't be grown. skinkmax-config's Expand Filesystem (Advanced Options) can try again." 20 60
+  fi
+  if [ -f "$FAT/userconf.txt" ]; then
+    LINE=$(head -n 1 "$FAT/userconf.txt" | tr -d '\r')
+    rm -f "$FAT/userconf.txt"
+    INTERACTIVE=False
+    if do_add_user "${LINE%%:*}" 0; then
+      FIRST_USER=${LINE%%:*}
+      usermod -p "${LINE#*:}" "$FIRST_USER"
+    else
+      printf "userconf.txt: no user made from '%s'\n" "${LINE%%:*}"
+    fi
+  fi
+  if [ -z "$FIRST_USER" ]; then
+    INTERACTIVE=True
+    dialog --title "Welcome to Skink Max" --msgbox "\
+Before the first login, a few settings: the keyboard's layout, the time \
+zone, and your user.\n\nYour user is the administrator: it runs commands \
+as root with doas (or sudo). root has no password of its own.\n\n\
+Everything here can be changed later in skinkmax-config." 20 60
+    do_configure_keyboard
+    do_change_timezone
+    until [ -n "$FIRST_USER" ]; do
+      NAME=$(dialog --nocancel --inputbox "Your user's name\n(lower-case letters, digits, - and _)" 20 60 3>&1 1>&2 2>&3)
+      # do_add_user's own messages and password prompt left out: these are
+      # the setup's
+      INTERACTIVE=False
+      if do_add_user "$NAME" 0; then
+        FIRST_USER=$NAME
+      else
+        dialog --msgbox "'$NAME' can't be used: it must start with a letter or _, be lower-case letters, digits, - and _, and not be taken" 20 60
+      fi
+    done
+    clear
+    printf "A password for %s, typed twice:\n" "$FIRST_USER"
+    until passwd "$FIRST_USER"; do :; done
+    clear
+  fi
+  if [ -f "$FAT/authorized_keys" ] && [ -n "$FIRST_USER" ]; then
+    HOME_DIR=$(getent passwd "$FIRST_USER" | cut -d: -f6)
+    GID=$(id -g "$FIRST_USER")
+    install -d -m 700 -o "$FIRST_USER" -g "$GID" "$HOME_DIR/.ssh"
+    # its lines as written, but for a Windows editor's carriage returns
+    tr -d '\r' < "$FAT/authorized_keys" >> "$HOME_DIR/.ssh/authorized_keys"
+    chown "$FIRST_USER:$GID" "$HOME_DIR/.ssh/authorized_keys"
+    chmod 600 "$HOME_DIR/.ssh/authorized_keys"
+    rm -f "$FAT/authorized_keys"
+  fi
+  rm -f "$FIRST_BOOT"
+}
+
 #
 # Command line options for non-interactive use
 #
 for i in $*
 do
   case $i in
+  --first-boot)
+    do_first_boot
+    exit $?
+    ;;
   --expand-rootfs)
     INTERACTIVE=False
     do_expand_rootfs

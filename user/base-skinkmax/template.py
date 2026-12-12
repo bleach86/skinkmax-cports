@@ -1,6 +1,6 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 9
+pkgrel = 10
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
@@ -16,7 +16,7 @@ triggers = ["/usr/lib/opensbi/skinkmax", "/usr/lib/skinkmax"]
 pkgdesc = "Chimera base package for Skink Max"
 # pppfresh and bootlog are ours; the boot picture is public domain
 license = "GPL-2.0-only"
-url = "https://chimera-linux.org"
+url = "https://github.com/bleach86/skinkmax-cports"
 # The services' targets are dinit-chimera's, on every system; cross builds
 # can't install it in the sysroot (it pulls in the userland) to check them
 skip_dependencies = ["usr/lib/dinit.d/*"]

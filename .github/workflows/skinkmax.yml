@@ -8,9 +8,9 @@
 # there at its template's version is skipped, and only new or bumped
 # templates (of all the branch has over Chimera's master) build; then the
 # older revisions are pruned and the index made again, signed with the
-# real key, and the clone pushed back, as one new commit with no history
-# (the packages are this branch's to make again; Pages sites are kept
-# under 1 GB).
+# real key, the README put in (.ci/skinkmax-packages-README.md), and the
+# clone pushed back, as one new commit with no history (the packages are
+# this branch's to make again; Pages sites are kept under 1 GB).
 #
 # Secrets:
 #   SKINKMAX_SIGNING_KEY  the private key of base-skinkmax's
@@ -157,9 +157,10 @@ jobs:
         env:
           PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
         run: |
+          cp .ci/skinkmax-packages-README.md pages/README.md
           cd pages
-          # the packages and index alone, not cbuild's lock files
-          git add -A -- main/riscv64 user/riscv64
+          # the packages, index and README alone, not cbuild's lock files
+          git add -A -- main/riscv64 user/riscv64 README.md
           if git diff --cached --quiet; then
             echo "Nothing new to publish"
             exit 0
@@ -172,7 +173,7 @@ jobs:
           git commit -q -F - <<EOF
           Packages from skinkmax-cports ${GITHUB_SHA::12}
 
-          ${new:-No new packages; older revisions pruned.}
+          ${new:-No new packages.}
           EOF
           mkdir -p ~/.ssh
           (umask 077 && printf '%s\n' "$PAGES_DEPLOY_KEY" > ~/.ssh/pages)

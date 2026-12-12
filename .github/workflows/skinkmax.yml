@@ -1,15 +1,24 @@
-# Skink Max's packages, built for riscv64 on each push to the skinkmax
-# branch and each pull request to it: Chimera's own build and lint
-# workflows (build.yml, lint.yml, which run for master), for this branch.
-# The packages are cross-built on x86_64, as on the builder's computer,
-# signed with a key made for the run (.ci/setup-cbuild.sh), so nothing is
-# published; skinkmax-os's tools/publish.sh does that.
+# Skink Max's packages: built for riscv64, signed and published on GitHub
+# Pages (the skinkmax-packages repository), from each push to the
+# skinkmax branch; built alone, nothing published, for a pull request.
+# Chimera's own build and lint workflows (build.yml, lint.yml, which run
+# for master), for this branch, carried on to the repository.
 #
-# Which templates: those the pushed commits change; for a pull request,
-# its commits; run by hand (workflow_dispatch), or for a new branch, all
-# of the branch's own, the commits it has over Chimera's master.
+# The packages build into a clone of skinkmax-packages, so what's already
+# there at its template's version is skipped, and only new or bumped
+# templates (of all the branch has over Chimera's master) build; then the
+# older revisions are pruned and the index made again, signed with the
+# real key, and the clone pushed back, as one new commit with no history
+# (the packages are this branch's to make again; Pages sites are kept
+# under 1 GB).
+#
+# Secrets:
+#   SKINKMAX_SIGNING_KEY  the private key of base-skinkmax's
+#                         skinkmax-packages.rsa.pub
+#   PAGES_DEPLOY_KEY      an SSH key that skinkmax-packages has as a deploy
+#                         key with write access
 
-name: Build Skink Max packages
+name: Skink Max packages
 
 on:
   push:
@@ -19,6 +28,8 @@ on:
       - 'main/**'
       - 'user/**'
       - 'src/**'
+      - '.ci/**'
+      - '.github/workflows/skinkmax.yml'
 
   pull_request:
     branches:
@@ -27,16 +38,21 @@ on:
       - 'main/**'
       - 'user/**'
       - 'src/**'
+      - '.ci/**'
+      - '.github/workflows/skinkmax.yml'
 
   workflow_dispatch:
 
+# one publish at a time, none cut short: a run after another builds on
+# what that one published
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PYTHONUNBUFFERED: 1
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+  PAGES_REPO: ${{ github.repository_owner }}/skinkmax-packages
 
 jobs:
   lint:
@@ -66,9 +82,10 @@ jobs:
       - name: Run checks and lints
         run: sh .ci/lint.sh
 
-  build:
-    name: Build packages (riscv64)
+  packages:
+    name: Build and publish packages (riscv64)
     runs-on: ubuntu-24.04
+    needs: lint
 
     steps:
       - name: Checkout
@@ -98,38 +115,66 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-skinkmax-ci-cache
 
       - name: Set up cbuild configuration
-        run: sh .ci/setup-cbuild.sh
-
-      - name: Find the commits to build
         env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # none for a pull request: a key made for the run signs it
+          SKINKMAX_SIGNING_KEY: ${{ github.event_name != 'pull_request' && secrets.SKINKMAX_SIGNING_KEY || '' }}
         run: |
-          case "$EVENT" in
-          pull_request)
-            git fetch -q --filter=tree:0 origin "$BASE"
-            range="$BASE..HEAD"
-            ;;
-          push)
-            range="$BEFORE..HEAD"
-            ;;
-          esac
-          # a new branch (no commit before) or a run by hand: every commit
-          # the branch has over Chimera's master
-          case "$range" in
-          "" | 0000000000000000000000000000000000000000..HEAD)
-            git fetch -q --filter=tree:0 https://github.com/chimera-linux/cports master
-            range="FETCH_HEAD..HEAD"
-            ;;
-          *)
-            git fetch -q --filter=tree:0 origin "${range%..HEAD}" || :
-            ;;
-          esac
-          echo "range=$range" >> "$GITHUB_ENV"
+          if [ "${{ github.event_name }}" != pull_request ] && [ -z "$SKINKMAX_SIGNING_KEY" ]; then
+            echo "SKINKMAX_SIGNING_KEY isn't set" >&2
+            exit 1
+          fi
+          sh .ci/skinkmax-setup.sh
+
+      - name: Clone the published packages
+        run: git clone -q --depth 1 "https://github.com/$PAGES_REPO.git" pages
+
+      - name: Find the branch's templates
+        run: |
+          git fetch -q --filter=tree:0 https://github.com/chimera-linux/cports master
+          echo "range=FETCH_HEAD..HEAD" >> "$GITHUB_ENV"
 
       - name: Build packages
-        run: python3.12 cbuild -W -a riscv64 -t bulk-pkg "git:$range"
+        id: build
+        continue-on-error: true
+        run: python3.12 cbuild -W -a riscv64 -t -r "$PWD/pages" bulk-pkg "git:$range"
+
+      - name: Prune and index
+        run: |
+          python3.12 cbuild -a riscv64 -r "$PWD/pages" prune-obsolete
+          python3.12 cbuild -a riscv64 -r "$PWD/pages" index
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          PAGES_DEPLOY_KEY: ${{ secrets.PAGES_DEPLOY_KEY }}
+        run: |
+          cd pages
+          # the packages and index alone, not cbuild's lock files
+          git add -A -- main/riscv64 user/riscv64
+          if git diff --cached --quiet; then
+            echo "Nothing new to publish"
+            exit 0
+          fi
+          new=$(git diff --cached --no-renames --name-only --diff-filter=A -- '*.apk' |
+            sed 's|.*/||; s|\.apk$||' | sort)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan published
+          git commit -q -F - <<EOF
+          Packages from skinkmax-cports ${GITHUB_SHA::12}
+
+          ${new:-No new packages; older revisions pruned.}
+          EOF
+          mkdir -p ~/.ssh
+          (umask 077 && printf '%s\n' "$PAGES_DEPLOY_KEY" > ~/.ssh/pages)
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/pages -o StrictHostKeyChecking=accept-new" \
+            git push -q -f "git@github.com:$PAGES_REPO.git" published:main
+
+      - name: Fail if a package didn't build
+        if: steps.build.outcome == 'failure'
+        run: |
+          echo "A package failed to build; what built is published" >&2
+          exit 1
 
       - name: Save cbuild cache
         uses: actions/cache/save@v5

@@ -45,6 +45,15 @@ echo "Setting up Skink Max kernel ${KERNVER}..."
 } > /boot/SKINKMAX.BIN.new || exit 1
 mv /boot/SKINKMAX.BIN.new /boot/SKINKMAX.BIN || exit 1
 
+# Only the kernel in SKINKMAX.BIN boots, so the others' files in /boot are
+# dead weight on the FAT partition. Their modules stay: the running
+# kernel's are needed until the reboot, and 05-prune-kernels drops them.
+for f in /boot/vmlinux-* /boot/config-* /boot/System.map-*; do
+    [ -f "$f" ] || continue
+    [ "${f#/boot/*-}" = "$KERNVER" ] && continue
+    rm -f "$f"
+done
+
 if [ -f "$PIC" ] && ! cmp -s "$PIC" /boot/SKINKMAX.PIC; then
     cp "$PIC" /boot/SKINKMAX.PIC.new && mv /boot/SKINKMAX.PIC.new /boot/SKINKMAX.PIC
 fi

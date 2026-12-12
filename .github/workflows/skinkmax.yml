@@ -1,0 +1,141 @@
+# Skink Max's packages, built for riscv64 on each push to the skinkmax
+# branch and each pull request to it: Chimera's own build and lint
+# workflows (build.yml, lint.yml, which run for master), for this branch.
+# The packages are cross-built on x86_64, as on the builder's computer,
+# signed with a key made for the run (.ci/setup-cbuild.sh), so nothing is
+# published; skinkmax-os's tools/publish.sh does that.
+#
+# Which templates: those the pushed commits change; for a pull request,
+# its commits; run by hand (workflow_dispatch), or for a new branch, all
+# of the branch's own, the commits it has over Chimera's master.
+
+name: Build Skink Max packages
+
+on:
+  push:
+    branches:
+      - skinkmax
+    paths:
+      - 'main/**'
+      - 'user/**'
+      - 'src/**'
+
+  pull_request:
+    branches:
+      - skinkmax
+    paths:
+      - 'main/**'
+      - 'user/**'
+      - 'src/**'
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: 1
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+
+jobs:
+  lint:
+    name: Lint tree and check format
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: classabbyamp/treeless-checkout-action@v1
+
+      - name: Disable apparmor
+        run: |
+          sudo sysctl kernel.apparmor_restrict_unprivileged_unconfined=0
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install apt dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends python3-pip ca-certificates openssl git bubblewrap wget
+
+      - name: Install ruff
+        run: python3 -m pip install ruff --break-system-packages
+
+      - name: Set up cbuild configuration
+        run: sh .ci/setup-cbuild.sh
+
+      - name: Run checks and lints
+        run: sh .ci/lint.sh
+
+  build:
+    name: Build packages (riscv64)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: classabbyamp/treeless-checkout-action@v1
+
+      - name: Disable apparmor
+        run: |
+          sudo sysctl kernel.apparmor_restrict_unprivileged_unconfined=0
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Install dependencies
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends python3 ca-certificates openssl git bubblewrap wget
+
+      - name: Restore cbuild cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ./cbuild_cache
+            ./sources
+          key: ${{ runner.os }}-${{ runner.arch }}-skinkmax-ci-cache-${{ github.run_id }}
+          # the latest run's, which is always saved: fetched sources and
+          # built dependencies are good whether that run passed or not
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-skinkmax-ci-cache
+
+      - name: Set up cbuild configuration
+        run: sh .ci/setup-cbuild.sh
+
+      - name: Find the commits to build
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$EVENT" in
+          pull_request)
+            git fetch -q --filter=tree:0 origin "$BASE"
+            range="$BASE..HEAD"
+            ;;
+          push)
+            range="$BEFORE..HEAD"
+            ;;
+          esac
+          # a new branch (no commit before) or a run by hand: every commit
+          # the branch has over Chimera's master
+          case "$range" in
+          "" | 0000000000000000000000000000000000000000..HEAD)
+            git fetch -q --filter=tree:0 https://github.com/chimera-linux/cports master
+            range="FETCH_HEAD..HEAD"
+            ;;
+          *)
+            git fetch -q --filter=tree:0 origin "${range%..HEAD}" || :
+            ;;
+          esac
+          echo "range=$range" >> "$GITHUB_ENV"
+
+      - name: Build packages
+        run: python3.12 cbuild -W -a riscv64 -t bulk-pkg "git:$range"
+
+      - name: Save cbuild cache
+        uses: actions/cache/save@v5
+        if: ${{ !cancelled() }}
+        with:
+          path: |
+            ./cbuild_cache
+            ./sources
+          key: ${{ runner.os }}-${{ runner.arch }}-skinkmax-ci-cache-${{ github.run_id }}

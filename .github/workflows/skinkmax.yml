@@ -136,12 +136,17 @@ jobs:
       - name: Build packages
         id: build
         continue-on-error: true
-        run: python3.12 cbuild -W -a riscv64 -t -r "$PWD/pages" bulk-pkg "git:$range"
+        # no -t: prune-obsolete and index below need the build root
+        run: python3.12 cbuild -W -a riscv64 -r "$PWD/pages" bulk-pkg "git:$range"
 
       - name: Prune and index
         run: |
           python3.12 cbuild -a riscv64 -r "$PWD/pages" prune-obsolete
-          python3.12 cbuild -a riscv64 -r "$PWD/pages" index
+          # cbuild exits 0 even when indexing fails; never publish
+          # a stale index
+          python3.12 cbuild -a riscv64 -r "$PWD/pages" index > index.log 2>&1 || { cat index.log; exit 1; }
+          cat index.log
+          if grep -q 'Indexing failed' index.log; then exit 1; fi
 
       - name: Publish
         if: github.event_name != 'pull_request'

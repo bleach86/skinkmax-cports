@@ -1,0 +1,8 @@
+Tyrian 2.1, freeware since 2004, is not in this package: its trigger
+downloads https://camanis.net/tyrian/tyrian21.zip, checks its SHA-256
+(7790d09a2a3addcd33c66ef063d5900eb81cc9c342f4807eb8356364dd1d9277) and
+unpacks it into /usr/share/games/tyrian, all but the DOS programs.
+
+If the download failed, try again with:  apk fix tyrian-data
+After removing the package, the game's files are still there; remove
+them with:  rm -r /usr/share/games/tyrian

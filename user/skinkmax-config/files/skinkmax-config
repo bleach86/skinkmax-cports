@@ -1,0 +1,514 @@
+#!/bin/sh
+# skinkmax-config: Skink Max's setup tool. It's raspi-config
+# (https://github.com/RPi-Distro/raspi-config, commit 22cea75) fitted to
+# Skink Max: its menus, its wording and its ways. Expand Filesystem grows
+# the partition now and the filesystem at the next boot, and offers to
+# reboot; Finish reboots if a change still needs it. dialog takes
+# whiptail's place, apk apt's, the time zone and keymap pickers
+# dpkg-reconfigure's, and what's the Pi's own is left out. Add User and
+# DNS Servers are ours. Run as root:
+#
+#   skinkmax-config                         the menus
+#   skinkmax-config nonint do_... [args]    one setting, no menus
+#
+# raspi-config is licensed under the terms of the MIT license reproduced below.
+#
+# Copyright (c) 2012 Alex Bradbury <asb@asbradbury.org>
+#
+# Permission is hereby granted, free of charge, to any person
+# obtaining a copy of this software and associated documentation
+# files (the "Software"), to deal in the Software without
+# restriction, including without limitation the rights to use,
+# copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following
+# conditions:
+#
+# The above copyright notice and this permission notice shall be
+# included in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+# EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+# OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+# HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+# WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+# OTHER DEALINGS IN THE SOFTWARE.
+
+INTERACTIVE="${INTERACTIVE:-True}"
+ASK_TO_REBOOT=0
+TITLE="Skink Max Software Configuration Tool (skinkmax-config)"
+
+ZONEINFO=/usr/share/zoneinfo
+KEYMAPS=/usr/share/keymaps
+KEYBOARD=/etc/default/keyboard
+RESIZE_ONCE=/etc/resize2fs_once
+
+# The user the settings are for: who ran doas (raspi-config asks who ran
+# sudo), or else the first person's account (UID 1000 up), as raspi-config
+# finds it
+USER=${DOAS_USER:-}
+if [ -z "$USER" ] || [ "$USER" = "root" ]; then
+  USER=$(cut -d: -f1,3 /etc/passwd | grep ':1[0-9][0-9][0-9]$' | head -n 1 | cut -d: -f1)
+fi
+
+calc_wt_size() {
+  # NOTE: it's tempting to redirect stderr to /dev/null, so supress error
+  # output from tput. However in this case, tput detects neither stdout or
+  # stderr is a tty and so only gives default 80, 24 values
+  WT_HEIGHT=18
+  WT_WIDTH=$(tput cols)
+
+  if [ -z "$WT_WIDTH" ] || [ "$WT_WIDTH" -lt 60 ]; then
+    WT_WIDTH=80
+  fi
+  if [ "$WT_WIDTH" -gt 178 ]; then
+    WT_WIDTH=120
+  fi
+  WT_MENU_HEIGHT=$((WT_HEIGHT - 7))
+}
+
+do_about() {
+  dialog --msgbox "\
+This tool provides a straightforward way of doing initial
+configuration of Skink Max. Although it can be run
+at any time, some of the options may have difficulties if
+you have heavily customised your installation.
+
+It is raspi-config, from the Raspberry Pi, fitted to Skink Max.
+
+$(apk info -v 2> /dev/null | grep '^skinkmax-config-')\
+" 20 70
+  return 0
+}
+
+# ---- Expand Filesystem ----
+
+# The root's partition, from the kernel's command line (root=/dev/mmcblk0p2),
+# its disk and its number
+get_root_part() {
+  ROOT_PART="$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline)"
+  ROOT_DEV="${ROOT_PART%p[0-9]*}"
+  PART_NUM="${ROOT_PART##*p}"
+}
+
+# 0 if the root's partition is the disk's last, so can grow to its end
+get_can_expand() {
+  get_root_part
+  d=${ROOT_DEV#/dev/}
+  start=$(cat "/sys/block/$d/${ROOT_PART#/dev/}/start")
+  for q in /sys/block/"$d"/"$d"p*; do
+    if [ "$(cat "$q/start")" -gt "$start" ]; then
+      echo 1
+      return
+    fi
+  done
+  echo 0
+}
+
+do_expand_rootfs() {
+  get_root_part
+  if [ "$(get_can_expand)" -ne 0 ]; then
+    dialog --msgbox "$ROOT_PART is not the last partition. Don't know how to expand" 20 60
+    return 0
+  fi
+
+  # The partition's end moved to the end of the card, its start kept. The
+  # card is in use, so the kernel goes on with the old size until the
+  # reboot
+  if ! OUT=$(echo ", +" | sfdisk --force --no-reread --no-tell-kernel -N "$PART_NUM" "$ROOT_DEV" 2>&1); then
+    [ "$INTERACTIVE" = True ] && dialog --msgbox "The partition couldn't be resized:\n\n$OUT" 20 70
+    return 1
+  fi
+  ASK_TO_REBOOT=1
+
+  # The resize2fs_once service grows the filesystem at the next boot, while
+  # it's mounted, and removes this (raspi-config's resize2fs_once)
+  : > "$RESIZE_ONCE"
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --msgbox "Root partition has been resized.\nThe filesystem will be enlarged upon the next reboot" 20 60
+    if dialog --yesno "Would you like to reboot now?" 20 60; then
+      do_reboot
+    fi
+  fi
+}
+
+# ---- System Options ----
+
+do_change_pass() {
+  if [ -z "$USER" ]; then
+    USER=root
+  fi
+  dialog --msgbox "You will now be asked to enter a new password for the $USER user" 20 60
+  clear
+  passwd "$USER" &&
+  dialog --msgbox "Password changed successfully" 20 60
+}
+
+do_add_user() {
+  if [ "$INTERACTIVE" = True ]; then
+    NEW_USER=$(dialog --inputbox "Please enter a name for the new user\n(lower-case letters, digits, - and _)" 20 60 3>&1 1>&2 2>&3) || return 0
+  else
+    NEW_USER="$1"
+  fi
+  if ! echo "$NEW_USER" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
+    [ "$INTERACTIVE" = True ] && dialog --msgbox "'$NEW_USER' is not a valid user name" 20 60
+    return 1
+  fi
+  if grep -q "^$NEW_USER:" /etc/passwd; then
+    [ "$INTERACTIVE" = True ] && dialog --msgbox "The user $NEW_USER already exists" 20 60
+    return 1
+  fi
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --yesno "Should $NEW_USER be an administrator (the wheel group, which can use doas)?" 20 60
+    ADMIN=$?
+  else
+    ADMIN=${2:-1}
+  fi
+  useradd -m "$NEW_USER" || return 1
+  # The device groups, as Raspberry Pi OS's image builder (pi-gen,
+  # stage2/01-sys-tweaks/01-run.sh) puts its first user in its own: of its
+  # list, the ones with devices on Skink Max, udev giving them the sound
+  # (and the OPL3), the framebuffer, and the keyboard, mouse and pads
+  usermod -aG audio,video,input "$NEW_USER"
+  if [ "$ADMIN" -eq 0 ]; then
+    usermod -aG wheel "$NEW_USER"
+  fi
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --msgbox "You will now be asked to enter a password for $NEW_USER" 20 60
+    clear
+    until passwd "$NEW_USER"; do :; done
+    dialog --msgbox "The user $NEW_USER has been added" 20 60
+  fi
+}
+
+get_hostname() {
+  # skip comments and empty lines, return first valid hostname with whitespace stripped
+  grep -v '^[[:space:]]*\(#\|$\)' /etc/hostname | head -n1 | xargs
+}
+
+do_hostname() {
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --msgbox "\
+Please note: RFCs mandate that a hostname's labels \
+may contain only the ASCII letters 'a' through 'z' (case-insensitive),
+the digits '0' through '9', and the hyphen.
+Hostname labels cannot begin or end with a hyphen.
+No other symbols, punctuation characters, or blank spaces are permitted.\
+" 20 70
+  fi
+  CURRENT_HOSTNAME=$(get_hostname)
+  if [ "$INTERACTIVE" = True ]; then
+    NEW_HOSTNAME=$(dialog --inputbox "Please enter a hostname" 20 60 "$CURRENT_HOSTNAME" 3>&1 1>&2 2>&3)
+    RET=$?
+  else
+    NEW_HOSTNAME="$1"
+    RET=0
+  fi
+  if [ $RET -eq 0 ]; then
+    if ! echo "$NEW_HOSTNAME" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'; then
+      [ "$INTERACTIVE" = True ] && dialog --msgbox "'$NEW_HOSTNAME' is not a valid hostname" 20 60
+      return 1
+    fi
+    echo "$NEW_HOSTNAME" > /etc/hostname
+    hostname "$NEW_HOSTNAME"
+  fi
+}
+
+# ---- Interface Options ----
+
+# sshd is enabled by its link among the boot service's, which dinitctl
+# enable makes, as raspi-config asks systemctl is-enabled
+get_ssh() {
+  if [ -e /etc/dinit.d/boot.d/sshd ]; then
+    echo 0
+  else
+    echo 1
+  fi
+}
+
+do_ssh() {
+  if [ "$INTERACTIVE" = True ]; then
+    DEFAULT=--defaultno
+    if [ "$(get_ssh)" -eq 0 ]; then
+      DEFAULT=
+    fi
+    dialog $DEFAULT --yesno \
+      "Would you like the SSH server to be enabled?\n\nCaution: Default and weak passwords are a security risk when SSH is enabled!" \
+      20 60
+    RET=$?
+  else
+    RET=$1
+  fi
+  # Enabled and started, or disabled and stopped, as raspi-config's
+  # systemctl enable and start, or disable and stop: the server stops
+  # taking connections; those open stay open
+  if [ "$RET" -eq 0 ]; then
+    if [ "$(get_ssh)" -ne 0 ]; then
+      dinitctl --quiet enable sshd || return 1
+    fi
+    STATUS=enabled
+  elif [ "$RET" -eq 1 ]; then
+    if [ "$(get_ssh)" -eq 0 ]; then
+      dinitctl --quiet disable sshd || return 1
+    fi
+    STATUS=disabled
+  else
+    return "$RET"
+  fi
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --msgbox "The SSH server is $STATUS" 20 60
+  fi
+}
+
+# ---- Localisation Options ----
+
+do_change_timezone() {
+  if [ "$INTERACTIVE" = True ]; then
+    # As tzdata's own: the geographic area, then the city. The zones are
+    # zone1970.tab's third column
+    CURRENT=$(readlink /etc/localtime 2> /dev/null)
+    CURRENT=${CURRENT#"$ZONEINFO"/}
+    AREA=$(dialog --default-item "${CURRENT%%/*}" --menu "Geographic area:" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+      $(grep -v '^#' "$ZONEINFO/zone1970.tab" | cut -f3 | sed 's|/.*| .|' | sort -u) \
+      UTC . \
+      3>&1 1>&2 2>&3) || return 0
+    if [ "$AREA" = UTC ]; then
+      TIMEZONE=UTC
+    else
+      CITY=$(dialog --default-item "${CURRENT#*/}" --menu "Time zone:" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+        $(grep -v '^#' "$ZONEINFO/zone1970.tab" | cut -f3 | grep "^$AREA/" | sed "s|^$AREA/||; s|\$| .|" | sort) \
+        3>&1 1>&2 2>&3) || return 0
+      TIMEZONE="$AREA/$CITY"
+    fi
+  else
+    TIMEZONE="$1"
+  fi
+  if [ ! -f "$ZONEINFO/$TIMEZONE" ]; then
+    return 1;
+  fi
+  ln -sf "$ZONEINFO/$TIMEZONE" /etc/localtime
+  # The hardware clock is local time (MiSTer's), so the system's time is
+  # read from it again in the new zone
+  hwclock --localtime --hctosys
+  if [ "$INTERACTIVE" = True ]; then
+    dialog --msgbox "The time zone is $TIMEZONE.\n\nThe time is now $(date)" 20 60
+  fi
+}
+
+do_configure_keyboard() {
+  if [ "$INTERACTIVE" = True ]; then
+    CURRENT=$( [ -r "$KEYBOARD" ] && . "$KEYBOARD"; echo "${KMAP:-us}")
+    # kbd's PC keymaps, each with its layout (.../i386/qwerty/us.map.gz is
+    # "us qwerty"), listed by one sed: a program for each of the 200 takes
+    # seconds here
+    KEYMAP=$(dialog --default-item "$CURRENT" --menu "Keyboard layout:" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+      $(find "$KEYMAPS/i386" -name '*.map*' ! -path '*/include/*' |
+        sed 's|.*/\([^/]*\)/\([^/]*\)\.map.*|\2 \1|' | sort) \
+      3>&1 1>&2 2>&3) || return 0
+  else
+    KEYMAP="$1"
+  fi
+  if ! find "$KEYMAPS" -name "$KEYMAP.map*" | grep -q .; then
+    return 1
+  fi
+  # KMAP= in console-setup's keyboard file (keyboard(5)), which setupcon
+  # loads, at boot from dinit's early-keyboard, and now, as raspi-config
+  # runs it. The keymap is the kernel's, for every console
+  if grep -q '^KMAP=' "$KEYBOARD"; then
+    sed -i "s|^KMAP=.*|KMAP=$KEYMAP|" "$KEYBOARD"
+  else
+    echo "KMAP=$KEYMAP" >> "$KEYBOARD"
+  fi
+  setsid sh -c 'exec setupcon -k --force <> /dev/tty1 >&0 2>&1'
+}
+
+# ---- Advanced Options ----
+
+get_dns() {
+  sed -n 's/^nameserver[[:space:]]*//p' /etc/resolv.conf 2> /dev/null | xargs
+}
+
+do_dns() {
+  if [ "$INTERACTIVE" = True ]; then
+    SERVERS=$(dialog --inputbox "Please enter the addresses of the DNS servers, separated by spaces\n(your router's, or 1.1.1.1, say)" 20 60 "$(get_dns)" 3>&1 1>&2 2>&3) || return 0
+  else
+    SERVERS="$*"
+  fi
+  [ -n "$SERVERS" ] || return 1
+  for S in $SERVERS; do
+    if ! echo "$S" | grep -Eq '^[0-9a-fA-F.:]+$'; then
+      [ "$INTERACTIVE" = True ] && dialog --msgbox "'$S' is not an address" 20 60
+      return 1
+    fi
+  done
+  {
+    echo "# Where names are looked up (resolv.conf(5)), set by skinkmax-config."
+    echo "# The MiSTer's PPP gives none."
+    for S in $SERVERS; do echo "nameserver $S"; done
+  } > /etc/resolv.conf
+}
+
+# ---- Update ----
+
+do_update() {
+  clear
+  apk update &&
+  apk upgrade &&
+  printf "Sleeping 5 seconds before reloading skinkmax-config\n" &&
+  sleep 5 &&
+  exec skinkmax-config
+}
+
+# ---- Finish ----
+
+do_reboot() {
+  clear
+  sync
+  reboot
+  exit 0
+}
+
+do_finish() {
+  if [ $ASK_TO_REBOOT -eq 1 ]; then
+    dialog --infobox "Rebooting to finish the changes..." 5 50
+    do_reboot
+  fi
+  clear
+  exit 0
+}
+
+nonint() {
+  "$@"
+}
+
+#
+# Command line options for non-interactive use
+#
+for i in $*
+do
+  case $i in
+  --expand-rootfs)
+    INTERACTIVE=False
+    do_expand_rootfs
+    printf "Please reboot\n"
+    exit 0
+    ;;
+  nonint)
+    INTERACTIVE=False
+    "$@"
+    exit $?
+    ;;
+  *)
+    # unknown option
+    ;;
+  esac
+done
+
+# Everything else needs to be run as root
+if [ $(id -u) -ne 0 ]; then
+  printf "Script must be run as root. Try 'doas skinkmax-config'\n"
+  exit 1
+fi
+
+do_system_menu() {
+  FUN=$(dialog --title "$TITLE" --cancel-button Back --ok-button Select --menu "System Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+    "S1 Password" "Change password for the '${USER:-root}' user" \
+    "S2 Add User" "Add a user, an administrator or not" \
+    "S3 Hostname" "Set name for this computer on a network" \
+    3>&1 1>&2 2>&3)
+  RET=$?
+  if [ $RET -eq 1 ]; then
+    return 0
+  elif [ $RET -eq 0 ]; then
+    case "$FUN" in
+      S1\ *) do_change_pass ;;
+      S2\ *) do_add_user ;;
+      S3\ *) do_hostname ;;
+      *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
+    esac || dialog --msgbox "There was an error running option $FUN" 20 60
+  fi
+}
+
+do_interface_menu() {
+  FUN=$(dialog --title "$TITLE" --cancel-button Back --ok-button Select --menu "Interfacing Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+    "I1 SSH" "Enable/disable remote command line access using SSH" \
+    3>&1 1>&2 2>&3)
+  RET=$?
+  if [ $RET -eq 1 ]; then
+    return 0
+  elif [ $RET -eq 0 ]; then
+    case "$FUN" in
+      I1\ *) do_ssh ;;
+      *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
+    esac || dialog --msgbox "There was an error running option $FUN" 20 60
+  fi
+}
+
+do_internationalisation_menu() {
+  FUN=$(dialog --title "$TITLE" --cancel-button Back --ok-button Select --menu "Localisation Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+    "L1 Timezone" "Configure time zone" \
+    "L2 Keyboard" "Set keyboard layout to match your keyboard" \
+    3>&1 1>&2 2>&3)
+  RET=$?
+  if [ $RET -eq 1 ]; then
+    return 0
+  elif [ $RET -eq 0 ]; then
+    case "$FUN" in
+      L1\ *) do_change_timezone ;;
+      L2\ *) do_configure_keyboard ;;
+      *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
+    esac || dialog --msgbox "There was an error running option $FUN" 20 60
+  fi
+}
+
+do_advanced_menu() {
+  FUN=$(dialog --title "$TITLE" --cancel-button Back --ok-button Select --menu "Advanced Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+    "A1 Expand Filesystem" "Ensures that all of the SD card is available" \
+    "A2 DNS Servers" "Set the servers names are looked up at" \
+    3>&1 1>&2 2>&3)
+  RET=$?
+  if [ $RET -eq 1 ]; then
+    return 0
+  elif [ $RET -eq 0 ]; then
+    case "$FUN" in
+      A1\ *) do_expand_rootfs ;;
+      A2\ *) do_dns ;;
+      *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
+    esac || dialog --msgbox "There was an error running option $FUN" 20 60
+  fi
+}
+
+#
+# Interactive use loop
+#
+if [ "$INTERACTIVE" = True ]; then
+  calc_wt_size
+  while true; do
+    FUN=$(dialog --title "$TITLE" --cancel-button Finish --ok-button Select --menu "Setup Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+      "1 System Options" "Configure system settings" \
+      "2 Interface Options" "Configure connections to peripherals" \
+      "3 Localisation Options" "Configure time zone and keyboard" \
+      "4 Advanced Options" "Configure advanced settings" \
+      "5 Update" "Update the system's packages" \
+      "6 About skinkmax-config" "Information about this configuration tool" \
+      3>&1 1>&2 2>&3)
+    RET=$?
+    if [ $RET -eq 1 ]; then
+      do_finish
+    elif [ $RET -eq 0 ]; then
+      case "$FUN" in
+        1\ *) do_system_menu ;;
+        2\ *) do_interface_menu ;;
+        3\ *) do_internationalisation_menu ;;
+        4\ *) do_advanced_menu ;;
+        5\ *) do_update ;;
+        6\ *) do_about ;;
+        *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
+      esac || dialog --msgbox "There was an error running option $FUN" 20 60
+    else
+      exit 1
+    fi
+  done
+fi

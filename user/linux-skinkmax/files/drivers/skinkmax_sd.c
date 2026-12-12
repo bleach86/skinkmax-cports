@@ -44,6 +44,9 @@
 #define CSMODE_OFF	3
 #define RX_EMPTY	BIT(31)
 
+/* The controller's clock in a half SCK period, at least: SCK is clk / 6 at most */
+#define HALF_MIN	3
+
 /* The card engine */
 #define ECMD		0x80
 #define EBLKLEN		0x88
@@ -162,7 +165,7 @@ static u64 wait_for(struct skinkmax_sd *host, bool ready, unsigned int ms)
 /* Bytes of SCK in ms milliseconds, for the engine's timeout */
 static u64 bytes_in(struct skinkmax_sd *host, unsigned int ms)
 {
-	u64 clock = host->clock ? host->clock : host->rate / 4;
+	u64 clock = host->clock ? host->clock : host->rate / (2 * HALF_MIN);
 
 	return min_t(u64, clock / 8 * ms / 1000 + 1, U32_MAX);
 }
@@ -405,7 +408,7 @@ static void skinkmax_sd_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	if (ios->clock && ios->clock != host->clock) {
 		unsigned long div = DIV_ROUND_UP(host->rate / 2, ios->clock);
 
-		div = clamp(div, 2ul, 4096ul) - 1;
+		div = clamp(div, (unsigned long)HALF_MIN, 4096ul) - 1;
 		writel(div, host->base + SCKDIV);
 		host->clock = host->rate / (2 * (div + 1));
 		mmc->actual_clock = host->clock;
@@ -480,7 +483,8 @@ static int skinkmax_sd_probe(struct platform_device *pdev)
 	mmc->caps = MMC_CAP_SPI;
 	mmc->ocr_avail = MMC_VDD_32_33 | MMC_VDD_33_34;
 	mmc->f_min = 400000;
-	mmc->f_max = host->rate / 4;
+	/* Rounded up, so asking for it gets it, not the next one down */
+	mmc->f_max = DIV_ROUND_UP(host->rate, 2 * HALF_MIN);
 	mmc->max_blk_size = 512;
 	mmc->max_blk_count = BLOCKS_AT_ONCE;
 	mmc->max_req_size = BLOCKS_AT_ONCE * 512;

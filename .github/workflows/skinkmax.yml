@@ -133,10 +133,14 @@ jobs:
           git fetch -q --filter=tree:0 https://github.com/chimera-linux/cports master
           echo "range=FETCH_HEAD..HEAD" >> "$GITHUB_ENV"
 
+      # a lasting build root (./bldroot), not bulk-pkg's temporary one (-t):
+      # prune-obsolete and index below need it
+      - name: Set up the build root
+        run: python3.12 cbuild binary-bootstrap
+
       - name: Build packages
         id: build
         continue-on-error: true
-        # no -t: prune-obsolete and index below need the build root
         run: python3.12 cbuild -W -a riscv64 -r "$PWD/pages" bulk-pkg "git:$range"
 
       - name: Prune and index

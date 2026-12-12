@@ -1,3 +1,9 @@
 # Skink Max's OPL3 (skinkmax_opl3), raw register access, for group audio as
 # udev's own rules give ALSA's devices
 KERNEL=="opl3", GROUP="audio", MODE="0660"
+
+# Virtual terminals 7 to 63, which no login uses (the gettys are on 1 to
+# 6), for group video in place of tty: so a game started from X or SSH
+# can take a free one to show itself on. The video group already has the
+# screen, and the input group every keyboard, so nothing more is opened up
+SUBSYSTEM=="tty", KERNEL=="tty[7-9]|tty[1-5][0-9]|tty6[0-3]", GROUP="video", MODE="0660"

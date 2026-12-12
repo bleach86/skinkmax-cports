@@ -3,7 +3,7 @@
 # put the kernel behind; based on main/opensbi
 pkgname = "opensbi-skinkmax"
 pkgver = "1.9"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = [

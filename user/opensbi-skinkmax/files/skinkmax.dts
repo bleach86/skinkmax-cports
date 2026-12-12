@@ -29,10 +29,14 @@
 			status = "okay";
 			riscv,isa-base = "rv64i";
 			// sstc: Linux sets its own timer (stimecmp), and
-			// OpenSBI turns it on for supervisor mode (menvcfg.STCE)
+			// OpenSBI turns it on for supervisor mode (menvcfg.STCE).
+			// zbb, zbc, zbkb, zbkc, zknd, zkne: what OpenSSL uses
+			// for AES-GCM and SHA-2, found through hwprobe; Linux
+			// uses zbc for CRC32c and zbb for its string functions
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
-					       "sstc", "zicbom", "zicntr", "zicsr",
-					       "zifencei";
+					       "sstc", "zbb", "zbc", "zbkb", "zbkc",
+					       "zicbom", "zicntr", "zicsr", "zifencei",
+					       "zknd", "zkne";
 			// Zicbom's block, the data cache's line: what the
 			// kernel cleans and invalidates around DMA
 			riscv,cbom-block-size = <64>;

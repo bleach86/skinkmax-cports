@@ -28,8 +28,11 @@
 			compatible = "spinalhdl,vexiiriscv", "riscv";
 			status = "okay";
 			riscv,isa-base = "rv64i";
+			// sstc: Linux sets its own timer (stimecmp), and
+			// OpenSBI turns it on for supervisor mode (menvcfg.STCE)
 			riscv,isa-extensions = "i", "m", "a", "f", "d", "c",
-					       "zicbom", "zicntr", "zicsr", "zifencei";
+					       "sstc", "zicbom", "zicntr", "zicsr",
+					       "zifencei";
 			// Zicbom's block, the data cache's line: what the
 			// kernel cleans and invalidates around DMA
 			riscv,cbom-block-size = <64>;
@@ -43,11 +46,12 @@
 		};
 	};
 
-	// The DDR3 window, less its last 64K: the bring-up log
+	// The DDR3 window, 456 MB from DDR3 0x23800000 to its end
+	// (rtl/skinkmax_ddr.sv), less its last 64K: the bring-up log
 	// (rtl/skinkmax_io.sv), which the ARM side reads
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x0fff0000>;
+		reg = <0x0 0x80000000 0x0 0x1c7f0000>;
 	};
 
 	// The SPI controller's shifter's clock, which it divides for SCK

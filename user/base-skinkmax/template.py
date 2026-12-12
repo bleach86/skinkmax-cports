@@ -1,6 +1,6 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 3
+pkgrel = 5
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
@@ -66,6 +66,7 @@ def install(self):
         self.files_path / "71-skinkmax.rules", "usr/lib/udev/rules.d"
     )
     self.install_file(self.files_path / "hwclock", "usr/share/skinkmax")
+    self.install_file(self.files_path / "resolv.conf", "usr/share/skinkmax")
     self.install_tmpfiles(self.files_path / "skinkmax.conf", name="skinkmax")
     # dinit-chimera's sysctl files in its place, but for the keys of what
     # the kernel doesn't have (perf events, kexec, BPF), made optional:
@@ -84,6 +85,14 @@ def install(self):
     self.install_file("pppfresh", "usr/lib/skinkmax", mode=0o755)
     self.install_file(self.files_path / "mister", "etc/ppp/peers")
     self.install_service(self.files_path / "pppd", enable=True)
+    # its users ended before it at shutdown
+    self.install_file(
+        self.files_path / "ppp-hangup.sh",
+        "usr/lib/skinkmax",
+        name="ppp-hangup",
+        mode=0o755,
+    )
+    self.install_service(self.files_path / "ppp-hangup", enable=True)
 
     # sshd's host key: ed25519 alone, in place of openssh's service
     self.install_file(

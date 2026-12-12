@@ -1,0 +1,12 @@
+Abuse's sound effects and music, Bobby Prince's, are not in this package:
+its trigger downloads
+http://abuse.zoy.org/raw-attachment/wiki/download/abuse-0.8.tar.gz,
+checks its SHA-256
+(0104db5fd2695c9518583783f7aaa7e5c0355e27c5a803840a05aef97f9d3488) and
+unpacks the sound effects and music into /usr/share/games/abuse/sfx and
+/usr/share/games/abuse/music.
+
+If the download failed, try again with:  apk fix abuse-sfx
+After removing the package, the files are still there; remove them with:
+  rm -r /usr/share/games/abuse/sfx /usr/share/games/abuse/music \
+    /usr/share/games/abuse/abuse-0.8.tar.gz.sha256

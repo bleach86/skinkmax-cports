@@ -50,11 +50,11 @@
 		reg = <0x0 0x80000000 0x0 0x0fff0000>;
 	};
 
-	// The CPU's clock, which the SPI controller divides
-	clk_sys: clock-70000000 {
+	// The SPI controller's shifter's clock, which it divides for SCK
+	clk_sd: clock-140000000 {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <70000000>;
+		clock-frequency = <140000000>;
 	};
 
 	// The devices. Those that move data by DMA (the card and the sound,
@@ -89,9 +89,8 @@
 			compatible = "skinkmax,sd";
 			reg = <0x0 0x10002000 0x0 0x800>;
 			interrupts-extended = <&plic 2>;
-			clocks = <&clk_sys>;
-			// 70 MHz / 4, the fastest the controller runs
-			max-frequency = <17500000>;
+			// SCK up to 140 MHz / 6, 23.3 MHz (skinkmax_sd.c's HALF_MIN)
+			clocks = <&clk_sd>;
 			broken-cd;
 			disable-wp;
 		};

@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 1
+pkgrel = 2
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom at its 2.1.0 release's commit, for the files fbDOOM lacks
 _choco = "d61a8018fd43137342a587b6e05a487e8c3a566b"

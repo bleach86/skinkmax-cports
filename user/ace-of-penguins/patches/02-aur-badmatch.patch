@@ -1,0 +1,17 @@
+From AUR's ace-of-penguins (badmatch.patch): don't copy the 1x1
+picture at the window's corner, which ends in a BadMatch error on some
+servers
+
+diff --git a/lib/table.c b/lib/table.c
+index befe696..1b0022f 100644
+--- a/lib/table.c
++++ b/lib/table.c
+@@ -216,7 +216,7 @@ put_picture(Picture *picture, int dx, int dy,
+   printf("copy clip: x=%3d y=%3d w=%3d h=%3d (ex=%d ey=%d ew=%d eh=%d)\n",
+ 	 dx+x, dy+y, w, h, ex, ey, ew, eh);
+ #endif
+-  if (w>0 && h>0)
++  if (w>0 && h>0 && !(w == 1 && h == 1 && (dx+x) == 0 && (dy+y) == 0))
+   {
+ #if TRACE_PICTURES
+     printf("copy aft: x=%3d y=%3d w=%3d h=%3d\n", dx+x, dy+y, w, h);

@@ -1,0 +1,18 @@
+make-imglib and text2c run during the build, so they're built for the
+build machine: with its flags (cbuild's BUILD_CFLAGS and so on), not the
+target's, as configure already takes BUILD_CC for them
+
+diff --git a/lib/Makefile.am b/lib/Makefile.am
+index e93f8bd..f3bb41e 100644
+--- a/lib/Makefile.am
++++ b/lib/Makefile.am
+@@ -24,7 +24,7 @@ images.c : make-imglib Makefile images.in
+ 	./make-imglib -n cards -i $(srcdir)/png -d images.d $(srcdir)/images.in images.c
+ 
+ make-imglib : make-imglib.c
+-	$(BUILD_CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) $(srcdir)/make-imglib.c -o make-imglib -lpng -lz
++	$(BUILD_CC) $(BUILD_CFLAGS) $(BUILD_CPPFLAGS) $(BUILD_LDFLAGS) $(srcdir)/make-imglib.c -o make-imglib -lpng -lz
+ 
+ text2c : text2c.c
+-	$(BUILD_CC) $(CFLAGS) $(CPPFLAGS) $(LDFLAGS) $(srcdir)/text2c.c -o text2c -lpng -lz
++	$(BUILD_CC) $(BUILD_CFLAGS) $(BUILD_CPPFLAGS) $(BUILD_LDFLAGS) $(srcdir)/text2c.c -o text2c -lpng -lz

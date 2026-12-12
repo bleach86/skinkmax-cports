@@ -1,0 +1,16 @@
+table.c includes X11/xpm.h but calls nothing of libXpm's (nor is it
+linked), and libxpm-devel brings libSM, util-linux and chimerautils into
+the cross sysroot, which clash with cbuild's provider there
+
+diff --git a/lib/table.c b/lib/table.c
+index 6985296..b21619d 100644
+--- a/lib/table.c
++++ b/lib/table.c
+@@ -24,7 +24,6 @@
+ #include <X11/Xutil.h>
+ #include <X11/keysym.h>
+ #include <X11/Xatom.h>
+-#include <X11/xpm.h>
+ 
+ #include "xwin.h"
+ 

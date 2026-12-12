@@ -1,0 +1,76 @@
+# Skink Max's kernel: the long-term 6.18 release with our drivers
+# (files/drivers, each beside its kind in the tree) and patches, every
+# driver built in; based on main/linux-lts
+pkgname = "linux-skinkmax"
+pkgver = "6.18.67"
+pkgrel = 3
+archs = ["riscv64"]
+build_style = "linux_kernel"
+configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]
+make_dir = "build"
+make_install_env = {"ZSTD_CLEVEL": "9"}
+hostmakedepends = ["base-kernel-devel"]
+depends = ["base-kernel"]
+provides = ["linux"]
+pkgdesc = f"Linux kernel {pkgver[0 : pkgver.rfind('.')]}.x for Skink Max"
+license = "GPL-2.0-only"
+url = "https://kernel.org"
+source = f"https://cdn.kernel.org/pub/linux/kernel/v{pkgver[0]}.x/linux-{pkgver}.tar.xz"
+sha256 = "5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c"
+# no meaningful checking to be done
+options = [
+    "!ci",
+    "!check",
+    "!debug",
+    "!strip",
+    "!scanrundeps",
+    "!scanshlibs",
+    "!lto",
+    "textrels",
+    "execstack",
+    "foreignelf",  # vdso32
+]
+
+if self.current_target == "custom:generate-configs":
+    hostmakedepends += ["llvm-clang-cross", "ncurses-devel"]
+
+# Our drivers: the file, its directory in the tree, its Kconfig symbol
+_drivers = [
+    ("skinkmax_sd", "drivers/mmc/host", "MMC_SKINKMAX"),
+    ("skinkmax_input", "drivers/input/misc", "INPUT_SKINKMAX"),
+    ("skinkmax_sound", "sound/drivers", "SND_SKINKMAX"),
+    ("skinkmax_opl3", "sound/drivers", "SND_SKINKMAX_OPL3"),
+    ("skinkmax_rng", "drivers/char/hw_random", "HW_RANDOM_SKINKMAX"),
+    ("skinkmax_fb", "drivers/video/fbdev", "FB_SKINKMAX"),
+]
+
+
+def post_patch(self):
+    for drv, ddir, sym in _drivers:
+        self.cp(self.files_path / "drivers" / f"{drv}.c", ddir)
+        with open(self.files_path / "drivers" / f"Kconfig.{drv}") as kc:
+            with open(self.cwd / ddir / "Kconfig", "a") as f:
+                f.write(kc.read())
+        with open(self.cwd / ddir / "Makefile", "a") as f:
+            f.write(f"obj-$(CONFIG_{sym}) += {drv}.o\n")
+
+
+def post_install(self):
+    # no modules to build against, so no headers tree (Chimera's kernels
+    # put it in their -devel package)
+    self.uninstall("usr/src")
+    for b in (self.destdir / "usr/lib/modules").glob("*/build"):
+        self.rm(b)
+
+
+@split("dbg", self.build_dbg)
+def _(self):
+    self.options = [
+        "!scanrundeps",
+        "!strip",
+        "!scanshlibs",
+        "foreignelf",
+        "execstack",
+        "textrels",
+    ]
+    return ["usr/lib/debug", "usr/lib/modules/*/apk-dist/boot/System.map-*"]

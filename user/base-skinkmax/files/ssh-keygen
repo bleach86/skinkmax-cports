@@ -1,0 +1,9 @@
+# Skink Max: openssh's service, which base-skinkmax replaces: sshd's
+# ed25519 host key, if it's missing, and no other. ssh-keygen -A makes
+# RSA 3072 and ECDSA keys too, and RSA alone takes minutes at 70 MHz, past
+# dinit's start timeout, which fails sshd at a card's first boot. sshd
+# leaves out the host keys that aren't there. (The old base's OpenSSH,
+# built without OpenSSL, could make only this one.)
+type = scripted
+command = /usr/lib/skinkmax/ssh-hostkey
+depends-on: local.target

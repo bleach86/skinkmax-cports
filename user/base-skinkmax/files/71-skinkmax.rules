@@ -1,0 +1,3 @@
+# Skink Max's OPL3 (skinkmax_opl3), raw register access, for group audio as
+# udev's own rules give ALSA's devices
+KERNEL=="opl3", GROUP="audio", MODE="0660"

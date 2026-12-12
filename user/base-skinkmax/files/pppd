@@ -1,0 +1,9 @@
+# The network: pppd, to the MiSTer's own pppd over the serial port, once
+# its OSD's UART menu is at PPP (/etc/ppp/peers/mister). It tries again
+# until it's connected. Started again if it ends (smooth-recovery),
+# without stopping what needs the network
+type = process
+command = /usr/bin/pppd call mister nodetach
+smooth-recovery = true
+depends-on: pre-network.target
+before: network.target

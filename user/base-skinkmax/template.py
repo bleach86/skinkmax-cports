@@ -1,0 +1,113 @@
+pkgname = "base-skinkmax"
+pkgver = "0.1"
+pkgrel = 2
+archs = ["riscv64"]
+hostmakedepends = ["python-pillow"]
+makedepends = ["linux-headers"]
+depends = ["linux-skinkmax", "opensbi-skinkmax", "ppp"]
+# Skink Max's name in base-files' os-release and login banner,
+# dinit-chimera's sysctl files and openssh's ssh-keygen service (below);
+# versioned, so subpackages follow (base-skinkmax-dinit replaces
+# openssh-dinit)
+replaces = ["base-files>=0", "dinit-chimera>=0", "openssh>=0"]
+replaces_priority = 100
+# OpenSBI or the picture changing makes SKINKMAX.BIN again
+triggers = ["/usr/lib/opensbi/skinkmax", "/usr/lib/skinkmax"]
+pkgdesc = "Chimera base package for Skink Max"
+# pppfresh and bootlog are ours; the boot picture is public domain
+license = "GPL-2.0-only"
+url = "https://chimera-linux.org"
+# The services' targets are dinit-chimera's, on every system; cross builds
+# can't install it in the sysroot (it pulls in the userland) to check them
+skip_dependencies = ["usr/lib/dinit.d/*"]
+# Our ssh-keygen service replaces openssh's, so it mustn't provide
+# svc:ssh-keygen too: two providers of it conflict, and apk would leave
+# base-skinkmax-dinit (an install-if) out
+skip_providers = ["usr/lib/dinit.d/ssh-keygen"]
+# pppd reads its peers only from /etc/ppp/peers
+options = ["etcfiles"]
+
+
+def build(self):
+    from cbuild.util import compiler
+
+    for f in ["pppfresh.c", "bootlog.c", "mkpic.py", "art/lizard.png"]:
+        self.cp(self.files_path / f, ".")
+
+    cc = compiler.C(self)
+    cc.invoke(["pppfresh.c"], "pppfresh", flags=["-Wall", "-Wextra"])
+    cc.invoke(["bootlog.c"], "bootlog", flags=["-Wall"])
+
+    # The boot loader's picture: jimmiet's "lizard" (openclipart.org/
+    # detail/178417, public domain), files/art/lizard.svg, as Inkscape
+    # draws it 400 pixels wide (files/art/lizard.png):
+    #   inkscape --export-type=png --export-area-drawing --export-width=400 \
+    #     --export-filename=lizard.png lizard.svg
+    self.do(
+        "python3",
+        "mkpic.py",
+        "lizard.png",
+        "SKINKMAX.PIC",
+    )
+
+
+def install(self):
+    # the boot file, made by the kernel hook
+    self.install_file(
+        self.files_path / "99-skinkmax-kernel.sh",
+        "usr/lib/kernel.d",
+        mode=0o755,
+    )
+    self.install_file("SKINKMAX.PIC", "usr/lib/skinkmax")
+
+    # devices and defaults
+    self.install_file(
+        self.files_path / "71-skinkmax.rules", "usr/lib/udev/rules.d"
+    )
+    self.install_file(self.files_path / "hwclock", "usr/share/skinkmax")
+    self.install_tmpfiles(self.files_path / "skinkmax.conf", name="skinkmax")
+    # dinit-chimera's sysctl files in its place, but for the keys of what
+    # the kernel doesn't have (perf events, kexec, BPF), made optional:
+    # /etc/sysctl.d stays the admin's
+    for f in ["10-chimera.conf", "10-chimera-user.conf", "20-bpf.conf"]:
+        self.install_file(self.files_path / "sysctl" / f, "usr/lib/sysctl.d")
+
+    # the network: PPP to the MiSTer
+    self.install_file("pppfresh", "usr/lib/skinkmax", mode=0o755)
+    self.install_file(self.files_path / "mister", "etc/ppp/peers")
+    self.install_service(self.files_path / "pppd", enable=True)
+
+    # sshd's host key: ed25519 alone, in place of openssh's service
+    self.install_file(
+        self.files_path / "ssh-hostkey.sh",
+        "usr/lib/skinkmax",
+        name="ssh-hostkey",
+        mode=0o755,
+    )
+    self.install_file(self.files_path / "ssh-keygen", "usr/lib/dinit.d")
+
+    # the kernel's log and the memory counters into the bring-up log
+    self.install_file("bootlog", "usr/lib/skinkmax", mode=0o755)
+    self.install_service(self.files_path / "bootlog", enable=True)
+
+    # the name: os-release (/etc/os-release links to it, tmpfiles
+    # remaking the link each boot) and the banner above the login prompt,
+    # which tmpfiles copies to /etc/issue when there's none
+    self.install_file(self.files_path / "brand/os-release", "usr/lib")
+    self.install_file(self.files_path / "brand/issue", "usr/share/base-files")
+    # our repository, tagged: its packages are pinned (bash@skinkmax) over
+    # Chimera's of the same name; as chimera-repo-main has Chimera's
+    self.install_file(
+        self.files_path / "apk/skinkmax-packages.rsa.pub", "usr/lib/apk/keys"
+    )
+    self.install_file(
+        self.files_path / "apk/21-repo-skinkmax.list",
+        "usr/lib/apk/repositories.d",
+    )
+    # fastfetch's settings and the skink for its logo
+    self.install_file(
+        self.files_path / "brand/config.jsonc", "etc/xdg/fastfetch"
+    )
+    self.install_file(
+        self.files_path / "brand/skinkmax.txt", "usr/share/fastfetch/logos"
+    )

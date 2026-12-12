@@ -1,0 +1,4 @@
+# The kernel's log and the DDR3 port's counters into the bring-up log
+type = scripted
+command = /usr/lib/skinkmax/bootlog
+depends-on: local.target

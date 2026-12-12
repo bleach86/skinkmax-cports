@@ -1,0 +1,2968 @@
+diff --git a/rott/dosutil.c b/rott/dosutil.c
+index 1f80804..ed51d84 100644
+--- a/rott/dosutil.c
++++ b/rott/dosutil.c
+@@ -14,7 +14,6 @@
+ 
+ #include "rt_def.h"
+ 
+-#include "SDL.h"
+ 
+ /*
+   Copied over from Wolf3D Linux: http://www.icculus.org/wolf3d/
+diff --git a/rott/isr.c b/rott/isr.c
+index f38ec33..ca6cbd3 100644
+--- a/rott/isr.c
++++ b/rott/isr.c
+@@ -89,19 +89,25 @@ const int ShiftNames[] = // Shifted ASCII for scan codes
+ 		0,	 0,	  0,   0,	0,	 0,	  0,   0 // 7
+ 	};
+ 
+-#include "SDL.h"
++#include "sys.h"
+ 
+-static int ticoffset; /* offset for SDL_GetTicks() */
+-static int ticbase;	  /* game-supplied base */
++static unsigned int ticoffset; /* offset for GetTicks() */
++static int ticbase;			   /* game-supplied base */
++
++/* Milliseconds, as SDL_GetTicks() counted them */
++static unsigned int GetTicks(void)
++{
++	return (unsigned int)(SM_Micros() / 1000);
++}
+ 
+ int GetTicCount(void)
+ {
+-	return ((SDL_GetTicks() - ticoffset) * VBLCOUNTER) / 1000 + ticbase;
++	return ((GetTicks() - ticoffset) * VBLCOUNTER) / 1000 + ticbase;
+ }
+ 
+ void I_Sleep(int ms)
+ {
+-	SDL_Delay(ms);
++	SM_Sleep(ms);
+ }
+ 
+ /*
+@@ -113,7 +119,7 @@ void I_Sleep(int ms)
+ */
+ void ISR_SetTime(int settime)
+ {
+-	ticoffset = SDL_GetTicks();
++	ticoffset = GetTicks();
+ 	ticbase = settime;
+ }
+ 
+diff --git a/rott/rt_cfg.c b/rott/rt_cfg.c
+index cf462db..2cd2526 100644
+--- a/rott/rt_cfg.c
++++ b/rott/rt_cfg.c
+@@ -271,7 +271,7 @@ void SetSoundDefaultValues(void)
+ 	//
+ 	//  no config file, so select default values
+ 	//
+-	MusicMode = 1; // SDL2_Mixer
++	MusicMode = 1; // the OPL3
+ 	FXMode = 1;
+ 	NumVoices = 8;
+ 	NumChannels = 2;
+@@ -1454,8 +1454,7 @@ void WriteSoundConfig(void)
+ 	SafeWriteString(file, "\n;\n");
+ 	SafeWriteString(file, "; Music Modes\n");
+ 	SafeWriteString(file, "; 0  -  Off\n");
+-	SafeWriteString(file, "; 1  -  SDL2_Mixer\n");
+-	SafeWriteString(file, "; 2  -  libADLMIDI\n");
++	SafeWriteString(file, "; 1  -  OPL3\n");
+ 	WriteParameter(file, "MusicMode        ", MusicMode);
+ 
+ 	// Write out FX Mode
+diff --git a/rott/rt_datadir.c b/rott/rt_datadir.c
+index fdd868a..4737a6a 100644
+--- a/rott/rt_datadir.c
++++ b/rott/rt_datadir.c
+@@ -17,7 +17,7 @@
+ 
+ #include <sys/stat.h>
+ 
+-#include "SDL.h"
++#include <unistd.h>
+ 
+ #include "m_misc.h"
+ #include "rt_util.h"
+@@ -132,11 +132,14 @@ static char *GetExeDir(void)
+ 	{
+ 		char *result;
+ 
+-		result = SDL_GetBasePath();
+-		if (result != NULL)
++		char exe[1024];
++		ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
++
++		if (n > 0)
+ 		{
+-			dir = M_StringDuplicate(result);
+-			SDL_free(result);
++			exe[n] = '\0';
++			result = M_DirName(exe);
++			dir = M_StringJoin(result, PATH_SEP_STR, NULL);
+ 		}
+ 		else
+ 		{
+@@ -157,11 +160,24 @@ char *GetPrefDir(void)
+ 		char *result;
+ 
+ #ifndef _WIN32
+-		result = SDL_GetPrefPath("", PACKAGE_TARNAME);
+-		if (result != NULL)
++		/* As SDL_GetPrefPath has it on Linux: $XDG_DATA_HOME, or
++		 * ~/.local/share, then the game's own folder */
++		const char *env = getenv("XDG_DATA_HOME");
++		const char *home = getenv("HOME");
++
++		if (env != NULL && env[0] == '/')
+ 		{
+-			dir = M_StringDuplicate(result);
+-			SDL_free(result);
++			dir = M_StringJoin(env, "/" PACKAGE_TARNAME "/", NULL);
++		}
++		else if (home != NULL)
++		{
++			result = M_StringJoin(home, "/.local", NULL);
++			M_MakeDirectory(result);
++			free(result);
++			result = M_StringJoin(home, "/.local/share", NULL);
++			M_MakeDirectory(result);
++			dir = M_StringJoin(result, "/" PACKAGE_TARNAME "/", NULL);
++			free(result);
+ 		}
+ 		else
+ #endif
+diff --git a/rott/rt_in.c b/rott/rt_in.c
+index 1e03046..5555143 100644
+--- a/rott/rt_in.c
++++ b/rott/rt_in.c
+@@ -21,8 +21,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "SDL.h"
+ #include "modexlib.h"
++#include "sys.h"
+ 
+ #include "rt_main.h"
+ #include "rt_def.h"
+@@ -89,12 +89,10 @@ int LastLetter = 0;
+ char LetterQueue[MAXLETTERS];
+ ModemMessage MSG;
+ 
+-static SDL_Joystick *sdl_joysticks[MaxJoys];
+-static unsigned short sdl_mouse_button_mask = 0;
+-static int sdl_total_sticks = 0;
+-static unsigned short sdl_stick_button_state[MaxJoys];
+-static int sdl_mouse_grabbed = 0;
+-extern boolean sdl_fullscreen;
++static unsigned short mouse_button_mask = 0;
++static int mouse_dx, mouse_dy;
++static int total_sticks = 0;
++static unsigned short stick_button_state[MaxJoys];
+ 
+ //   'q','w','e','r','t','y','u','i','o','p','[',']','\\', 0 ,'a','s',
+ 
+@@ -127,142 +125,52 @@ const char ShiftedScanChars[128] = // Shifted Scan code names with single chars
+ //
+ //****************************************************************************]
+ 
+-#define SCANCODE_TO_KEYS_ARRAY \
+-	{ 0, \
+-	  0, \
+-	  0, \
+-	  0, \
+-	  sc_A, \
+-	  sc_B, \
+-	  sc_C, \
+-	  sc_D, \
+-	  sc_E, \
+-	  sc_F, \
+-	  sc_G, \
+-	  sc_H, \
+-	  sc_I, \
+-	  sc_J, \
+-	  sc_K, \
+-	  sc_L, \
+-	  sc_M, \
+-	  sc_N, \
+-	  sc_O, \
+-	  sc_P, \
+-	  sc_Q, \
+-	  sc_R, \
+-	  sc_S, \
+-	  sc_T, \
+-	  sc_U, \
+-	  sc_V, \
+-	  sc_W, \
+-	  sc_X, \
+-	  sc_Y, \
+-	  sc_Z, \
+-	  sc_1, \
+-	  sc_2, \
+-	  sc_3, \
+-	  sc_4, \
+-	  sc_5, \
+-	  sc_6, \
+-	  sc_7, \
+-	  sc_8, \
+-	  sc_9, \
+-	  sc_0, \
+-	  sc_Return, \
+-	  sc_Escape, \
+-	  sc_BackSpace, \
+-	  sc_Tab, \
+-	  sc_Space, \
+-	  sc_Minus, \
+-	  sc_Equals, \
+-	  sc_OpenBracket, \
+-	  sc_CloseBracket, \
+-	  0x2B, \
+-	  0, \
+-	  0x27, \
+-	  0x28, \
+-	  0x29, \
+-	  sc_Comma, \
+-	  sc_Period, \
+-	  0x35, \
+-	  sc_CapsLock, \
+-	  sc_F1, \
+-	  sc_F2, \
+-	  sc_F3, \
+-	  sc_F4, \
+-	  sc_F5, \
+-	  sc_F6, \
+-	  sc_F7, \
+-	  sc_F8, \
+-	  sc_F9, \
+-	  sc_F10, \
+-	  sc_F11, \
+-	  sc_F12, \
+-	  sc_PrintScreen, \
+-	  0x46, \
+-	  0, \
+-	  sc_Insert, \
+-	  sc_Home, \
+-	  sc_PgUp, \
+-	  sc_Delete, \
+-	  sc_End, \
+-	  sc_PgDn, \
+-	  sc_RightArrow, \
+-	  sc_LeftArrow, \
+-	  sc_DownArrow, \
+-	  sc_UpArrow, \
+-	  0x45, \
+-	  0x35, \
+-	  0x37, \
+-	  sc_Minus, \
+-	  sc_Plus, \
+-	  sc_Return, \
+-	  sc_End, \
+-	  sc_DownArrow, \
+-	  sc_PgDn, \
+-	  sc_LeftArrow, \
+-	  0x4c, \
+-	  sc_RightArrow, \
+-	  sc_Home, \
+-	  sc_UpArrow, \
+-	  sc_PgUp, \
+-	  sc_Insert, \
+-	  sc_Period, \
+-	  0, \
+-	  0, \
+-	  0, \
+-	  sc_Equals, \
+-	  sc_F13, \
+-	  sc_F14 }
+-
+-static const int scancode_translate_table[] = SCANCODE_TO_KEYS_ARRAY;
+-
+-static int GetScancode(const int scancode)
++// Linux keycode (the console's, read raw) -> the game's scancode. Keycodes
++// 1-88 are the AT set 1 scancodes the game's sc_ values are; the extended
++// keys come as their keypad twins, as DOS gave them, and the keypad's
++// minus, plus and point as Taradino maps them.
++static int GetScancode(const int code)
+ {
+-	switch (scancode)
++	switch (code)
+ 	{
+-		case SDL_SCANCODE_LCTRL:
+-		case SDL_SCANCODE_RCTRL:
+-			return sc_Control;
+-
+-		case SDL_SCANCODE_LSHIFT:
+-			return sc_LShift;
+-		case SDL_SCANCODE_RSHIFT:
+-			return sc_RShift;
+-
+-		case SDL_SCANCODE_LALT:
+-		case SDL_SCANCODE_RALT:
+-			return sc_Alt;
+-
++		case 74:
++			return sc_Minus; /* keypad - */
++		case 78:
++			return sc_Plus; /* keypad + */
++		case 83:
++			return sc_Period; /* keypad . */
++		case 96:
++			return sc_Return; /* keypad Enter */
++		case 97:
++			return sc_Control; /* right Ctrl */
++		case 98:
++			return 0x35; /* keypad / */
++		case 99:
++			return sc_PrintScreen; /* SysRq */
++		case 100:
++			return sc_Alt; /* right Alt */
++		case 102:
++			return sc_Home;
++		case 103:
++			return sc_UpArrow;
++		case 104:
++			return sc_PgUp;
++		case 105:
++			return sc_LeftArrow;
++		case 106:
++			return sc_RightArrow;
++		case 107:
++			return sc_End;
++		case 108:
++			return sc_DownArrow;
++		case 109:
++			return sc_PgDn;
++		case 110:
++			return sc_Insert;
++		case 111:
++			return sc_Delete;
+ 		default:
+-			if (scancode >= 0 && scancode < arrlen(scancode_translate_table))
+-			{
+-				return scancode_translate_table[scancode];
+-			}
+-			else
+-			{
+-				return 0;
+-			}
++			return (code >= 1 && code <= 88) ? code : 0;
+ 	}
+ }
+ 
+@@ -279,284 +187,55 @@ static Direction DirTable[] = // Quick lookup for total direction
+ 
+ static char *ParmStrings[] = { "nojoys", "nomouse", NULL };
+ 
+-static int sdl_mouse_button_filter(SDL_Event const *event)
+-{
+-	/*
+-	 * What DOS games expect:
+-	 *  0	left button pressed if 1
+-	 *  1	right button pressed if 1
+-	 *  2	middle button pressed if 1
+-	 *
+-	 *   (That is, this is what Int 33h (AX=0x05) returns...)
+-	 */
+-
+-	Uint8 bmask = SDL_GetMouseState(NULL, NULL);
+-	sdl_mouse_button_mask = 0; /* this is a static var. */
+-	if (bmask & SDL_BUTTON_LMASK)
+-		sdl_mouse_button_mask |= 1;
+-	if (bmask & SDL_BUTTON_RMASK)
+-		sdl_mouse_button_mask |= 2;
+-	if (bmask & SDL_BUTTON_MMASK)
+-		sdl_mouse_button_mask |= 4;
+-	return (0);
+-} /* sdl_mouse_up_filter */
+-
+-static int sdl_mouse_motion_filter(SDL_Event const *event)
++// A key as the DOS keyboard handler took it: its scancode into the queue,
++// +128 when released, and the keys held
++static void QueueScancode(int k)
+ {
+-	static int mouse_x = 0;
+-	static int mouse_y = 0;
+-	int mouse_relative_x = 0;
+-	int mouse_relative_y = 0;
++	int keyon = k & 0x80;
++	int strippedkey = k & 0x7f;
+ 
+-	if (event->type == SDL_JOYBALLMOTION)
++	if (keyon) // Up event
++		Keystate[strippedkey] = 0;
++	else // Down event
+ 	{
+-		mouse_relative_x = event->jball.xrel / 100;
+-		mouse_relative_y = event->jball.yrel / 100;
+-		mouse_x += mouse_relative_x;
+-		mouse_y += mouse_relative_y;
+-	} /* if */
+-	else
+-	{
+-		if (sdl_mouse_grabbed || sdl_fullscreen)
+-		{
+-			mouse_relative_x = event->motion.xrel;
+-			mouse_relative_y = event->motion.yrel;
+-			mouse_x += mouse_relative_x;
+-			mouse_y += mouse_relative_y;
+-		} /* if */
+-		else
+-		{
+-			mouse_relative_x = event->motion.x - mouse_x;
+-			mouse_relative_y = event->motion.y - mouse_y;
+-			mouse_x = event->motion.x;
+-			mouse_y = event->motion.y;
+-		} /* else */
+-	} /* else */
+-
+-	return (0);
+-} /* sdl_mouse_motion_filter */
+-
+-/*
+- * The windib driver can't alert us to the keypad enter key, which
+- *  Ken's code depends on heavily. It sends it as the same key as the
+- *  regular return key. These users will have to hit SHIFT-ENTER,
+- *  which we check for explicitly, and give the engine a keypad enter
+- *  enter event.
+- */
+-static int handle_keypad_enter_hack(const SDL_Event *event)
+-{
+-	static int kp_enter_hack = 0;
+-	int retval = 0;
+-
+-	if (event->key.keysym.scancode == SDL_SCANCODE_RETURN)
+-	{
+-		if (event->key.state == SDL_PRESSED)
+-		{
+-			if (event->key.keysym.mod & KMOD_SHIFT)
+-			{
+-				kp_enter_hack = 1;
+-				retval = GetScancode(SDL_SCANCODE_KP_ENTER);
+-			} /* if */
+-		} /* if */
+-
+-		else /* key released */
+-		{
+-			if (kp_enter_hack)
+-			{
+-				kp_enter_hack = 0;
+-				retval = GetScancode(SDL_SCANCODE_KP_ENTER);
+-			} /* if */
+-		} /* if */
+-	} /* if */
+-
+-	return (retval);
+-} /* handle_keypad_enter_hack */
+-
+-static int sdl_key_filter(const SDL_Event *event)
+-{
+-	int k;
+-	int keyon;
+-	int strippedkey;
+-	int grab_mode = 0;
+-	int extended;
+-
+-	if ((event->key.keysym.sym == SDLK_g) &&
+-		(event->key.state == SDL_PRESSED) &&
+-		(event->key.keysym.mod & KMOD_CTRL))
+-	{
+-		if (!sdl_fullscreen)
+-		{
+-			sdl_mouse_grabbed = ((sdl_mouse_grabbed) ? 0 : 1);
+-			if (sdl_mouse_grabbed)
+-				grab_mode = 1;
+-			SetShowCursor(!grab_mode);
+-		}
+-		return (0);
+-	} /* if */
+-
+-	else if (((event->key.keysym.sym == SDLK_RETURN) ||
+-			  (event->key.keysym.sym == SDLK_KP_ENTER)) &&
+-			 (event->key.state == SDL_PRESSED) &&
+-			 (event->key.keysym.mod & KMOD_ALT))
+-	{
+-		ToggleFullScreen();
+-		return (0);
+-	} /* if */
+-
+-	/* HDG: put this above the scancode lookup otherwise it is never reached */
+-	if ((event->key.keysym.sym == SDLK_PAUSE) &&
+-		(event->key.state == SDL_PRESSED))
+-	{
+-		PausePressed = true;
+-		return (0);
+-	}
+-
+-	k = handle_keypad_enter_hack(event);
+-	if (!k)
+-	{
+-		k = GetScancode(event->key.keysym.scancode);
+-		if (!k) /* No DOS equivalent defined. */
+-			return (0);
+-	} /* if */
+-
+-	/* Fix elweirdo SDL capslock/numlock handling, always treat as press */
+-	if ((event->key.keysym.sym != SDLK_CAPSLOCK) &&
+-		(event->key.keysym.sym != SDLK_NUMLOCKCLEAR) &&
+-		(event->key.state == SDL_RELEASED))
+-		k += 128; /* +128 signifies that the key is released in DOS. */
+-
+-	if (event->key.keysym.sym == SDLK_SCROLLLOCK)
+-		PanicPressed = true;
+-
+-	else
+-	{
+-		extended = ((k & 0xFF00) >> 8);
+-
+-		keyon = k & 0x80;
+-		strippedkey = k & 0x7f;
+-
+-		if (extended != 0)
+-		{
+-			KeyboardQueue[Keytail] = extended;
+-			Keytail = (Keytail + 1) & (KEYQMAX - 1);
+-			k = GetScancode(event->key.keysym.scancode) & 0xFF;
+-			if (event->key.state == SDL_RELEASED)
+-				k += 128; /* +128 signifies that the key is released in DOS. */
+-		}
+-
+-		if (keyon) // Up event
+-			Keystate[strippedkey] = 0;
+-		else // Down event
+-		{
+-			Keystate[strippedkey] = 1;
+-			LastScan = k;
+-		}
+-
+-		KeyboardQueue[Keytail] = k;
+-		Keytail = (Keytail + 1) & (KEYQMAX - 1);
++		Keystate[strippedkey] = 1;
++		LastScan = k;
+ 	}
+ 
+-	return (0);
+-} /* sdl_key_filter */
++	KeyboardQueue[Keytail] = k;
++	Keytail = (Keytail + 1) & (KEYQMAX - 1);
++}
+ 
+-static int sdl_joystick_button_filter(const SDL_Event *event)
++static void KeyEvent(int code, int pressed)
+ {
+-	int joy;
+-
+-	if (event->jbutton.button >= 16)
+-		return 0;
+-
+-	// jbutton.which is the joystick's instance ID, not its device index:
+-	// find the opened joystick it belongs to
+-	for (joy = 0; joy < sdl_total_sticks; joy++)
+-	{
+-		if (sdl_joysticks[joy] &&
+-			SDL_JoystickInstanceID(sdl_joysticks[joy]) == event->jbutton.which)
+-			break;
+-	}
+-
+-	if (joy >= sdl_total_sticks)
+-		return 0;
++	int k;
+ 
+-	if (event->type == SDL_JOYBUTTONDOWN)
++	if (code == 119) /* Pause */
+ 	{
+-		sdl_stick_button_state[joy] |= (1 << event->jbutton.button);
++		if (pressed)
++			PausePressed = true;
++		return;
+ 	}
+-	else if (event->type == SDL_JOYBUTTONUP)
++	if (code == 70) /* Scroll Lock */
+ 	{
+-		sdl_stick_button_state[joy] &= ~(1 << event->jbutton.button);
++		if (pressed)
++			PanicPressed = true;
++		return;
+ 	}
+ 
+-	return 0;
+-}
+-
+-// map mouse wheel to key presses
+-static unsigned int mwheelsym = 0;
+-static inline void mwheelkey(int type)
+-{
+-	SDL_Event event;
++	k = GetScancode(code);
++	if (!k) /* No DOS equivalent defined. */
++		return;
+ 
+-	event.type = type;
+-	event.key.keysym.scancode = mwheelsym;
+-	event.key.state = SDL_RELEASED;
+-	SDL_PushEvent(&event);
++	/* Caps Lock and Num Lock always as presses, as Taradino has them */
++	if (!pressed && code != 58 && code != 69)
++		k += 128; /* +128 signifies that the key is released in DOS. */
+ 
+-	mwheelsym = 0;
++	QueueScancode(k);
+ }
+ 
+-static int root_sdl_event_filter(SDL_Event *event)
+-{
+-	switch (event->type)
+-	{
+-		// map mouse wheel to fake F13/F14 key presses
+-		case SDL_MOUSEWHEEL: {
+-			if (event->wheel.y > 0)
+-			{
+-				mwheelsym = SDL_SCANCODE_F13;
+-			}
+-			else
+-			{
+-				mwheelsym = SDL_SCANCODE_F14;
+-			}
+-			// fake key press event
+-			event->key.keysym.scancode = mwheelsym;
+-			event->key.state = SDL_PRESSED;
+-		} // fall through
+-		case SDL_KEYUP:
+-		case SDL_KEYDOWN:
+-			return (sdl_key_filter(event));
+-		case SDL_JOYBALLMOTION:
+-		case SDL_MOUSEMOTION:
+-			return (sdl_mouse_motion_filter(event));
+-		case SDL_MOUSEBUTTONUP:
+-		case SDL_MOUSEBUTTONDOWN:
+-			return (sdl_mouse_button_filter(event));
+-		case SDL_JOYBUTTONUP:
+-		case SDL_JOYBUTTONDOWN:
+-			return (sdl_joystick_button_filter(event));
+-		case SDL_QUIT:
+-			/* !!! rcg TEMP */
+-			fprintf(stderr, "\n\n\nSDL_QUIT!\n\n\n");
+-			SDL_Quit();
+-			exit(42);
+-	} /* switch */
+-
+-	return (1);
+-} /* root_sdl_event_filter */
+-
+-static void sdl_handle_events(void)
+-{
+-	SDL_Event event;
+-	while (SDL_PollEvent(&event))
+-		root_sdl_event_filter(&event);
+-
+-	// fake key release event
+-	if (mwheelsym)
+-	{
+-		mwheelkey(SDL_KEYUP);
+-	}
+-
+-} /* sdl_handle_events */
++// The mouse wheel as F13 (up) and F14 (down), released at the next pump
++static int wheel_key = 0;
+ 
+ //******************************************************************************
+ //
+@@ -565,7 +244,27 @@ static void sdl_handle_events(void)
+ //******************************************************************************
+ void IN_PumpEvents(void)
+ {
+-	sdl_handle_events();
++	int dx, dy, wheel;
++	unsigned buttons;
++
++	if (wheel_key)
++	{
++		QueueScancode(wheel_key + 128);
++		wheel_key = 0;
++	}
++
++	SM_PollKeyboard(KeyEvent);
++
++	SM_PollMouse(&dx, &dy, &buttons, &wheel);
++	mouse_dx += dx;
++	mouse_dy += dy;
++	/* What DOS games expect: bit 0 left, 1 right, 2 middle (Int 33h) */
++	mouse_button_mask = buttons & 7;
++	if (wheel)
++	{
++		wheel_key = wheel > 0 ? sc_F13 : sc_F14;
++		QueueScancode(wheel_key);
++	}
+ }
+ 
+ //******************************************************************************
+@@ -579,7 +278,9 @@ void INL_GetMouseDelta(int *x, int *y)
+ {
+ 	IN_PumpEvents();
+ 
+-	SDL_GetRelativeMouseState(x, y);
++	*x = mouse_dx;
++	*y = mouse_dy;
++	mouse_dx = mouse_dy = 0;
+ }
+ 
+ //******************************************************************************
+@@ -596,7 +297,7 @@ unsigned short IN_GetMouseButtons(void)
+ 
+ 	IN_PumpEvents();
+ 
+-	buttons = sdl_mouse_button_mask;
++	buttons = mouse_button_mask;
+ 
+ 	// Used by menu routines that need to wait for a button release.
+ 	// Sometimes the mouse driver misses an interrupt, so you can't wait for
+@@ -636,14 +337,15 @@ void IN_GetJoyAbs(unsigned short joy, unsigned short *xp, unsigned short *yp)
+ 	Joy_ys = joy ? 3 : 1; // Do the same for y axis
+ 	Joy_yb = 1 << Joy_ys;
+ 
+-	if (joy < sdl_total_sticks)
++	if (joy < total_sticks)
+ 	{
+-		Sint32 jx, jy;
++		int jx, jy;
++		unsigned buttons;
+ 
+-		jx = (Sint32)SDL_JoystickGetAxis(sdl_joysticks[joy], 0) +
+-			 SDL_JOYSTICK_AXIS_MAX;
+-		jy = (Sint32)SDL_JoystickGetAxis(sdl_joysticks[joy], 1) +
+-			 SDL_JOYSTICK_AXIS_MAX;
++		SM_PollJoy(joy, &jx, &jy, &buttons);
++		stick_button_state[joy] = (unsigned short)buttons;
++		jx += 32767;
++		jy += 32767;
+ 
+ 		jx = ((float)jx / 65536.0f) * MaxJoyValue;
+ 		jy = ((float)jy / 65536.0f) * MaxJoyValue;
+@@ -734,8 +436,14 @@ unsigned short INL_GetJoyButtons(unsigned short joy)
+ {
+ 	unsigned short result = 0;
+ 
+-	if (joy < sdl_total_sticks)
+-		result = sdl_stick_button_state[joy];
++	if (joy < total_sticks)
++	{
++		int x, y;
++		unsigned buttons;
++
++		SM_PollJoy(joy, &x, &y, &buttons);
++		result = stick_button_state[joy] = (unsigned short)buttons;
++	}
+ 
+ 	return result;
+ }
+@@ -749,12 +457,7 @@ unsigned short INL_GetJoyButtons(unsigned short joy)
+ boolean INL_StartMouse(void)
+ {
+ 
+-	boolean retval = false;
+-
+-	/* no-op. */
+-	retval = true;
+-
+-	return (retval);
++	return SM_MouseOpen() == 0 ? true : false;
+ }
+ 
+ //******************************************************************************
+@@ -817,18 +520,10 @@ boolean INL_StartJoy(unsigned short joy)
+ {
+ 	unsigned short x, y;
+ 
+-	if (!SDL_WasInit(SDL_INIT_JOYSTICK))
+-	{
+-		SDL_Init(SDL_INIT_JOYSTICK);
+-		sdl_total_sticks = SDL_NumJoysticks();
+-		if (sdl_total_sticks > MaxJoys)
+-			sdl_total_sticks = MaxJoys;
+-		SDL_JoystickEventState(SDL_ENABLE);
+-	}
+-
+-	if (joy >= sdl_total_sticks)
++	if (joy >= MaxJoys || SM_JoyOpen(joy) != 0)
+ 		return (false);
+-	sdl_joysticks[joy] = SDL_JoystickOpen(joy);
++	if (total_sticks < joy + 1)
++		total_sticks = joy + 1;
+ 
+ 	IN_GetJoyAbs(joy, &x, &y);
+ 
+@@ -851,8 +546,7 @@ boolean INL_StartJoy(unsigned short joy)
+ void INL_ShutJoy(unsigned short joy)
+ {
+ 	JoysPresent[joy] = false;
+-	if (joy < sdl_total_sticks)
+-		SDL_JoystickClose(sdl_joysticks[joy]);
++	SM_JoyClose(joy);
+ }
+ 
+ //******************************************************************************
+@@ -870,11 +564,6 @@ void IN_Startup(void)
+ 	if (IN_Started == true)
+ 		return;
+ 
+-#ifdef _WIN32
+-	// fixme: remove this.
+-	sdl_mouse_grabbed = 1;
+-#endif
+-
+ 	checkjoys = true;
+ 	checkmouse = true;
+ 
+@@ -1150,7 +839,7 @@ boolean IN_UserInput(long delay)
+ 
+ byte IN_JoyButtons(void)
+ {
+-	return (byte)sdl_stick_button_state[joystickport];
++	return (byte)INL_GetJoyButtons(joystickport);
+ }
+ 
+ //******************************************************************************
+diff --git a/rott/rt_main.c b/rott/rt_main.c
+index 63bc179..c5de8a1 100644
+--- a/rott/rt_main.c
++++ b/rott/rt_main.c
+@@ -27,8 +27,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include <signal.h>
+ 
+-#include "SDL.h"
+-
+ #include "rt_actor.h"
+ #include "rt_stat.h"
+ #include "rt_vid.h"
+@@ -152,7 +150,7 @@ extern void RottConsole(void);
+ extern void ReadDelay(long delay);
+ extern void RecordDemoQuery(void);
+ 
+-SDL_Window *VL_GetVideoWindow(void);
++void *VL_GetVideoWindow(void);
+ 
+ char *ROTTMAPS, *ORIG_ROTTMAPS;
+ char *BATTMAPS;
+@@ -243,6 +241,9 @@ int main(int argc, char *argv[])
+ 		GetMenuInfo();
+ 	}
+ 
++	// Skink Max shows the game at its own 320x200, whatever is asked
++	iGLOBAL_SCREENWIDTH = 320;
++	iGLOBAL_SCREENHEIGHT = 200;
+ 	SetRottScreenRes(iGLOBAL_SCREENWIDTH, iGLOBAL_SCREENHEIGHT);
+ 
+ 	//   if (modemgame==true)
+@@ -1506,7 +1507,7 @@ void QuitGame(void)
+ 		}
+ 	}
+ 
+-	Uint16 *endscreen =
++	unsigned short *endscreen =
+ 		W_CacheLumpName(rott_shareware ? "SHAREEND" : "REGEND", PU_CACHE,
+ 						CvtNull, 1);
+ 
+@@ -2258,7 +2259,7 @@ void PollKeyboard(void)
+ 		}
+ 	}
+ 
+-	/* SDL doesn't send proper release events for these */
++	/* SDL didn't send proper release events for these */
+ 	if (Keystate[sc_CapsLock])
+ 	{
+ 		Keystate[sc_CapsLock]++;
+diff --git a/rott/rt_menu.c b/rott/rt_menu.c
+index 2d96ae3..087ac17 100644
+--- a/rott/rt_menu.c
++++ b/rott/rt_menu.c
+@@ -33,7 +33,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #ifndef _WIN32
+ #include <unistd.h>
+-#include "SDL.h"
+ #endif
+ 
+ #include <sys/types.h>
+diff --git a/rott/rt_net.c b/rott/rt_net.c
+index 085a79b..a41dc44 100644
+--- a/rott/rt_net.c
++++ b/rott/rt_net.c
+@@ -18,6 +18,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ */
+ 
++#include <stddef.h>
+ #include <string.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -2876,6 +2877,56 @@ void LoadDemo(int demonumber)
+ 	free(demo);
+ }
+ 
++//****************************************************************************
++//
++// The demo header: the game state as the DOS game stored it. The shareware
++// game had PlayerHasGun[MAXPLAYERS_SHAREWARE], not [MAXPLAYERS], so its
++// header (and the demos that come with it) is 4 bytes shorter
++//
++//****************************************************************************
++
++static size_t DemoHeaderSize(void)
++{
++	size_t guns = offsetof(gametype, PlayerHasGun);
++
++	if (!rott_shareware)
++		return sizeof(gametype);
++	return ((guns + MAXPLAYERS_SHAREWARE + 3) & ~(size_t)3) + sizeof(specials);
++}
++
++static void PutDemoHeader(byte *header)
++{
++	size_t guns = offsetof(gametype, PlayerHasGun);
++	size_t size = DemoHeaderSize();
++
++	if (!rott_shareware)
++	{
++		memcpy(header, &gamestate, size);
++		return;
++	}
++	memset(header, 0, size);
++	memcpy(header, &gamestate, guns + MAXPLAYERS_SHAREWARE);
++	memcpy(header + size - sizeof(specials), &gamestate.SpecialsTimes,
++		   sizeof(specials));
++}
++
++static void GetDemoHeader(const byte *header)
++{
++	size_t guns = offsetof(gametype, PlayerHasGun);
++	size_t size = DemoHeaderSize();
++
++	if (!rott_shareware)
++	{
++		memcpy(&gamestate, header, size);
++		return;
++	}
++	memcpy(&gamestate, header, guns + MAXPLAYERS_SHAREWARE);
++	memset(gamestate.PlayerHasGun + MAXPLAYERS_SHAREWARE, 0,
++		   MAXPLAYERS - MAXPLAYERS_SHAREWARE);
++	memcpy(&gamestate.SpecialsTimes, header + size - sizeof(specials),
++		   sizeof(specials));
++}
++
+ //****************************************************************************
+ //
+ // RecordDemo ()
+@@ -2884,7 +2935,7 @@ void LoadDemo(int demonumber)
+ 
+ void RecordDemo(void)
+ {
+-	DemoHeaderType *DemoHeader;
++	byte *DemoHeader;
+ 	int level;
+ 
+ 	if (demobuffer != NULL)
+@@ -2896,9 +2947,9 @@ void RecordDemo(void)
+ 
+ 	// Save off level number
+ 
+-	DemoHeader = (DemoHeaderType *)demoptr;
+-	demoptr += sizeof(gamestate);
+-	memcpy(&(DemoHeader->demostate), &gamestate, sizeof(gamestate));
++	DemoHeader = demoptr;
++	demoptr += DemoHeaderSize();
++	PutDemoHeader(DemoHeader);
+ 	demorecord = true;
+ 	locplayerstate->player = 0;
+ 	InitializeWeapons(locplayerstate);
+@@ -2917,7 +2968,7 @@ void RecordDemo(void)
+ 
+ void SetupDemo(void)
+ {
+-	DemoHeaderType *DemoHeader;
++	byte *DemoHeader;
+ 
+ 	ROTTMAPS = ORIG_ROTTMAPS;
+ 	printf("Play Demo: Using ROTTMAPS = %s\n", ROTTMAPS);
+@@ -2925,12 +2976,12 @@ void SetupDemo(void)
+ 	demoplayback = true;
+ 	godmode = 0;
+ 
+-	DemoHeader = (DemoHeaderType *)demoptr;
+-	demoptr += sizeof(gamestate);
++	DemoHeader = demoptr;
++	demoptr += DemoHeaderSize();
+ 	//   if (gamestate.violence!=DemoHeader->demostate.violence)
+ 	//      Error ("This demo has a different difficulty level than your current
+ 	//      settings\n");
+-	memcpy(&gamestate, &(DemoHeader->demostate), sizeof(gamestate));
++	GetDemoHeader(DemoHeader);
+ 	SoftError(">>>>>>>>>>>>Start demo playback\n");
+ }
+ 
+diff --git a/rott/rt_util.c b/rott/rt_util.c
+index bef140f..7f150dd 100644
+--- a/rott/rt_util.c
++++ b/rott/rt_util.c
+@@ -20,7 +20,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "rt_def.h"
+ 
+-#include "SDL.h"
+ 
+ #ifdef _MSC_VER
+ #include <direct.h>
+@@ -79,7 +78,8 @@ static boolean SoftErrorStarted = false;
+ static boolean DebugStarted = false;
+ static boolean MapDebugStarted = false;
+ 
+-extern SDL_Surface *VL_GetVideoSurface(void);
++void VL_PutHWPalette(const byte *rgb);
++void VL_GetHWPalette(byte *rgb);
+ 
+ static unsigned char egargb[48] = {
+ 	0x00, 0x00, 0x00, 0x00, 0x00, 0xab, 0x00, 0xab, 0x00, 0x00, 0xab, 0xab,
+@@ -363,7 +363,7 @@ void Error(char *error, ...)
+ 		abort();
+ 
+ 	va_start(ap, error);
+-	SDL_vsnprintf(msgbuf, sizeof(msgbuf), error, ap);
++	vsnprintf(msgbuf, sizeof(msgbuf), error, ap);
+ 	va_end(ap);
+ 
+ 	fprintf(stderr, "%s\n", msgbuf);
+@@ -386,10 +386,6 @@ void Error(char *error, ...)
+ 
+ 	ShutDown(1);
+ 
+-	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, package_string, msgbuf,
+-							 NULL);
+-	SDL_Quit();
+-
+ 	exit(1);
+ }
+ 
+@@ -853,7 +849,7 @@ long ParseNum(char *str)
+ 	return atol(str);
+ }
+ 
+-#if (SDL_BYTEORDER == SDL_LIL_ENDIAN)
++#if (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+ #define KeepShort IntelShort
+ #define SwapShort MotoShort
+ #define KeepLong IntelLong
+@@ -940,17 +936,7 @@ void SwapIntelShortArray(short *s, int num)
+ 
+ void GetPalette(char *palette)
+ {
+-	int i;
+-	SDL_Palette *pal = VL_GetVideoSurface()->format->palette;
+-
+-	for (i = 0; i < 256; i++)
+-	{
+-		palette[0] = pal->colors[i].r;
+-		palette[1] = pal->colors[i].g;
+-		palette[2] = pal->colors[i].b;
+-
+-		palette += 3;
+-	}
++	VL_GetHWPalette((byte *)palette);
+ }
+ 
+ void SetPalette(byte *pal)
+@@ -1017,23 +1003,17 @@ int US_CheckParm(char *parm, char **strings)
+ 
+ void VL_FillPalette(int red, int green, int blue)
+ {
+-	extern SDL_Surface *sdl_surface;
+-	extern SDL_Surface *unstretch_sdl_surface;
+-	SDL_Color cmap[256];
++	byte cmap[768];
+ 	int i;
+ 
+ 	for (i = 0; i < 256; i++)
+ 	{
+-		cmap[i].r = red << 2;
+-		cmap[i].g = green << 2;
+-		cmap[i].b = blue << 2;
+-		cmap[i].a = 255;
++		cmap[i * 3] = red << 2;
++		cmap[i * 3 + 1] = green << 2;
++		cmap[i * 3 + 2] = blue << 2;
+ 	}
+ 
+-	SDL_SetPaletteColors(sdl_surface->format->palette, cmap, 0, 256);
+-	if (unstretch_sdl_surface)
+-		SDL_SetPaletteColors(unstretch_sdl_surface->format->palette, cmap, 0,
+-							 256);
++	VL_PutHWPalette(cmap);
+ }
+ 
+ //===========================================================================
+@@ -1067,23 +1047,15 @@ void VL_NormalizePalette(byte *palette)
+ 
+ void VL_SetPalette(byte *palette)
+ {
+-	extern SDL_Surface *sdl_surface;
+-	extern SDL_Surface *unstretch_sdl_surface;
+-	SDL_Color cmap[256];
++	byte cmap[768];
+ 	int i;
+ 
+-	for (i = 0; i < 256; i++)
++	for (i = 0; i < 768; i++)
+ 	{
+-		cmap[i].r = gammatable[(gammaindex << 6) + (*palette++)] << 2;
+-		cmap[i].g = gammatable[(gammaindex << 6) + (*palette++)] << 2;
+-		cmap[i].b = gammatable[(gammaindex << 6) + (*palette++)] << 2;
+-		cmap[i].a = 255;
++		cmap[i] = gammatable[(gammaindex << 6) + (*palette++)] << 2;
+ 	}
+ 
+-	SDL_SetPaletteColors(sdl_surface->format->palette, cmap, 0, 256);
+-	if (unstretch_sdl_surface)
+-		SDL_SetPaletteColors(unstretch_sdl_surface->format->palette, cmap, 0,
+-							 256);
++	VL_PutHWPalette(cmap);
+ }
+ 
+ //===========================================================================
+@@ -1102,15 +1074,11 @@ void VL_SetPalette(byte *palette)
+ void VL_GetPalette(byte *palette)
+ {
+ 	int i;
+-	SDL_Palette *pal = VL_GetVideoSurface()->format->palette;
+ 
+-	for (i = 0; i < 256; i++)
++	VL_GetHWPalette(palette);
++	for (i = 0; i < 768; i++)
+ 	{
+-		palette[0] = pal->colors[i].r >> 2;
+-		palette[1] = pal->colors[i].g >> 2;
+-		palette[2] = pal->colors[i].b >> 2;
+-
+-		palette += 3;
++		palette[i] >>= 2;
+ 	}
+ }
+ 
+diff --git a/rott/vgatext.h b/rott/vgatext.h
+index 9329779..1acc96b 100644
+--- a/rott/vgatext.h
++++ b/rott/vgatext.h
+@@ -26,6 +26,6 @@ SOFTWARE.
+ #define VGATEXT_H
+ 
+ /* draw rendered vga text in the specified window. returns -1 on error. */
+-int vgatext_main(SDL_Window *window, Uint16 *screen);
++int vgatext_main(void *window, unsigned short *screen);
+ 
+ #endif /* VGATEXT_H */
+diff --git a/rott/winrott.c b/rott/winrott.c
+index 4033304..9dfede5 100644
+--- a/rott/winrott.c
++++ b/rott/winrott.c
+@@ -6,8 +6,8 @@
+ 
+ // typedef unsigned char byte;
+ 
+-int iGLOBAL_SCREENWIDTH = 640;	// bna
+-int iGLOBAL_SCREENHEIGHT = 400; // bna
++int iGLOBAL_SCREENWIDTH = 320;	// bna; Skink Max's, the game's own
++int iGLOBAL_SCREENHEIGHT = 200; // bna
+ 
+ int iGLOBAL_HEALTH_X;
+ int iGLOBAL_HEALTH_Y;
+diff --git a/skinkmax/Makefile b/skinkmax/Makefile
+new file mode 100644
+index 0000000..8b903bf
+--- /dev/null
++++ b/skinkmax/Makefile
+@@ -0,0 +1,56 @@
++# Rise of the Triad (Taradino) for Skink Max: the game, jfaudiolib for its
++# sound and music, and skinkmax/ in place of SDL. Run from the tree's top:
++#   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
++
++CC      ?= cc
++CFLAGS  ?= -O3 -flto
++LDFLAGS ?=
++
++GAME  := rott
++AUDIO := jfaudiolib
++PORT  := skinkmax
++BUILD := build-skinkmax
++
++VERSION := 2026.11.29
++
++GAME_CPPFLAGS := -I$(GAME) -I$(PORT) \
++	-DPACKAGE_STRING='"Taradino $(VERSION)"' -DPACKAGE_TARNAME='"taradino"' \
++	-DHAVE_DIRENT_H
++# The glue sees the game's headers first, then jfaudiolib's sndcards.h
++PORT_CPPFLAGS := $(GAME_CPPFLAGS) -I$(AUDIO)/include
++# jfaudiolib's FX_ and MUSIC_ renamed JF_..., under the game's own
++AUDIO_CPPFLAGS := -I$(AUDIO)/include -I$(AUDIO)/src -include $(PORT)/jfrename.h \
++	-DHAVE_ALSA_PCM -DHAVE_OPL3
++UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
++LDLIBS += -lasound -lpthread -lm
++
++# SDL's parts of the game, replaced by skinkmax/
++NOT_GAME := modexlib fx_mixer sdlmusic adlmusic dukemusc vgatext
++GAME_SRCS := $(filter-out $(NOT_GAME),$(basename $(notdir $(wildcard $(GAME)/*.c))))
++AUDIO_SRCS := drivers fx_man cd multivoc mix mixst pitch vorbis music midi \
++	driver_nosound asssys driver_alsa_pcm driver_opl3 al_midi gmtimbre
++PORT_SRCS := sys modexlib fx_skinkmax music_skinkmax
++
++OBJS := $(addprefix $(BUILD)/game/,$(addsuffix .o,$(GAME_SRCS))) \
++	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
++	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))
++
++$(BUILD)/rott: $(OBJS)
++	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
++
++$(BUILD)/game/%.o: $(GAME)/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(GAME_CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(AUDIO_CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
++
++$(BUILD)/port/%.o: $(PORT)/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(PORT_CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
++
++clean:
++	rm -rf $(BUILD)
++
++.PHONY: clean
+diff --git a/skinkmax/fx_skinkmax.c b/skinkmax/fx_skinkmax.c
+new file mode 100644
+index 0000000..57e2f41
+--- /dev/null
++++ b/skinkmax/fx_skinkmax.c
+@@ -0,0 +1,326 @@
++/*
++ * Rise of the Triad (Taradino) on Skink Max: the sound effects, in place
++ * of rott/fx_mixer.c's SDL_mixer. Taradino's FX_ interface (eight
++ * channels the game picks by number) on jfaudiolib's, renamed JF_FX_ by
++ * jfrename.h: Apogee's own multivoc mixer, which the DOS game used, with
++ * its pitch shifts, out through the ALSA PCM driver Duke Nukem 3D uses on
++ * Skink Max. The sounds stay in the WAD's cache, as the DOS game played
++ * them, and play as they are (Creative Voice or WAVE).
++ *
++ * Copyright (C) 1994-1995 Apogee Software, Ltd.
++ * Copyright (C) 2023 Fabian Greffrath
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "rt_def.h"
++#include "w_wad.h"
++#include "z_zone.h"
++
++#include "fx_man.h"
++#include "rt_sound.h"
++
++#include "snd_tables.h"
++
++#include "sndcards.h" /* jfaudiolib's: ASS_ALSA */
++
++/* jfaudiolib's, renamed (jfrename.h) */
++const char *JF_FX_ErrorString(int ErrorNumber);
++int JF_FX_Init(int SoundCard, int numvoices, int *numchannels, int *samplebits,
++			   int *mixrate, void *initdata);
++int JF_FX_Shutdown(void);
++void JF_FX_SetVolume(int volume);
++void JF_FX_SetReverseStereo(int setting);
++int JF_FX_GetReverseStereo(void);
++int JF_FX_SetPan(int handle, int vol, int left, int right);
++int JF_FX_SetPitch(int handle, int pitchoffset);
++int JF_FX_Pan3D(int handle, int angle, int distance);
++int JF_FX_SoundActive(int handle);
++int JF_FX_StopSound(int handle);
++int JF_FX_PlayAuto3D(char *ptr, unsigned int length, int pitchoffset,
++					 int angle, int distance, int priority,
++					 unsigned int callbackval);
++
++#define MAX_CHANNELS 8
++
++#define CHECK_HANDLE(handle) \
++	if ((handle) < 0 || (handle) >= MAX_CHANNELS) \
++		return (FX_Error);
++
++/* A sound as the WAD has it */
++typedef struct
++{
++	char *data;
++	unsigned int length;
++} sample_t;
++
++static struct
++{
++	sound_t *sfx;
++	int voice; /* jfaudiolib's handle */
++	int x, y;
++} channels[MAX_CHANNELS];
++
++static int FX_Installed = 0;
++static int fx_error = FX_Ok;
++
++void FX_SetReverb(int reverb)
++{
++	(void)reverb;
++}
++
++void FX_SetVolume(int volume)
++{
++	if (FX_Installed)
++		JF_FX_SetVolume(volume);
++}
++
++char *FX_ErrorString(int ErrorNumber)
++{
++	(void)ErrorNumber;
++	return (char *)JF_FX_ErrorString(fx_error);
++}
++
++int FX_StopSound(int handle)
++{
++	CHECK_HANDLE(handle);
++
++	if (channels[handle].sfx)
++	{
++		JF_FX_StopSound(channels[handle].voice);
++
++		if (channels[handle].sfx->count)
++		{
++			channels[handle].sfx->count--;
++		}
++
++		memset(&channels[handle], 0, sizeof(channels[handle]));
++	}
++
++	return FX_Ok;
++}
++
++int FX_SetupCard(void)
++{
++	int channels_out = 2, bits = 16, rate = 48000;
++	int status;
++
++	status = JF_FX_Init(ASS_ALSA, MAX_CHANNELS, &channels_out, &bits, &rate,
++						NULL);
++	if (status != FX_Ok)
++	{
++		fx_error = status;
++		fprintf(stderr, "\n Couldn't open the sound: %s",
++				JF_FX_ErrorString(status));
++		return FX_Error;
++	}
++
++	printf("\n Configured audio device with %.1f kHz (S%d), %d channels.",
++		   (float)rate / 1000, bits, channels_out);
++
++	FX_Installed = true;
++
++	return FX_Ok;
++}
++
++int FX_Shutdown(void)
++{
++	if (FX_Installed)
++	{
++		JF_FX_Shutdown();
++		FX_Installed = 0;
++	}
++
++	return FX_Ok;
++}
++
++extern int SoundNumber(int x);
++
++int FX_Init(void)
++{
++	int i;
++
++	printf("\n Precaching all sound effects... ");
++	for (i = 0; i < SD_LASTSOUND; i++)
++	{
++		int snd = SoundNumber(i);
++
++		if (snd >= 0)
++		{
++			sample_t *s = malloc(sizeof(*s));
++
++			if (!s)
++				break;
++			s->data = W_CacheLumpNum(snd, PU_STATIC, CvtNull, 1);
++			s->length = W_LumpLength(snd);
++			sounds[i].chunk = s;
++		}
++	}
++	printf("done.");
++
++	return FX_Ok;
++}
++
++int FX_SetCallBack(void (*function)(unsigned long))
++{
++	(void)function;
++	return FX_Ok;
++}
++
++void FX_SetReverseStereo(int setting)
++{
++	if (FX_Installed)
++		JF_FX_SetReverseStereo(setting);
++}
++
++int FX_GetReverseStereo(void)
++{
++	return FX_Installed ? JF_FX_GetReverseStereo() : 0;
++}
++
++int FX_SoundActive(int handle)
++{
++	CHECK_HANDLE(handle);
++
++	return channels[handle].sfx ? JF_FX_SoundActive(channels[handle].voice)
++								: 0;
++}
++
++int FX_VoiceAvailable(int priority)
++{
++	int i;
++	int min_prio = 255, min_chan = -1;
++
++	for (i = 0; i < MAX_CHANNELS; i++)
++	{
++		if (!channels[i].sfx || !FX_SoundActive(i))
++		{
++			return i;
++		}
++
++		if (channels[i].sfx->priority < min_prio)
++		{
++			min_prio = channels[i].sfx->priority;
++			min_chan = i;
++		}
++	}
++
++	if (priority > min_prio)
++	{
++		return min_chan;
++	}
++
++	return -1;
++}
++
++int FX_Play(int handle, int sndnum, int pitchoffset, int angle, int distance,
++			int priority)
++{
++	sample_t *s;
++	int voice;
++
++	CHECK_HANDLE(handle);
++
++	FX_StopSound(handle);
++
++	s = sounds[sndnum].chunk;
++	if (!FX_Installed || !s)
++		return -1;
++
++	voice = JF_FX_PlayAuto3D(s->data, s->length, pitchoffset, angle, distance,
++							 priority, (unsigned int)sndnum);
++	if (voice < 0)
++		return -1;
++
++	sounds[sndnum].count++;
++	channels[handle].sfx = &sounds[sndnum];
++	channels[handle].voice = voice;
++
++	return handle;
++}
++
++int FX_SetXY(int handle, int x, int y)
++{
++	CHECK_HANDLE(handle);
++
++	channels[handle].x = x;
++	channels[handle].y = y;
++
++	return FX_Ok;
++}
++
++int FX_SetPitch(int handle, int pitchoffset)
++{
++	CHECK_HANDLE(handle);
++
++	if (channels[handle].sfx)
++		JF_FX_SetPitch(channels[handle].voice, pitchoffset);
++
++	return FX_Ok;
++}
++
++int FX_Pan3D(int handle, int angle, int distance)
++{
++	CHECK_HANDLE(handle);
++
++	if (channels[handle].sfx)
++		JF_FX_Pan3D(channels[handle].voice, angle, distance);
++
++	return FX_Ok;
++}
++
++int FX_SetPan(int handle, int vol, int left, int right)
++{
++	CHECK_HANDLE(handle);
++
++	if (channels[handle].sfx)
++		JF_FX_SetPan(channels[handle].voice, vol, left, right);
++
++	return FX_Ok;
++}
++
++int FX_StopAllSounds(void)
++{
++	int i;
++
++	for (i = 0; i < MAX_CHANNELS; i++)
++	{
++		FX_StopSound(i);
++	}
++
++	return FX_Ok;
++}
++
++int FX_AllSoundsRTP(void)
++{
++	int i;
++
++	for (i = 0; i < MAX_CHANNELS; i++)
++	{
++		if (FX_SoundActive(i))
++		{
++			if (channels[i].x | channels[i].y)
++			{
++				SD_PanRTP(i, channels[i].x, channels[i].y);
++			}
++		}
++		else
++		{
++			FX_StopSound(i);
++		}
++	}
++
++	return FX_Ok;
++}
+diff --git a/skinkmax/jfrename.h b/skinkmax/jfrename.h
+new file mode 100644
+index 0000000..38c88d2
+--- /dev/null
++++ b/skinkmax/jfrename.h
+@@ -0,0 +1,98 @@
++/* jfaudiolib's FX_ and MUSIC_ functions and variables, renamed JF_..., so the
++ * game's own FX_ and MUSIC_ (Taradino's, a different interface by the same
++ * names) can be built on them: included first in each jfaudiolib file and
++ * in the glue (fx_skinkmax.c, music_skinkmax.c). Generated from
++ * jfaudiolib's sources; its enum values and macros keep their names. */
++
++#ifndef SKINKMAX_JFRENAME_H
++#define SKINKMAX_JFRENAME_H
++
++#define FX_EndLooping JF_FX_EndLooping
++#define FX_ErrorCode JF_FX_ErrorCode
++#define FX_ErrorString JF_FX_ErrorString
++#define FX_GetCurrentDriver JF_FX_GetCurrentDriver
++#define FX_GetCurrentDriverName JF_FX_GetCurrentDriverName
++#define FX_GetFrequency JF_FX_GetFrequency
++#define FX_GetMaxReverbDelay JF_FX_GetMaxReverbDelay
++#define FX_GetReverbDelay JF_FX_GetReverbDelay
++#define FX_GetReverseStereo JF_FX_GetReverseStereo
++#define FX_GetVolume JF_FX_GetVolume
++#define FX_Init JF_FX_Init
++#define FX_Installed JF_FX_Installed
++#define FX_Pan3D JF_FX_Pan3D
++#define FX_PauseSound JF_FX_PauseSound
++#define FX_PlayAuto JF_FX_PlayAuto
++#define FX_PlayAuto3D JF_FX_PlayAuto3D
++#define FX_PlayLoopedAuto JF_FX_PlayLoopedAuto
++#define FX_PlayLoopedRaw JF_FX_PlayLoopedRaw
++#define FX_PlayLoopedVOC JF_FX_PlayLoopedVOC
++#define FX_PlayLoopedWAV JF_FX_PlayLoopedWAV
++#define FX_PlayRaw JF_FX_PlayRaw
++#define FX_PlayRaw3D JF_FX_PlayRaw3D
++#define FX_PlayVOC JF_FX_PlayVOC
++#define FX_PlayVOC3D JF_FX_PlayVOC3D
++#define FX_PlayWAV JF_FX_PlayWAV
++#define FX_PlayWAV3D JF_FX_PlayWAV3D
++#define FX_SetCallback JF_FX_SetCallback
++#define FX_SetCallBack JF_FX_SetCallBack
++#define FX_SetErrorCode JF_FX_SetErrorCode
++#define FX_SetFastReverb JF_FX_SetFastReverb
++#define FX_SetFrequency JF_FX_SetFrequency
++#define FX_SetPan JF_FX_SetPan
++#define FX_SetPitch JF_FX_SetPitch
++#define FX_SetReverb JF_FX_SetReverb
++#define FX_SetReverbDelay JF_FX_SetReverbDelay
++#define FX_SetReverseStereo JF_FX_SetReverseStereo
++#define FX_SetVolume JF_FX_SetVolume
++#define FX_Shutdown JF_FX_Shutdown
++#define FX_SoundActive JF_FX_SoundActive
++#define FX_SoundsPlaying JF_FX_SoundsPlaying
++#define FX_StartDemandFeedPlayback JF_FX_StartDemandFeedPlayback
++#define FX_StartRecording JF_FX_StartRecording
++#define FX_StopAllSounds JF_FX_StopAllSounds
++#define FX_StopRecord JF_FX_StopRecord
++#define FX_StopSound JF_FX_StopSound
++#define FX_VoiceAvailable JF_FX_VoiceAvailable
++#define MUSIC_Continue JF_MUSIC_Continue
++#define MUSIC_CurrentFadeVolume JF_MUSIC_CurrentFadeVolume
++#define MUSIC_EMIDIPersonality JF_MUSIC_EMIDIPersonality
++#define MUSIC_EndingFadeVolume JF_MUSIC_EndingFadeVolume
++#define MUSIC_ErrorCode JF_MUSIC_ErrorCode
++#define MUSIC_ErrorString JF_MUSIC_ErrorString
++#define MUSIC_FadeActive JF_MUSIC_FadeActive
++#define MUSIC_FadeLength JF_MUSIC_FadeLength
++#define MUSIC_FadeRate JF_MUSIC_FadeRate
++#define MUSIC_FadeRoutine JF_MUSIC_FadeRoutine
++#define MUSIC_FadeTask JF_MUSIC_FadeTask
++#define MUSIC_FadeVolume JF_MUSIC_FadeVolume
++#define MUSIC_GetContext JF_MUSIC_GetContext
++#define MUSIC_GetCurrentDriver JF_MUSIC_GetCurrentDriver
++#define MUSIC_GetCurrentDriverName JF_MUSIC_GetCurrentDriverName
++#define MUSIC_GetSongLength JF_MUSIC_GetSongLength
++#define MUSIC_GetSongPosition JF_MUSIC_GetSongPosition
++#define MUSIC_GetVolume JF_MUSIC_GetVolume
++#define MUSIC_Init JF_MUSIC_Init
++#define MUSIC_InitFM JF_MUSIC_InitFM
++#define MUSIC_LastFadeVolume JF_MUSIC_LastFadeVolume
++#define MUSIC_MidiFunctions JF_MUSIC_MidiFunctions
++#define MUSIC_Pause JF_MUSIC_Pause
++#define MUSIC_PlaySong JF_MUSIC_PlaySong
++#define MUSIC_RegisterTimbreBank JF_MUSIC_RegisterTimbreBank
++#define MUSIC_RerouteMidiChannel JF_MUSIC_RerouteMidiChannel
++#define MUSIC_ResetMidiChannelVolumes JF_MUSIC_ResetMidiChannelVolumes
++#define MUSIC_SetContext JF_MUSIC_SetContext
++#define MUSIC_SetErrorCode JF_MUSIC_SetErrorCode
++#define MUSIC_SetLoopFlag JF_MUSIC_SetLoopFlag
++#define MUSIC_SetMaxFMMidiChannel JF_MUSIC_SetMaxFMMidiChannel
++#define MUSIC_SetMidiChannelVolume JF_MUSIC_SetMidiChannelVolume
++#define MUSIC_SetSongPosition JF_MUSIC_SetSongPosition
++#define MUSIC_SetSongTick JF_MUSIC_SetSongTick
++#define MUSIC_SetSongTime JF_MUSIC_SetSongTime
++#define MUSIC_SetVolume JF_MUSIC_SetVolume
++#define MUSIC_Shutdown JF_MUSIC_Shutdown
++#define MUSIC_SongPlaying JF_MUSIC_SongPlaying
++#define MUSIC_SoundDevice JF_MUSIC_SoundDevice
++#define MUSIC_StopFade JF_MUSIC_StopFade
++#define MUSIC_StopSong JF_MUSIC_StopSong
++
++#endif
+diff --git a/skinkmax/modexlib.c b/skinkmax/modexlib.c
+new file mode 100644
+index 0000000..1571221
+--- /dev/null
++++ b/skinkmax/modexlib.c
+@@ -0,0 +1,536 @@
++/*
++ * Rise of the Triad (Taradino) on Skink Max: the picture, in place of
++ * rott/modexlib.c's SDL window. The game draws its 8-bit 320x200 frame
++ * into ordinary memory, as before; each frame is copied to the
++ * framebuffer's 8-bit 320x200 mode, two pages flipped by panning, and the
++ * palette is the hardware's. Built on Taradino's modexlib.c.
++ *
++ * Copyright (C) 1994-1995 Apogee Software, Ltd.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <linux/fb.h>
++
++#include "modexlib.h"
++#include "rt_util.h"
++#include "isr.h" // for VBLCOUNTER
++#include "rt_main.h" // for QuitGame
++
++#include "sys.h"
++
++// GLOBAL VARIABLES
++
++boolean StretchScreen = 0; // the screen is 320x200: never stretched
++int uiscale = 1;
++
++int linewidth;
++int ylookup[600]; // just set to max res
++byte *SCREEN_BUFFER;
++int screensize;
++byte *bufferofs;
++byte *displayofs;
++boolean graphicsmode = false;
++
++void DrawCenterAim();
++static void count_init(void);
++
++#define SRC_W 320
++#define SRC_H 200
++
++static byte *frame; /* the game's picture */
++
++static int fb_fd = -1;
++static struct fb_var_screeninfo fb_orig, fb_var;
++static int fb_mode_set;
++static uint8_t *fb_mem;
++static size_t fb_mem_len;
++static unsigned int fb_line;
++static int fb_page;
++
++static byte hw_palette[768]; /* 8 bits a component */
++
++static void fb_restore(void)
++{
++	if (fb_mem)
++	{
++		munmap(fb_mem, fb_mem_len);
++		fb_mem = NULL;
++	}
++	if (fb_mode_set)
++	{
++		ioctl(fb_fd, FBIOPUT_VSCREENINFO, &fb_orig);
++		fb_mode_set = 0;
++	}
++	if (fb_fd >= 0)
++	{
++		close(fb_fd);
++		fb_fd = -1;
++	}
++}
++
++static int fb_open(void)
++{
++	struct fb_fix_screeninfo fix;
++
++	fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++	if (fb_fd < 0)
++	{
++		fprintf(stderr, "rott: /dev/fb0: %s\n", strerror(errno));
++		return -1;
++	}
++	if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_orig) < 0)
++	{
++		fprintf(stderr, "rott: FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++		return -1;
++	}
++	fb_var = fb_orig;
++	fb_var.xres = fb_var.xres_virtual = SRC_W;
++	fb_var.yres = SRC_H;
++	fb_var.yres_virtual = SRC_H * 2;
++	fb_var.xoffset = fb_var.yoffset = 0;
++	fb_var.bits_per_pixel = 8;
++	fb_var.grayscale = 0;
++	fb_var.activate = FB_ACTIVATE_NOW;
++	if (ioctl(fb_fd, FBIOPUT_VSCREENINFO, &fb_var) < 0)
++	{
++		fprintf(stderr, "rott: can't set %dx%d, 8 bits: %s\n", SRC_W, SRC_H,
++				strerror(errno));
++		return -1;
++	}
++	fb_mode_set = 1;
++	if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &fb_var) < 0 ||
++		ioctl(fb_fd, FBIOGET_FSCREENINFO, &fix) < 0)
++	{
++		fprintf(stderr, "rott: can't read the framebuffer's mode: %s\n",
++				strerror(errno));
++		return -1;
++	}
++	if (fb_var.xres != SRC_W || fb_var.yres != SRC_H ||
++		fb_var.bits_per_pixel != 8 || fb_var.yres_virtual < SRC_H * 2 ||
++		fix.visual != FB_VISUAL_PSEUDOCOLOR)
++	{
++		fprintf(stderr,
++				"rott: the framebuffer gave %dx%d (%d high), %d bits, not "
++				"%dx%d, 8 bits\n",
++				fb_var.xres, fb_var.yres, fb_var.yres_virtual,
++				fb_var.bits_per_pixel, SRC_W, SRC_H);
++		return -1;
++	}
++	fb_line = fix.line_length;
++	fb_mem_len = (size_t)fb_line * SRC_H * 2;
++	fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd,
++				  0);
++	if (fb_mem == MAP_FAILED)
++	{
++		fb_mem = NULL;
++		fprintf(stderr, "rott: mmap /dev/fb0: %s\n", strerror(errno));
++		return -1;
++	}
++	memset(fb_mem, 0, fb_mem_len);
++	fb_page = 1;
++	return 0;
++}
++
++/* The palette, 8 bits a component, to the hardware at once, as the VGA
++ * DAC took it */
++void VL_PutHWPalette(const byte *rgb)
++{
++	uint16_t r[256], g[256], b[256];
++	struct fb_cmap cmap = { 0, 256, r, g, b, NULL };
++	int i;
++
++	memcpy(hw_palette, rgb, sizeof(hw_palette));
++	if (fb_fd < 0)
++		return;
++	for (i = 0; i < 256; i++)
++	{
++		r[i] = hw_palette[i * 3] * 0x101;
++		g[i] = hw_palette[i * 3 + 1] * 0x101;
++		b[i] = hw_palette[i * 3 + 2] * 0x101;
++	}
++	ioctl(fb_fd, FBIOPUTCMAP, &cmap);
++}
++
++void VL_GetHWPalette(byte *rgb)
++{
++	memcpy(rgb, hw_palette, sizeof(hw_palette));
++}
++
++/*
++====================
++=
++= GraphicsMode
++=
++====================
++*/
++
++void *VL_GetVideoWindow(void)
++{
++	return NULL;
++}
++
++void SetShowCursor(int show)
++{
++	(void)show;
++}
++
++void GraphicsMode(void)
++{
++	if (iGLOBAL_SCREENWIDTH != SRC_W || iGLOBAL_SCREENHEIGHT != SRC_H)
++		Error("Skink Max runs Rise of the Triad at %dx%d only\n", SRC_W,
++			  SRC_H);
++
++	if (SM_ConsoleOpen() < 0 || (fb_fd < 0 && fb_open() < 0))
++	{
++		fb_restore();
++		SM_ConsoleRestore();
++		exit(1);
++	}
++
++	/* Once: the game keeps pointers into it */
++	if (!frame)
++	{
++		frame = calloc(1, SRC_W * SRC_H);
++		if (!frame)
++			Error("Out of memory for the screen\n");
++		count_init();
++	}
++
++	VL_PutHWPalette(hw_palette);
++	graphicsmode = true;
++}
++
++void ToggleFullScreen(void)
++{
++	/* there is only the whole screen */
++}
++
++/*
++====================
++=
++= SetTextMode
++=
++====================
++*/
++void SetTextMode(void)
++{
++	fb_restore();
++	SM_ConsoleRestore();
++	graphicsmode = false;
++}
++
++/*
++====================
++=
++= TurnOffTextCursor
++=
++====================
++*/
++void TurnOffTextCursor(void)
++{
++}
++
++/*
++====================
++=
++= WaitVBL
++=
++====================
++*/
++
++static uint64_t next_time = 0;
++
++void WaitVBL(void)
++{
++	uint64_t now = SM_Micros() / 1000;
++
++	if (next_time == 0)
++		next_time = now + VBLCOUNTER;
++
++	if (next_time > now)
++		SM_Sleep((int)(next_time - now));
++	next_time += VBLCOUNTER;
++}
++
++/*
++=======================
++=
++= VL_SetVGAPlaneMode
++=
++=======================
++*/
++
++void VL_SetVGAPlaneMode(void)
++{
++	int i, offset;
++
++	GraphicsMode();
++
++	//
++	// set up lookup tables
++	//
++	linewidth = iGLOBAL_SCREENWIDTH;
++
++	offset = 0;
++
++	for (i = 0; i < iGLOBAL_SCREENHEIGHT; i++)
++	{
++		ylookup[i] = offset;
++		offset += linewidth;
++	}
++
++	screensize = iGLOBAL_SCREENHEIGHT * iGLOBAL_SCREENWIDTH;
++
++	SCREEN_BUFFER = displayofs = bufferofs = frame;
++
++	uiscale = GetScreenScale();
++
++	XFlipPage();
++}
++
++/*
++=======================
++=
++= VL_CopyPlanarPage
++=
++=======================
++*/
++void VL_CopyPlanarPage(byte *src, byte *dest)
++{
++	memcpy(dest, src, screensize);
++}
++
++/*
++=======================
++=
++= VL_CopyPlanarPageToMemory
++=
++=======================
++*/
++void VL_CopyPlanarPageToMemory(byte *src, byte *dest)
++{
++	memcpy(dest, src, screensize);
++}
++
++/*
++=================
++=
++= VL_ClearBuffer
++=
++= Fill the entire video buffer with a given color
++=
++=================
++*/
++
++void VL_ClearBuffer(byte *buf, byte color)
++{
++	memset((byte *)buf, color, screensize);
++}
++
++/*
++=================
++=
++= VL_ClearVideo
++=
++= Fill the entire video buffer with a given color
++=
++=================
++*/
++
++void VL_ClearVideo(byte color)
++{
++	memset(frame, color, SRC_W * SRC_H);
++}
++
++/* With ROTT_FPS=n, the frame rate every n seconds. A benchmark: with
++ * ROTT_BENCH=from,to, the frames shown between those seconds after the
++ * start, and the game quits after them. Started with DEMOEXIT and left
++ * alone, the game plays its demos, in real time, so every run draws the
++ * same scenes */
++static uint64_t fps_every, fps_start;
++static long fps_frames;
++static uint64_t bench_start, bench_from, bench_to;
++static long bench_frames;
++
++static void count_init(void)
++{
++	const char *env;
++	int from, to;
++
++	env = getenv("ROTT_FPS");
++	if (env && atoi(env) > 0)
++		fps_every = (uint64_t)atoi(env) * 1000000u;
++	env = getenv("ROTT_BENCH");
++	if (env && sscanf(env, "%d,%d", &from, &to) == 2 && from >= 0 && to > from)
++	{
++		bench_start = SM_Micros();
++		bench_from = (uint64_t)from * 1000000u;
++		bench_to = (uint64_t)to * 1000000u;
++	}
++}
++
++static void count_frame(void)
++{
++	uint64_t t;
++
++	if (bench_to)
++	{
++		t = SM_Micros() - bench_start;
++		if (t >= bench_from && t < bench_to)
++			bench_frames++;
++		if (t >= bench_to)
++		{
++			fprintf(stderr, "rott: bench: %ld frames from %.0f to %.0f s, %.2f fps\n",
++					bench_frames, bench_from / 1e6, bench_to / 1e6,
++					bench_frames * 1e6 / (bench_to - bench_from));
++			bench_to = 0;
++			QuitGame();
++		}
++	}
++	if (!fps_every)
++		return;
++	t = SM_Micros();
++	if (!fps_start)
++		fps_start = t;
++	fps_frames++;
++	if (t - fps_start >= fps_every)
++	{
++		fprintf(stderr, "rott: %ld frames in %.2f s, %.2f fps\n", fps_frames,
++				(t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
++		fps_start = t;
++		fps_frames = 0;
++	}
++}
++
++/* The frame into the page not shown, in 64-bit words, then shown */
++static void show_frame(void)
++{
++	uint8_t *page;
++	int y, x;
++
++	if (!frame || !fb_mem)
++		return;
++	count_frame();
++	page = fb_mem + (size_t)fb_page * SRC_H * fb_line;
++	for (y = 0; y < SRC_H; y++)
++	{
++		const uint64_t *from = (const uint64_t *)(frame + (size_t)y * SRC_W);
++		volatile uint64_t *to = (volatile uint64_t *)(page + (size_t)y * fb_line);
++
++		for (x = 0; x < SRC_W / 8; x++)
++			to[x] = from[x];
++	}
++	fb_var.yoffset = fb_page * SRC_H;
++	fb_var.activate = FB_ACTIVATE_NOW;
++	ioctl(fb_fd, FBIOPAN_DISPLAY, &fb_var);
++	fb_page ^= 1;
++}
++
++/* C version of rt_vh_a.asm */
++
++void VH_UpdateScreen(void)
++{
++	DrawCenterAim();
++	show_frame();
++}
++
++/*
++=================
++=
++= XFlipPage
++=
++=================
++*/
++
++void XFlipPage(void)
++{
++	DrawCenterAim();
++	show_frame();
++}
++
++void EnableScreenStretch(void)
++{
++}
++
++void DisableScreenStretch(void)
++{
++}
++
++/* A screenshot: the frame as an 8-bit Windows bitmap */
++static void put16(FILE *f, unsigned v)
++{
++	fputc(v & 0xff, f);
++	fputc((v >> 8) & 0xff, f);
++}
++
++static void put32(FILE *f, unsigned v)
++{
++	put16(f, v & 0xffff);
++	put16(f, v >> 16);
++}
++
++int VL_SaveBMP(const char *file)
++{
++	const unsigned image = SRC_W * SRC_H, offset = 14 + 40 + 256 * 4;
++	FILE *f;
++	int i, y;
++
++	if (!frame)
++		return -1;
++	f = fopen(file, "wb");
++	if (!f)
++		return -1;
++	fputs("BM", f);
++	put32(f, offset + image);
++	put32(f, 0);
++	put32(f, offset);
++	put32(f, 40);
++	put32(f, SRC_W);
++	put32(f, SRC_H); /* bottom row first */
++	put16(f, 1);
++	put16(f, 8);
++	put32(f, 0);
++	put32(f, image);
++	put32(f, 2835);
++	put32(f, 2835);
++	put32(f, 256);
++	put32(f, 0);
++	for (i = 0; i < 256; i++)
++	{
++		fputc(hw_palette[i * 3 + 2], f);
++		fputc(hw_palette[i * 3 + 1], f);
++		fputc(hw_palette[i * 3], f);
++		fputc(0, f);
++	}
++	for (y = SRC_H - 1; y >= 0; y--)
++		fwrite(frame + (size_t)y * SRC_W, 1, SRC_W, f);
++	return fclose(f) == 0 ? 0 : -1;
++}
++
++/* The DOS end screen: kept, and put on the console once it's back in
++ * text mode, as the game left it in the VGA's text memory */
++int vgatext_main(void *window, unsigned short *screen)
++{
++	(void)window;
++	if (screen)
++		SM_SetEndScreen(screen);
++	return 0;
++}
+diff --git a/skinkmax/music_skinkmax.c b/skinkmax/music_skinkmax.c
+new file mode 100644
+index 0000000..c447eb4
+--- /dev/null
++++ b/skinkmax/music_skinkmax.c
+@@ -0,0 +1,170 @@
++/*
++ * Rise of the Triad (Taradino) on Skink Max: the music, in place of
++ * rott/dukemusc.c, sdlmusic.c and adlmusic.c. Taradino's MUSIC_ interface
++ * on jfaudiolib's, renamed JF_MUSIC_ by jfrename.h: Apogee's own MIDI
++ * player and AL_MIDI, with the instruments of Rise of the Triad's source
++ * release (gmtimbre.c), on Skink Max's OPL3 chip, as the DOS game played
++ * them on an FM card. Music mode 1 is the chip, 0 none.
++ *
++ * Copyright (C) 1994-1995 Apogee Software, Ltd.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <stdio.h>
++
++#include "music.h"
++
++#include "sndcards.h" /* jfaudiolib's: ASS_OPL3 */
++
++/* jfaudiolib's, renamed (jfrename.h) */
++typedef struct
++{
++	unsigned int tickposition;
++	unsigned int milliseconds;
++	unsigned int measure;
++	unsigned int beat;
++	unsigned int tick;
++} jf_songposition;
++
++const char *JF_MUSIC_ErrorString(int ErrorNumber);
++int JF_MUSIC_Init(int SoundCard, const char *params);
++int JF_MUSIC_Shutdown(void);
++void JF_MUSIC_SetVolume(int volume);
++int JF_MUSIC_SongPlaying(void);
++void JF_MUSIC_Continue(void);
++void JF_MUSIC_Pause(void);
++int JF_MUSIC_StopSong(void);
++int JF_MUSIC_PlaySong(void *song, unsigned int length, int loopflag);
++void JF_MUSIC_SetSongTime(unsigned int milliseconds);
++void JF_MUSIC_GetSongPosition(jf_songposition *pos);
++int JF_MUSIC_FadeVolume(int tovolume, int milliseconds);
++int JF_MUSIC_FadeActive(void);
++extern int JF_MUSIC_ErrorCode;
++
++/* Off and the chip: the menu's choice between two players goes */
++const int num_music_modules = 2;
++
++unsigned char *music_songdata = NULL;
++size_t music_songdatasize = 0;
++int music_loopflag = MUSIC_PlayOnce;
++
++/* Kept in the configuration file, as Taradino writes it, with its default:
++ * unused on the OPL3, but an empty value is a line its reader rejects */
++char *soundfont_cfg = "soundfont.sf2";
++
++static int started;
++
++int MUSIC_Init(int mode)
++{
++	int status;
++
++	if (started)
++		return MUSIC_Ok;
++	if (mode == 0)
++		return MUSIC_Ok;
++
++	status = JF_MUSIC_Init(ASS_OPL3, NULL);
++	if (status != MUSIC_Ok)
++	{
++		fprintf(stderr, "\n Couldn't start the music: %s",
++				JF_MUSIC_ErrorString(JF_MUSIC_ErrorCode));
++		return MUSIC_Error;
++	}
++	started = 1;
++	return MUSIC_Ok;
++}
++
++int MUSIC_Shutdown(void)
++{
++	music_loopflag = MUSIC_PlayOnce;
++	if (!started)
++		return MUSIC_Ok;
++	started = 0;
++	return JF_MUSIC_Shutdown();
++}
++
++void MUSIC_SetVolume(int volume)
++{
++	if (started)
++		JF_MUSIC_SetVolume(volume);
++}
++
++int MUSIC_SongPlaying(void)
++{
++	return started ? JF_MUSIC_SongPlaying() : __FX_FALSE;
++}
++
++void MUSIC_Continue(void)
++{
++	if (started)
++		JF_MUSIC_Continue();
++}
++
++void MUSIC_Pause(void)
++{
++	if (started)
++		JF_MUSIC_Pause();
++}
++
++int MUSIC_StopSong(void)
++{
++	music_songdata = NULL;
++	music_songdatasize = 0;
++
++	return started ? JF_MUSIC_StopSong() : MUSIC_Ok;
++}
++
++int MUSIC_PlaySong(unsigned char *song, int size, int loopflag)
++{
++	MUSIC_StopSong();
++
++	if (size < 1)
++	{
++		return MUSIC_Error;
++	}
++
++	music_songdata = song;
++	music_songdatasize = size;
++	music_loopflag = loopflag;
++
++	return started ? JF_MUSIC_PlaySong(song, (unsigned int)size, loopflag)
++				   : MUSIC_Ok;
++}
++
++void MUSIC_SetSongTime(unsigned long milliseconds)
++{
++	if (started)
++		JF_MUSIC_SetSongTime((unsigned int)milliseconds);
++}
++
++void MUSIC_GetSongPosition(songposition *pos)
++{
++	jf_songposition p = { 0 };
++
++	if (started)
++		JF_MUSIC_GetSongPosition(&p);
++	pos->tickposition = p.tickposition;
++	pos->milliseconds = p.milliseconds;
++	pos->measure = p.measure;
++	pos->beat = p.beat;
++	pos->tick = p.tick;
++}
++
++int MUSIC_FadeVolume(int tovolume, int milliseconds)
++{
++	return started ? JF_MUSIC_FadeVolume(tovolume, milliseconds) : MUSIC_Ok;
++}
++
++int MUSIC_FadeActive(void)
++{
++	return started ? JF_MUSIC_FadeActive() : __FX_FALSE;
++}
+diff --git a/skinkmax/sys.c b/skinkmax/sys.c
+new file mode 100644
+index 0000000..d0eeb87
+--- /dev/null
++++ b/skinkmax/sys.c
+@@ -0,0 +1,516 @@
++/*
++ * Rise of the Triad (Taradino) on Skink Max: the system underneath, in
++ * place of SDL. The console, keyboard and mouse code is Duke Nukem 3D's
++ * Skink Max layer's (skinkmax-cports user/duke3d), which began from
++ * czduke's czlayer.c:
++ *
++ *   console  : the one the game is started from, or the first free one
++ *              when started from elsewhere (which needs root), in
++ *              graphics mode, its modes put back as the game exits
++ *   keyboard : that console's, read raw (K_MEDIUMRAW)
++ *   mouse    : the first event device with X and Y movement and a left
++ *              button
++ *   pads     : event devices with X and Y axes and buttons
++ *   time     : CLOCK_MONOTONIC
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#define _GNU_SOURCE
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "sys.h"
++
++/* ------------------------------------------------------------------ time */
++
++uint64_t SM_Micros(void)
++{
++	static uint64_t base;
++	struct timespec ts;
++	uint64_t t;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++	if (!base)
++		base = t;
++	return t - base;
++}
++
++void SM_Sleep(int ms)
++{
++	struct timespec ts;
++
++	if (ms <= 0)
++		return;
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
++	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++	{
++	}
++}
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;		/* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1; /* the console that was showing, if switched */
++static struct termios con_old_term;
++static uint16_t end_screen[80 * 25];
++static int end_screen_set;
++
++void SM_SetEndScreen(const uint16_t *cells)
++{
++	memcpy(end_screen, cells, sizeof(end_screen));
++	end_screen_set = 1;
++}
++
++/* The VGA text screen in the console's colours and characters: code
++ * page 437 to UTF-8, the attribute's foreground and background to SGR
++ * (VGA's colour order is blue first, ANSI's red) */
++static void print_end_screen(void)
++{
++	static const unsigned short cp437_high[128] = {
++		0x00c7, 0x00fc, 0x00e9, 0x00e2, 0x00e4, 0x00e0, 0x00e5, 0x00e7,
++		0x00ea, 0x00eb, 0x00e8, 0x00ef, 0x00ee, 0x00ec, 0x00c4, 0x00c5,
++		0x00c9, 0x00e6, 0x00c6, 0x00f4, 0x00f6, 0x00f2, 0x00fb, 0x00f9,
++		0x00ff, 0x00d6, 0x00dc, 0x00a2, 0x00a3, 0x00a5, 0x20a7, 0x0192,
++		0x00e1, 0x00ed, 0x00f3, 0x00fa, 0x00f1, 0x00d1, 0x00aa, 0x00ba,
++		0x00bf, 0x2310, 0x00ac, 0x00bd, 0x00bc, 0x00a1, 0x00ab, 0x00bb,
++		0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
++		0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
++		0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
++		0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
++		0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b,
++		0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
++		0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4,
++		0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229,
++		0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248,
++		0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0,
++	};
++	static const unsigned char ansi_of_vga[8] = { 0, 4, 2, 6, 1, 5, 3, 7 };
++	int row, col, last = -1;
++
++	if (!end_screen_set)
++		return;
++	end_screen_set = 0;
++	fputs("\033[H\033[2J", stdout);
++	for (row = 0; row < 25; row++)
++	{
++		for (col = 0; col < 80; col++)
++		{
++			uint16_t cell = end_screen[row * 80 + col];
++			unsigned ch = cell & 0xff, attr = cell >> 8;
++			unsigned u;
++
++			if (attr != (unsigned)last)
++			{
++				printf("\033[0;%s3%d;4%dm", (attr & 8) ? "1;" : "",
++					   ansi_of_vga[attr & 7], ansi_of_vga[(attr >> 4) & 7]);
++				last = (int)attr;
++			}
++			u = ch < 32 ? ' ' : ch < 128 ? ch : cp437_high[ch - 128];
++			if (u < 0x80)
++				putchar((int)u);
++			else if (u < 0x800)
++				printf("%c%c", 0xc0 | (u >> 6), 0x80 | (u & 0x3f));
++			else
++				printf("%c%c%c", 0xe0 | (u >> 12), 0x80 | ((u >> 6) & 0x3f),
++					   0x80 | (u & 0x3f));
++		}
++		/* 80 columns fill the line; the cursor wraps on the next */
++		if (row < 24)
++			fputs("\033[0m\n", stdout);
++		last = -1;
++	}
++	fputs("\033[0m\n", stdout);
++	fflush(stdout);
++}
++
++void SM_ConsoleRestore(void)
++{
++	if (con < 0)
++		return;
++	ioctl(con, KDSKBMODE, con_old_kbmode);
++	ioctl(con, KDSETMODE, KD_TEXT);
++	tcsetattr(con, TCSANOW, &con_old_term);
++	if (con_old_vt > 0)
++	{
++		ioctl(con, VT_ACTIVATE, con_old_vt);
++		ioctl(con, VT_WAITACTIVE, con_old_vt);
++	}
++	close(con);
++	con = -1;
++	print_end_screen();
++}
++
++static void fatal_signal(int sig)
++{
++	SM_ConsoleRestore();
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++
++int SM_ConsoleOpen(void)
++{
++	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
++								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
++	struct termios t;
++	struct vt_stat vts;
++	struct stat st;
++	char name[16];
++	int tty0, vt = -1;
++	size_t i;
++
++	if (con >= 0)
++		return 0;
++
++	if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0)
++	{
++		/* Started from a console: that one, already showing */
++		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++	}
++	else
++	{
++		tty0 = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
++		if (tty0 < 0)
++		{
++			fprintf(stderr, "rott: not on a console, and /dev/tty0: %s\n",
++					strerror(errno));
++			return -1;
++		}
++		if (ioctl(tty0, VT_GETSTATE, &vts) < 0 ||
++			ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 1)
++		{
++			fprintf(stderr, "rott: no free virtual terminal: %s\n",
++					strerror(errno));
++			close(tty0);
++			return -1;
++		}
++		close(tty0);
++		snprintf(name, sizeof(name), "/dev/tty%d", vt);
++		con = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
++		if (con >= 0 && ioctl(con, KDGKBMODE, &con_old_kbmode) != 0)
++		{
++			fprintf(stderr, "rott: %s isn't a virtual terminal\n", name);
++			close(con);
++			con = -1;
++			return -1;
++		}
++		con_old_vt = vts.v_active;
++	}
++	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
++	{
++		fprintf(stderr, "rott: %s: %s\n", name, strerror(errno));
++		if (con >= 0)
++			close(con);
++		con = -1;
++		return -1;
++	}
++	if (vt > 0 &&
++		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
++	{
++		fprintf(stderr, "rott: can't switch to %s: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
++	{
++		fprintf(stderr, "rott: can't put %s in graphics mode: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	/* No echo, signals or line buffering; reads that return at once
++	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++	 * shares); and the keyboard's keycodes, with presses and releases */
++	t = con_old_term;
++	cfmakeraw(&t);
++	t.c_cc[VMIN] = 0;
++	t.c_cc[VTIME] = 0;
++	tcsetattr(con, TCSAFLUSH, &t);
++	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
++	{
++		fprintf(stderr, "rott: can't read %s's keyboard raw: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	atexit(SM_ConsoleRestore);
++	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
++		signal(fatal[i], fatal_signal);
++	return 0;
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++void SM_PollKeyboard(void (*key)(int code, int pressed))
++{
++	static unsigned char seq[3];
++	static int seq_len;
++	unsigned char buf[64];
++	ssize_t n, i;
++
++	if (con < 0)
++		return;
++	while ((n = read(con, buf, sizeof(buf))) > 0)
++	{
++		for (i = 0; i < n; i++)
++		{
++			if (seq_len > 0)
++			{
++				seq[seq_len++] = buf[i];
++				if (seq_len == 3)
++				{
++					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
++						!(seq[0] & 0x80));
++					seq_len = 0;
++				}
++			}
++			else if ((buf[i] & 0x7f) == 0)
++			{
++				seq[0] = buf[i];
++				seq_len = 1;
++			}
++			else
++			{
++				key(buf[i] & 0x7f, !(buf[i] & 0x80));
++			}
++		}
++	}
++}
++
++/* ---------------------------------------------------------- event devices */
++
++static int has_bit(const unsigned long *bits, int bit)
++{
++	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++/* The event devices in /dev/input order (event0, event1, ... event10) */
++static int event_paths(char paths[][32], int max)
++{
++	int found = 0, i;
++
++	for (i = 0; i < 64 && found < max; i++)
++	{
++		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
++		if (access(paths[found], F_OK) == 0)
++			found++;
++	}
++	return found;
++}
++
++static int mouse_fd = -1;
++static unsigned mouse_buttons;
++
++int SM_MouseOpen(void)
++{
++	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++	char paths[64][32];
++	int n, i, fd;
++
++	if (mouse_fd >= 0)
++		return 0;
++	n = event_paths(paths, 64);
++	for (i = 0; i < n && mouse_fd < 0; i++)
++	{
++		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0)
++			continue;
++		memset(rel, 0, sizeof(rel));
++		memset(key, 0, sizeof(key));
++		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
++			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
++			has_bit(rel, REL_X) && has_bit(rel, REL_Y) &&
++			has_bit(key, BTN_LEFT))
++		{
++			mouse_fd = fd;
++			printf("rott: mouse on %s\n", paths[i]);
++		}
++		else
++		{
++			close(fd);
++		}
++	}
++	if (mouse_fd < 0)
++		printf("rott: no mouse (none, or no access to /dev/input)\n");
++	return mouse_fd < 0 ? -1 : 0;
++}
++
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
++{
++	struct input_event ie[32];
++	ssize_t n, i;
++
++	*dx = *dy = *wheel = 0;
++	if (mouse_fd >= 0)
++	{
++		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
++		{
++			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
++			{
++				if (ie[i].type == EV_REL && ie[i].code == REL_X)
++					*dx += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
++					*dy += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
++					*wheel += ie[i].value;
++				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
++						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
++				{
++					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
++					if (ie[i].value)
++						mouse_buttons |= bit;
++					else
++						mouse_buttons &= ~bit;
++				}
++			}
++		}
++	}
++	*buttons = mouse_buttons;
++}
++
++#define MAX_JOYS 2
++
++static struct
++{
++	int fd;
++	struct input_absinfo ax[2]; /* X and Y's ranges */
++	int x, y;					/* -32768 to 32767 */
++	unsigned buttons;
++	unsigned short button_code[16];
++	int nbuttons;
++} joys[MAX_JOYS] = { { -1 }, { -1 } };
++
++static int joy_scale(const struct input_absinfo *a, int v)
++{
++	long span = (long)a->maximum - a->minimum;
++
++	if (span <= 0)
++		return 0;
++	return (int)(((long)(v - a->minimum) * 65535) / span) - 32768;
++}
++
++int SM_JoyOpen(int n)
++{
++	unsigned long abs[ABS_MAX / (8 * sizeof(long)) + 1];
++	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++	char paths[64][32];
++	int count, i, fd, seen = 0, code;
++
++	if (n < 0 || n >= MAX_JOYS)
++		return -1;
++	if (joys[n].fd >= 0)
++		return 0;
++	count = event_paths(paths, 64);
++	for (i = 0; i < count; i++)
++	{
++		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0)
++			continue;
++		memset(abs, 0, sizeof(abs));
++		memset(key, 0, sizeof(key));
++		if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs) < 0 ||
++			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0 ||
++			!has_bit(abs, ABS_X) || !has_bit(abs, ABS_Y) ||
++			(!has_bit(key, BTN_GAMEPAD) && !has_bit(key, BTN_TRIGGER)) ||
++			seen++ != n)
++		{
++			close(fd);
++			continue;
++		}
++		joys[n].fd = fd;
++		ioctl(fd, EVIOCGABS(ABS_X), &joys[n].ax[0]);
++		ioctl(fd, EVIOCGABS(ABS_Y), &joys[n].ax[1]);
++		joys[n].x = joy_scale(&joys[n].ax[0], joys[n].ax[0].value);
++		joys[n].y = joy_scale(&joys[n].ax[1], joys[n].ax[1].value);
++		/* Its buttons in code order, the joystick range then the pad's,
++		 * as SDL numbers them */
++		joys[n].nbuttons = 0;
++		for (code = BTN_JOYSTICK; code < KEY_MAX && joys[n].nbuttons < 16;
++			 code++)
++		{
++			if (has_bit(key, code))
++				joys[n].button_code[joys[n].nbuttons++] = (unsigned short)code;
++		}
++		printf("rott: joystick %d on %s\n", n, paths[i]);
++		return 0;
++	}
++	return -1;
++}
++
++void SM_PollJoy(int n, int *x, int *y, unsigned *buttons)
++{
++	struct input_event ie[32];
++	ssize_t got, i;
++	int b;
++
++	*x = *y = 0;
++	*buttons = 0;
++	if (n < 0 || n >= MAX_JOYS || joys[n].fd < 0)
++		return;
++	while ((got = read(joys[n].fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
++	{
++		for (i = 0; i < got / (ssize_t)sizeof(ie[0]); i++)
++		{
++			if (ie[i].type == EV_ABS && ie[i].code == ABS_X)
++				joys[n].x = joy_scale(&joys[n].ax[0], ie[i].value);
++			else if (ie[i].type == EV_ABS && ie[i].code == ABS_Y)
++				joys[n].y = joy_scale(&joys[n].ax[1], ie[i].value);
++			else if (ie[i].type == EV_KEY && ie[i].value != 2)
++			{
++				for (b = 0; b < joys[n].nbuttons; b++)
++				{
++					if (joys[n].button_code[b] != ie[i].code)
++						continue;
++					if (ie[i].value)
++						joys[n].buttons |= 1u << b;
++					else
++						joys[n].buttons &= ~(1u << b);
++				}
++			}
++		}
++	}
++	*x = joys[n].x;
++	*y = joys[n].y;
++	*buttons = joys[n].buttons;
++}
++
++void SM_JoyClose(int n)
++{
++	if (n < 0 || n >= MAX_JOYS || joys[n].fd < 0)
++		return;
++	close(joys[n].fd);
++	joys[n].fd = -1;
++	joys[n].buttons = 0;
++}
+diff --git a/skinkmax/sys.h b/skinkmax/sys.h
+new file mode 100644
+index 0000000..0b932fe
+--- /dev/null
++++ b/skinkmax/sys.h
+@@ -0,0 +1,44 @@
++/*
++ * Rise of the Triad (Taradino) on Skink Max: the system underneath, in
++ * place of SDL. See sys.c.
++ */
++
++#ifndef SKINKMAX_SYS_H
++#define SKINKMAX_SYS_H
++
++#include <stdint.h>
++
++/* Microseconds since the first call, CLOCK_MONOTONIC's */
++uint64_t SM_Micros(void);
++void SM_Sleep(int ms);
++
++/* The console the game runs on: graphics mode, its keyboard read raw.
++ * Opened once (later calls return at once), put back as the game exits
++ * or on a fatal signal. */
++int SM_ConsoleOpen(void);
++void SM_ConsoleRestore(void);
++
++/* What's to be on the console once it's back in text mode: an 80x25
++ * VGA text screen, a character and its attribute in each 16-bit cell,
++ * as the game left it for DOS */
++void SM_SetEndScreen(const uint16_t *cells);
++
++/* Keys since the last call, as Linux keycodes (1-88 are the AT set 1
++ * scancodes the game knows), each pressed or released; a held key's
++ * repeats come as presses, as on DOS */
++void SM_PollKeyboard(void (*key)(int code, int pressed));
++
++/* The first event device with X and Y movement and a left button */
++int SM_MouseOpen(void);
++/* Movement since the last call, the buttons held (bit 0 left, 1 right,
++ * 2 middle), and the wheel's clicks (up positive) */
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
++
++/* Pads and joysticks: event devices with X and Y axes and buttons, in
++ * /dev/input order */
++int SM_JoyOpen(int n);
++/* X and Y from -32768 to 32767, and buttons 0-15 */
++void SM_PollJoy(int n, int *x, int *y, unsigned *buttons);
++void SM_JoyClose(int n);
++
++#endif

@@ -1,15 +1,17 @@
 pkgname = "opendoas"
 pkgver = "6.8.2"
-pkgrel = 3
+pkgrel = 4
 build_style = "configure"
+# Skink Max: no PAM, passwords from /etc/shadow (doas's shadow.c): PAM's
+# module loading and its unix_chkpwd helper took most of each doas's
+# 141-155 ms on the board
 configure_args = [
-    "--with-pam",
+    "--without-pam",
+    "--with-shadow",
     "--with-timestamp",
     "--prefix=/usr",
-    "--pamdir=/usr/lib/pam.d",
 ]
 hostmakedepends = ["byacc"]
-makedepends = ["linux-pam-devel"]
 pkgdesc = "Portable OpenBSD doas to execute commands as another user"
 license = "ISC AND BSD-3-Clause"
 url = "https://github.com/Duncaen/OpenDoas"
@@ -19,10 +21,6 @@ file_modes = {"usr/bin/doas": ("root", "root", 0o4755)}
 hardening = ["vis", "cfi"]
 # no test suite
 options = ["etcfiles", "!check"]
-
-
-def pre_configure(self):
-    self.cp(self.files_path / "doas.pam", "pam.d__doas__linux")
 
 
 def post_install(self):

@@ -1,0 +1,8 @@
+# The network's users ended before pppd: at shutdown, every process but
+# pppd ended while the link is still up (ppp-hangup.sh says why). As it
+# depends on pppd, dinitctl won't stop or restart pppd without --force,
+# which would end every process too
+type = scripted
+command = /usr/lib/skinkmax/ppp-hangup start
+stop-command = /usr/lib/skinkmax/ppp-hangup stop
+depends-on: pppd

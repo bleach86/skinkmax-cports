@@ -1,6 +1,6 @@
 pkgname = "rott"
 pkgver = "2026.11.29"
-pkgrel = 1
+pkgrel = 2
 _tag = "20261129"
 # jfaudiolib as duke3d has it, with the same ALSA and OPL3 drivers (02, 03)
 _jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"

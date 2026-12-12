@@ -1,15 +1,10 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 8
+pkgrel = 9
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
 depends = ["linux-skinkmax", "opensbi-skinkmax", "ppp"]
-# Skink Max's allocator is musl-mallocng (in the card's world), chosen on
-# purpose, which is what musl-mallocng's dependency on this asks: in place
-# of a virtual package added by hand, which no repository has, so apk
-# upgrade would call it unavailable and suggest --prune
-provides = ["musl-safety-override=0"]
 # Skink Max's name in base-files' os-release and login banner,
 # dinit-chimera's sysctl files, openssh's ssh-keygen service and shadow's
 # useradd defaults (below); versioned, so subpackages follow

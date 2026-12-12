@@ -117,8 +117,9 @@ def install(self):
     # which tmpfiles copies to /etc/issue when there's none
     self.install_file(self.files_path / "brand/os-release", "usr/lib")
     self.install_file(self.files_path / "brand/issue", "usr/share/base-files")
-    # our repository, tagged: its packages are pinned (bash@skinkmax) over
-    # Chimera's of the same name; as chimera-repo-main has Chimera's
+    # our repository: main tagged, its packages pinned (bash@skinkmax) over
+    # Chimera's of the same name, user untagged; as chimera-repo-main has
+    # Chimera's
     self.install_file(
         self.files_path / "apk/skinkmax-packages.rsa.pub", "usr/lib/apk/keys"
     )

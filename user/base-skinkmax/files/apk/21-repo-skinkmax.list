@@ -1,5 +1,7 @@
-# Skink Max's own packages, published on GitHub Pages (skinkmax-os's
-# tools/publish.sh); tagged, so they're installed as name@skinkmax
+# Skink Max's own packages, published on GitHub Pages by skinkmax-cports'
+# CI. main holds our builds of packages Chimera also has (bash, opendoas),
+# tagged so they're pinned to ours as bash@skinkmax; user holds packages
+# only we have, untagged, so they're installed by their names alone
 set -default SKINKMAX_REPO_URL=https://bleach86.github.io/skinkmax-packages
 v3 @skinkmax ${SKINKMAX_REPO_URL}/main
-v3 @skinkmax ${SKINKMAX_REPO_URL}/user
+v3 ${SKINKMAX_REPO_URL}/user

@@ -66,10 +66,10 @@ index 0000000..7d023dd
 +	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
 diff --git a/skinkmax/layer.c b/skinkmax/layer.c
 new file mode 100644
-index 0000000..2758b71
+index 0000000..36c5ffa
 --- /dev/null
 +++ b/skinkmax/layer.c
-@@ -0,0 +1,821 @@
+@@ -0,0 +1,889 @@
 +/*
 + * Build engine system layer for Skink Max.
 + *
@@ -84,8 +84,8 @@ index 0000000..2758b71
 + *   timer    : CLOCK_MONOTONIC
 + *
 + * The console is taken as fbdoom takes it: the one the game is started
-+ * from, or the first free one when started from elsewhere (which needs
-+ * root). Its modes are put back as the game exits, or on a fatal signal.
++ * from, or, started from elsewhere (an X terminal, SSH), the first free
++ * one. Its modes are put back as the game exits, or on a fatal signal.
 + *
 + * Copyright (C) 2026 czduke contributors
 + *
@@ -118,6 +118,8 @@ index 0000000..2758b71
 +#include <sys/mman.h>
 +#include <sys/stat.h>
 +#include <sys/sysmacros.h>
++#include <sys/types.h>
++#include <sys/wait.h>
 +#include <linux/fb.h>
 +#include <linux/input.h>
 +#include <linux/kd.h>
@@ -206,33 +208,99 @@ index 0000000..2758b71
 +    con = -1;
 +}
 +
++/* Started from elsewhere, the game needs a virtual terminal as its
++ * controlling terminal: the kernel lets only that process, or root,
++ * switch to it and set its modes. So, before main, the game moves to a
++ * child in a session of its own, which opens the first free one; the
++ * process started waits for it, passes on the signals meant for it (the
++ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
++ * are found through /dev/tty0 as root, or else through the first one the
++ * user may open: their own console, or 7 to 63, which base-skinkmax gives
++ * the video group */
++static int vt_fd = -1, vt_num = -1, vt_errno;
++static pid_t vt_child;
++
++static void vt_pass_signal(int sig)
++{
++    if (vt_child > 0) kill(vt_child, sig);
++}
++
++static int vt_free(void)
++{
++    char name[16];
++    int fd, n, vt = -1;
++
++    fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++    for (n = 1; fd < 0 && n < 64; n++) {
++        snprintf(name, sizeof(name), "/dev/tty%d", n);
++        fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++    }
++    if (fd < 0) return -1;
++    if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1) vt = -1;
++    close(fd);
++    return vt;
++}
++
++__attribute__((constructor)) static void vt_detach(void)
++{
++    static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
++    char name[16];
++    int kbmode, status;
++    size_t i;
++    pid_t pid;
++
++    if (ioctl(0, KDGKBMODE, &kbmode) == 0) return;  /* on a console */
++    vt_num = vt_free();
++    if (vt_num < 1) {
++        vt_errno = errno;
++        return;
++    }
++    pid = fork();
++    if (pid < 0) {
++        vt_errno = errno;
++        return;
++    }
++    if (pid > 0) {
++        vt_child = pid;
++        for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
++            signal(passed[i], vt_pass_signal);
++        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
++        if (WIFSIGNALED(status)) {
++            signal(WTERMSIG(status), SIG_DFL);
++            raise(WTERMSIG(status));
++        }
++        _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
++    }
++    setsid();
++    snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
++    vt_fd = open(name, O_RDWR | O_CLOEXEC);  /* the controlling terminal */
++    if (vt_fd < 0) vt_errno = errno;
++}
++
 +static int console_open(void)
 +{
 +    struct termios t;
 +    struct vt_stat vts;
 +    struct stat st;
 +    char name[16];
-+    int tty0, vt = -1;
++    int vt = -1;
 +
 +    if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0) {
 +        /* Started from a console: that one, already showing */
 +        con = fcntl(0, F_DUPFD_CLOEXEC, 3);
 +        snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
 +    } else {
-+        tty0 = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
-+        if (tty0 < 0) {
-+            buildprintf("duke3d: not on a console, and /dev/tty0: %s\n", strerror(errno));
++        /* Started from elsewhere: the virtual terminal vt_detach opened */
++        if (vt_fd < 0) {
++            buildprintf("duke3d: not on a console, and no virtual terminal to use: %s\n",
++                        vt_errno ? strerror(vt_errno) : "none free");
 +            return -1;
 +        }
-+        if (ioctl(tty0, VT_GETSTATE, &vts) < 0 || ioctl(tty0, VT_OPENQRY, &vt) < 0 || vt < 1) {
-+            buildprintf("duke3d: no free virtual terminal: %s\n", strerror(errno));
-+            close(tty0);
-+            return -1;
-+        }
-+        close(tty0);
++        vt = vt_num;
 +        snprintf(name, sizeof(name), "/dev/tty%d", vt);
-+        con = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
-+        if (con >= 0 && ioctl(con, KDGKBMODE, &con_old_kbmode) != 0) {
++        con = vt_fd;
++        vt_fd = -1;
++        if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 || ioctl(con, VT_GETSTATE, &vts) != 0) {
 +            buildprintf("duke3d: %s isn't a virtual terminal\n", name);
 +            close(con);
 +            con = -1;

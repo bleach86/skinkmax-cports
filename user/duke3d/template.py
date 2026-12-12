@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20260102"
-pkgrel = 1
+pkgrel = 2
 _commit = "55c5f9592d2a78e427a2bbdb13ce3c4c9ccf6f04"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "40a98be571e359a70fc60476899e4650e285dbca"

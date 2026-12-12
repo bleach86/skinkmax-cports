@@ -1,11 +1,18 @@
 pkgname = "bash"
 pkgver = "5.3"
-pkgrel = 1
+pkgrel = 2
 build_style = "gnu_configure"
+# Skink Max: bash's own readline, linked in, and no translations, as
+# Skink Max's earlier bash, which started 22 ms faster than this template's
+# with the shared readline
 configure_args = [
     "--without-bash-malloc",
     "--with-curses",
-    "--with-installed-readline",
+    "--disable-nls",
+    "bash_cv_job_control_missing=present",
+    "bash_cv_sys_named_pipes=present",
+    "bash_cv_func_sigsetjmp=present",
+    "bash_cv_printf_a_format=yes",
     "gl_cv_func_working_acl_get_file=yes",
     "ac_cv_lib_error_at_line=no",
     "ac_cv_header_sys_cdefs_h=no",
@@ -13,7 +20,7 @@ configure_args = [
 configure_gen = []
 make_check_target = "tests"
 hostmakedepends = ["bison", "texinfo"]
-makedepends = ["ncurses-devel", "readline-devel"]
+makedepends = ["ncurses-devel"]
 checkdepends = ["perl"]
 depends = ["debianutils"]
 pkgdesc = "GNU Bourne Again Shell"

@@ -161,14 +161,23 @@
 			interrupts-extended = <&plic 8>;
 		};
 
+		// The GUS (rtl/skinkmax_gus.sv): the GF1's ports, a byte each,
+		// its IRQ, and its sample memory, the SDRAM's last megabyte
+		gus@1000b000 {
+			compatible = "skinkmax,gus";
+			reg = <0x0 0x1000b000 0x0 0x1000>,
+			      <0x0 0x67f00000 0x0 0x100000>;
+			interrupts-extended = <&plic 9>;
+		};
+
 		// The video (rtl/skinkmax_video.sv), skinkmax_fb.c: its
-		// registers, and the SDRAM, all video memory, which OpenSBI's
-		// console (opensbi/skinkmax/console.c) left showing 640x480
-		// RGB565 from its start
+		// registers, and the SDRAM but its last megabyte (the GUS's),
+		// video memory, which OpenSBI's console (opensbi/skinkmax/
+		// console.c) left showing 640x480 RGB565 from its start
 		video@10001000 {
 			compatible = "skinkmax,video";
 			reg = <0x0 0x10001000 0x0 0x800>,
-			      <0x0 0x60000000 0x0 0x8000000>;
+			      <0x0 0x60000000 0x0 0x7f00000>;
 			interrupts-extended = <&plic 1>;
 		};
 	};

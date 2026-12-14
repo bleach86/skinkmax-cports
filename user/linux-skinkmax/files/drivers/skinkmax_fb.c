@@ -3,15 +3,19 @@
  * Skink Max's framebuffer: rtl/skinkmax_video.sv in the core, scanning out
  * of the 128 MB SDRAM at 0x6000_0000, which is all video memory.
  *
- * The beam's timing is always 640x480 at 60 Hz; the modes are what it shows
- * in that time:
+ * The beam runs one of VGA's two frames, from VGA's 25.175 MHz pixel
+ * clock: 640x480's at 60 Hz, or the 400-line one at 70 Hz that VGA's
+ * 320x200, 640x400 and 640x350 had. The modes are what it shows in them:
  *
  *   640 wide: 640 pixels a line, up to 480 lines
- *   320 wide: 320 pixels, each shown twice, every line shown twice, up to
- *             240 lines (320x200 too, the way old games draw)
+ *   320 wide: 320 pixels, each shown twice; up to 240 lines, each shown
+ *             twice (320x200 too, the way old games draw), or up to 480,
+ *             each shown once (320x400, as VGA's tweaked modes had it)
  *
  * each 8-bit indexed (through the 256-entry palette), RGB565 or XRGB8888.
- * Fewer lines than the most are centred, black above and below.
+ * As VGA did, a mode 400 lines high on the screen or less is shown in the
+ * 70 Hz frame, and anything taller in the 60 Hz one. Fewer lines than the
+ * frame's are centred, black above and below.
  *
  * MODE, BASE, PITCH and LINES take effect together at the next vblank, so
  * the picture changes only between frames. Panning (BASE) is how a program
@@ -40,12 +44,14 @@
 #define MODE_XRGB8888	2
 #define MODE_DOUBLED	BIT(2)
 #define MODE_ON		BIT(3)
+#define MODE_LINES_ONCE	BIT(4)
+#define MODE_70HZ	BIT(5)
 
 #define ST_VBLANK	BIT_ULL(0)	/* write 1 to clear */
 #define ST_PENDING	BIT_ULL(2)
 
-/* The beam's timing, VGA's 640x480 at 60 Hz, from a 25 MHz clock */
-#define PIXCLOCK_PS	40000
+/* VGA's pixel clock, 25.175 MHz; the lines' timing is the same in both frames */
+#define PIXCLOCK_PS	39722
 
 struct skinkmax_fb {
 	void __iomem *regs;
@@ -87,19 +93,30 @@ static int skinkmax_fb_wait_vblank(struct skinkmax_fb *fb)
 	return left ? 0 : -ETIMEDOUT;
 }
 
+/* Each line shown twice: 320 wide, up to 240 lines */
+static bool skinkmax_fb_lines_twice(const struct fb_var_screeninfo *var)
+{
+	return var->xres == 320 && var->yres <= 240;
+}
+
+/* The 70 Hz frame: 400 lines on the screen or fewer */
+static bool skinkmax_fb_70hz(const struct fb_var_screeninfo *var)
+{
+	return var->yres * (skinkmax_fb_lines_twice(var) ? 2 : 1) <= 400;
+}
+
 static int skinkmax_fb_check_var(struct fb_var_screeninfo *var, struct fb_info *info)
 {
-	u32 most_lines, pitch;
+	u32 pitch, shown, black, back, front;
 
 	/* The nearest mode at least as big, as fbdev asks */
 	if (var->xres > 640)
 		return -EINVAL;
 	var->xres = var->xres <= 320 ? 320 : 640;
-	most_lines = var->xres == 320 ? 240 : 480;
-	if (var->yres > most_lines)
+	if (var->yres > 480)
 		return -EINVAL;
 	if (!var->yres)
-		var->yres = most_lines;
+		var->yres = var->xres == 320 ? 240 : 480;
 
 	if (var->bits_per_pixel > 32)
 		return -EINVAL;
@@ -137,16 +154,39 @@ static int skinkmax_fb_check_var(struct fb_var_screeninfo *var, struct fb_info *
 		break;
 	}
 
-	/* The beam's timing, the same in every mode */
+	/*
+	 * The beam's timing: VGA's 800 clocks a line; 480 lines shown, 33
+	 * above and 10 below, or 400, 35 and 12; the black round a shorter
+	 * picture in the margins; vsync 2 lines, negative at 60 Hz and
+	 * positive at 70, hsync negative. Lines shown twice count as one, as
+	 * fbdev's double scan has it, and their margins are halved.
+	 */
+	shown = var->yres * (skinkmax_fb_lines_twice(var) ? 2 : 1);
+	if (skinkmax_fb_70hz(var)) {
+		black = 400 - shown;
+		back = 35;
+		front = 12;
+		var->sync = FB_SYNC_VERT_HIGH_ACT;
+	} else {
+		black = 480 - shown;
+		back = 33;
+		front = 10;
+		var->sync = 0;
+	}
 	var->pixclock = PIXCLOCK_PS;
 	var->left_margin = 48;
 	var->right_margin = 16;
-	var->upper_margin = 33;
-	var->lower_margin = 10;
 	var->hsync_len = 96;
+	var->upper_margin = back + black / 2;
+	var->lower_margin = front + black - black / 2;
 	var->vsync_len = 2;
-	var->sync = 0;
 	var->vmode = FB_VMODE_NONINTERLACED;
+	if (skinkmax_fb_lines_twice(var)) {
+		var->upper_margin /= 2;
+		var->lower_margin /= 2;
+		var->vsync_len = 1;
+		var->vmode = FB_VMODE_DOUBLE;
+	}
 	var->height = -1;
 	var->width = -1;
 	return 0;
@@ -170,7 +210,11 @@ static int skinkmax_fb_set_par(struct fb_info *info)
 	info->fix.visual = var->bits_per_pixel == 8 ? FB_VISUAL_PSEUDOCOLOR : FB_VISUAL_TRUECOLOR;
 	format = var->bits_per_pixel == 8 ? MODE_C8 : var->bits_per_pixel == 16 ? MODE_RGB565 :
 		 MODE_XRGB8888;
-	fb->mode = format | (var->xres == 320 ? MODE_DOUBLED : 0) | (fb->mode & MODE_ON);
+	fb->mode = format | (fb->mode & MODE_ON);
+	if (var->xres == 320)
+		fb->mode |= MODE_DOUBLED | (skinkmax_fb_lines_twice(var) ? 0 : MODE_LINES_ONCE);
+	if (skinkmax_fb_70hz(var))
+		fb->mode |= MODE_70HZ;
 
 	writeq(fb->mode, fb->regs + MODE);
 	writeq(info->fix.line_length, fb->regs + PITCH);

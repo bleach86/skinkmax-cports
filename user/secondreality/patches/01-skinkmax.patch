@@ -1,0 +1,1958 @@
+diff --color -ruN a/Graphics/shims.cpp c/Graphics/shims.cpp
+--- a/Graphics/shims.cpp	2026-12-14 10:38:49.391268061 -0600
++++ c/Graphics/shims.cpp	2026-12-14 11:12:46.276200613 -0600
+@@ -6,7 +6,10 @@
+ 
+ namespace Shim
+ {
+-    unsigned char vram[VRAM_X * VRAM_Y] = { 0 };
++    // Skink Max: aligned, so frames are read and written 8 bytes at a
++    // time; RISC-V's compilers read an 8-byte word of unknown alignment
++    // a byte at a time
++    alignas(64) unsigned char vram[VRAM_X * VRAM_Y] = { 0 };
+     unsigned int palette[PaletteColorCount] = { 0 };
+     unsigned int startpixel = 0;
+ 
+diff --color -ruN a/main.cpp c/main.cpp
+--- a/main.cpp	2026-12-14 10:38:49.415096494 -0600
++++ c/main.cpp	2026-12-14 11:12:59.272807946 -0600
+@@ -11,6 +11,10 @@
+ #include "Graphics/Graphics.h"
+ #include "Parts/Common.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
++
+ #define FORWARD_PART(X) \
+     namespace X         \
+     {                   \
+@@ -152,8 +156,11 @@
+     float now = get_time_ms_precise();
+     float elapsed = now - g_lastVblank;
+ 
++    // Skink Max: sleep to the tick rather than spin, so the music's thread
++    // has the one CPU meanwhile
+     while (elapsed < cycle_ms)
+     {
++        usleep(static_cast<useconds_t>((cycle_ms - elapsed) * 1000.0f) + 1);
+         now = get_time_ms_precise();
+         elapsed = now - g_lastVblank;
+     }
+diff --color -ruN a/Music/music.cpp c/Music/music.cpp
+--- a/Music/music.cpp	2026-12-14 10:38:49.393509532 -0600
++++ c/Music/music.cpp	2026-12-14 11:12:46.278073072 -0600
+@@ -58,7 +58,7 @@
+     {
+         const unsigned int offset = ((unsigned int *)Data::reality_fc)[static_cast<size_t>(song_idx)];
+ 
+-        st3play::PlaySong(Data::reality_fc + offset, Data::reality_fc_size, 1, 44100, start_order);
++        st3play::PlaySong(Data::reality_fc + offset, Data::reality_fc_size, 1, 48000, start_order); // Skink Max: the sound card's rate
+     }
+ 
+     void end()
+diff --color -ruN a/Music/st3play.cpp c/Music/st3play.cpp
+--- a/Music/st3play.cpp	2026-12-14 10:38:49.393536362 -0600
++++ c/Music/st3play.cpp	2026-12-14 11:12:46.277997071 -0600
+@@ -148,6 +148,7 @@
+ #include "st3play.h"
+ 
+ #include "audioPlayer.h"
++#include "skinkmax/gus.h"
+ 
+ #include <stdlib.h>
+ #include <string.h>
+@@ -179,6 +180,8 @@
+         uint8_t flags, type;
+         uint16_t c2spd;
+         uint32_t length, lbeg, lend, lend512;
++        bool onGus;       // Skink Max: in the GUS's memory,
++        uint32_t gusAddr; // at this address
+     } ins_t;
+ 
+     typedef struct
+@@ -202,6 +205,12 @@
+         uint32_t lastMixFuncOffset;
+         ins_t * insPtr;
+         void (*m_mixfunc)(void *, int32_t); // function pointer to mix routine
++        // Skink Max: the GUS voice playing it
++        ins_t * gusIns;         // the sample triggered
++        bool gusRestart, gusOn; // to start at m_pos; playing
++        int32_t gusVol, gusPan; // as given to voiceSetVolume
++        uint16_t gusFc, gusLevel;
++        uint8_t gusPanReg;
+     } voice_t;
+ 
+     typedef void (*effect_routine)(chn_t * ch);
+@@ -827,6 +836,8 @@
+         v->lastMixFuncOffset = (is16bit << 2) + (interpolationFlag << 1) + v->m_loopflag;
+ 
+         v->m_mixfunc = mixRoutineTable[v->lastMixFuncOffset]; // start voice
++        v->gusIns = inst;
++        v->gusRestart = true;
+     }
+ 
+     static void doamiga(uint8_t channel)
+@@ -1715,6 +1726,7 @@
+ 
+         ch->atrigcnt = 0;
+         v->m_pos = 0;
++        v->gusRestart = true;
+ 
+         // 8bitbubsy: in ST3.21, only GUS mode can properly retrigger a voice that had ended
+         if (soundcardtype != SOUNDCARD_GUS)
+@@ -1972,6 +1984,9 @@
+         v = &voice[voiceNumber];
+         ch = &chn[voiceNumber];
+ 
++        v->gusVol = vol;
++        v->gusPan = pan;
++
+         panL = pan ^ 0xFF; // 255 - pan
+         panR = pan;
+ 
+@@ -2816,6 +2831,8 @@
+ #ifdef FORCE_SOUNDCARD_TYPE
+         soundcardtype = FORCE_SOUNDCARD_TYPE;
+ #endif
++        // Skink Max: on its GUS, the song plays as ST3 played it on one
++        if (Gus::active()) soundcardtype = SOUNDCARD_GUS;
+ 
+         setspeed(6);
+         settempo(125);
+@@ -2970,8 +2987,158 @@
+     };
+ }
+ 
++namespace
++{
++    /* Skink Max: the song on the Gravis Ultrasound. Its channels play on
++    ** the card's voices 0..13, the samples in the card's memory as the
++    ** mixer has them (with the unrolled loop or the fade-out after them,
++    ** which the card's interpolation reads past the end), and each tick
++    ** sends the card what dorow() changed. 16-bit samples go as their
++    ** high bytes.
++    */
++
++    // Level: as st3play's own mixer in GUS mode (mastermul 32). There, an
++    // 8-bit sample at full volume (4032) panned to one side comes out at
++    // 4032*256*255/4096 * 32*256*576/2^32 times its value, 0.276 of the
++    // card's whole sample at volume 65535
++    static uint16_t gusLevel(int32_t vol)
++    {
++        const int64_t mix = 32 * 256 * (512 + 64);
++        int64_t linear = ((int64_t)CLAMP(vol, 0, 4032) * 255 * mix * 65535) / (4096LL << 32);
++        return Gus::volume((uint32_t)linear);
++    }
++
++    static void gusLoad()
++    {
++        uint8_t * mem = Gus::memory();
++        uint32_t at = 0;
++
++        Gus::hold();
++        for (uint32_t i = 0; i < 100; i++)
++        {
++            ins_t * inst = &ins[i];
++            inst->onGus = false;
++            if (inst->memseg == nullptr || inst->length == 0) continue;
++
++            uint32_t n = inst->length + SAMPLE_UNROLL_BYTES;
++            if (at + n > Gus::memorySize()) continue;
++
++            if ((inst->flags >> 2) & 1)
++            {
++                const int16_t * src = (const int16_t *)inst->memseg;
++                for (uint32_t j = 0; j < n; j++)
++                    mem[at + j] = (uint8_t)(src[j] >> 8);
++            }
++            else
++            {
++                memcpy(mem + at, inst->memseg, n);
++            }
++            inst->gusAddr = at;
++            inst->onGus = true;
++            at += n;
++        }
++        Gus::start();
++
++        for (int i = 0; i < 32; i++)
++            voice[i].gusOn = false;
++    }
++
++    // Before a tick: voices the card ended, as the mixer ends them
++    static void gusEnded()
++    {
++        for (int i = 0; i < Gus::Voices; i++)
++        {
++            voice_t * v = &voice[i];
++            if (v->gusOn && !v->m_loopflag && Gus::stopped(i))
++            {
++                v->gusOn = false;
++                v->m_mixfunc = nullptr;
++            }
++        }
++    }
++
++    // After a tick: what it changed
++    static void gusUpdate()
++    {
++        for (int i = 0; i < Gus::Voices; i++)
++        {
++            voice_t * v = &voice[i];
++            ins_t * inst = v->gusIns;
++            bool restart = v->gusRestart;
++            v->gusRestart = false;
++
++            if (v->m_mixfunc == nullptr || inst == nullptr || !inst->onGus)
++            {
++                if (v->gusOn) Gus::stop(i);
++                v->gusOn = false;
++                continue;
++            }
++
++            uint16_t fc = Gus::frequency(v->m_speed);
++            uint16_t level = gusLevel(v->gusVol);
++            uint8_t pan = (uint8_t)(v->gusPan >> 4);
++
++            if (!restart && !v->gusOn) continue; // ended
++
++            if (restart)
++            {
++                uint32_t base = inst->gusAddr;
++                uint32_t pos = v->m_pos;
++                if (v->m_loopflag)
++                {
++                    // the card loops lbeg..lend; the mixer's unrolled copy
++                    // of it after lend is the same samples
++                    if (pos >= inst->lend) pos = inst->lbeg + (pos - inst->lbeg) % (inst->lend - inst->lbeg);
++                    Gus::play(i, base + pos, base + inst->lbeg, base + inst->lend, true, fc, level, pan);
++                }
++                else
++                {
++                    if (pos >= v->m_end)
++                    {
++                        if (v->gusOn) Gus::stop(i);
++                        v->gusOn = false;
++                        v->m_mixfunc = nullptr;
++                        continue;
++                    }
++                    Gus::play(i, base + pos, base, base + v->m_end, false, fc, level, pan);
++                }
++                v->gusOn = true;
++            }
++            else
++            {
++                if (fc != v->gusFc) Gus::setFrequency(i, fc);
++                if (level != v->gusLevel) Gus::setVolume(i, level);
++                if (pan != v->gusPanReg) Gus::setPan(i, pan);
++            }
++            v->gusFc = fc;
++            v->gusLevel = level;
++            v->gusPanReg = pan;
++        }
++    }
++}
++
+ namespace st3play
+ {
++    // Skink Max's GUS: one replayer tick, as FillAudioBuffer runs one, the
++    // card playing it; returns its length in samples at Gus::Rate
++    uint32_t Tick()
++    {
++        if (totalSampleCount == 0 && !musicPaused) insertSampleMarker();
++
++        if (!musicPaused)
++        {
++            gusEnded();
++            dorow();
++            insertSampleMarker();
++            gusUpdate();
++        }
++
++        uint32_t n = samplesPerTick;
++        totalSampleCount += n;
++        sampleCounter += n;
++        return n;
++    }
++
+     bool FillAudioBuffer(int16_t * audioBuffer, int32_t samples)
+     {
+         int32_t a, b;
+@@ -3019,6 +3186,9 @@
+ 
+         memset(songname, 0, sizeof(songname));
+ 
++        // Skink Max: the GUS plays at its own rate
++        if (Gus::open()) audioFreq = Gus::Rate;
++
+         if (audioFreq == 0) audioFreq = 44100;
+ 
+         audioFreq = CLAMP(audioFreq, 11025, 96000);
+@@ -3058,6 +3228,8 @@
+             return false;
+         }
+ 
++        if (Gus::active()) gusLoad();
++
+         mixingVol = mastermul * mastervol * (512 + 64); // +64 for slight boost to compensate for 2^n-1 instead of 2^n values
+ 
+         randSeed = INITIAL_DITHER_SEED;
+@@ -3072,6 +3244,8 @@
+     {
+         AudioPlayer::closeMixer();
+ 
++        if (Gus::active()) Gus::hold(); // silent
++
+         if (mixBufferL != nullptr)
+         {
+             free(mixBufferL);
+diff --color -ruN a/Music/st3play.h c/Music/st3play.h
+--- a/Music/st3play.h	2026-12-14 10:38:49.393600292 -0600
++++ c/Music/st3play.h	2026-12-14 11:12:46.278049462 -0600
+@@ -15,4 +15,5 @@
+     short GetPlusFlags();
+ 
+     bool FillAudioBuffer(int16_t * audioBuffer, int32_t samples);
++    uint32_t Tick(); // Skink Max: a tick with the GUS playing it
+ }
+diff --color -ruN a/Parts/CITY/U2E.cpp c/Parts/CITY/U2E.cpp
+--- a/Parts/CITY/U2E.cpp	2026-12-14 10:38:49.394234205 -0600
++++ c/Parts/CITY/U2E.cpp	2026-12-14 11:12:46.278641345 -0600
+@@ -154,9 +154,9 @@
+                 for (g = 0; g < c; g++)
+                     if (Visu::co[g].index == e) break;
+ 
+-                memcpy(Visu::co + c, Visu::co + g, sizeof(Visu::s_co));
++                memmove(Visu::co + c, Visu::co + g, sizeof(Visu::s_co));
+                 Visu::co[c].o = Visu::getNewObject();
+-                memcpy(Visu::co[c].o, Visu::co[g].o, sizeof(Visu::object));
++                memmove(Visu::co[c].o, Visu::co[g].o, sizeof(Visu::object));
+                 Visu::co[c].o->r = Visu::getNewRMatrix();
+                 Visu::co[c].o->r0 = Visu::getNewRMatrix();
+ 
+diff --color -ruN a/Parts/Common.cpp c/Parts/Common.cpp
+--- a/Parts/Common.cpp	2026-12-14 10:38:49.410062160 -0600
++++ c/Parts/Common.cpp	2026-12-14 11:12:46.278679665 -0600
+@@ -159,10 +159,9 @@
+     {
+         if (frame_count++; do_pal)
+         {
+-            for (int i = 0; i < PaletteColorCount; i++)
+-            {
+-                setpalarea(cop_pal, 0, PaletteColorCount);
+-            }
++            // Skink Max: once; upstream's loop wrote the whole palette 256
++            // times a frame, each time the same
++            setpalarea(cop_pal, 0, PaletteColorCount);
+ 
+             do_pal = 0;
+         }
+diff --color -ruN a/Parts/DOTS/DOTS_MAIN.cpp c/Parts/DOTS/DOTS_MAIN.cpp
+--- a/Parts/DOTS/DOTS_MAIN.cpp	2026-12-14 10:38:49.410301281 -0600
++++ c/Parts/DOTS/DOTS_MAIN.cpp	2026-12-14 11:12:46.279942681 -0600
+@@ -73,16 +73,27 @@
+         return (Common::Data::sin1024[(deg + 256) & 1023]);
+     }
+ 
++    // Skink Max: a ball or shadow on the bottom rows reaches past bgpic's
++    // end, a read fortify traps on; copy only what bgpic holds, as the rest
++    // is below the 200 rows shown
++    static inline void restore_bytes(int pos, int n)
++    {
++        if (pos + n > SCREEN_SIZE)
++            n = SCREEN_SIZE - pos;
++        if (n > 0)
++            memcpy(&Shim::vram[pos], &bgpic[pos], n);
++    }
++
+     static inline void restore_ball(uint16_t pos)
+     {
+-        memcpy(&Shim::vram[pos], &bgpic[pos], 4);
+-        memcpy(&Shim::vram[pos + SCREEN_WIDTH], &bgpic[pos + SCREEN_WIDTH], 4);
+-        memcpy(&Shim::vram[pos + 640], &bgpic[pos + 640], 4);
++        restore_bytes(pos, 4);
++        restore_bytes(pos + SCREEN_WIDTH, 4);
++        restore_bytes(pos + 640, 4);
+     }
+ 
+     static inline void restore_shadow(uint16_t pos)
+     {
+-        memcpy(&Shim::vram[pos], &bgpic[pos], 2);
++        restore_bytes(pos, 2);
+     }
+ 
+     static inline void draw_shadow(uint16_t pos)
+diff --color -ruN a/Parts/INTRO3D/U2A.cpp c/Parts/INTRO3D/U2A.cpp
+--- a/Parts/INTRO3D/U2A.cpp	2026-12-14 10:38:49.411465737 -0600
++++ c/Parts/INTRO3D/U2A.cpp	2026-12-14 11:12:46.280966236 -0600
+@@ -107,9 +107,9 @@
+                 for (g = 0; g < c; g++)
+                     if (Visu::co[g].index == e) break;
+ 
+-                memcpy(Visu::co + c, Visu::co + g, sizeof(Visu::s_co));
++                memmove(Visu::co + c, Visu::co + g, sizeof(Visu::s_co));
+                 Visu::co[c].o = Visu::getNewObject();
+-                memcpy(Visu::co[c].o, Visu::co[g].o, sizeof(Visu::object));
++                memmove(Visu::co[c].o, Visu::co[g].o, sizeof(Visu::object));
+                 Visu::co[c].o->r = Visu::getNewRMatrix();
+                 Visu::co[c].o->r0 = Visu::getNewRMatrix();
+                 memset(Visu::co[c].o->r, 0, sizeof(Visu::rmatrix));
+diff --color -ruN a/Parts/TECHNO/KOE.cpp c/Parts/TECHNO/KOE.cpp
+--- a/Parts/TECHNO/KOE.cpp	2026-12-14 10:38:49.413368925 -0600
++++ c/Parts/TECHNO/KOE.cpp	2026-12-14 11:12:46.290585901 -0600
+@@ -280,40 +280,53 @@
+         framecountB = 0;
+     }
+ 
+-    // Resolve planar graphics to linear framebuffer
+-    static void resolve_planar()
++    // Skink Max: 8 pixels at a time. A plane's byte spread to one bit in
++    // each of 8 bytes, the byte's top bit (the left pixel) in the lowest,
++    // so the four planes' bytes make 8 4-bit pixels with shifts and ORs,
++    // where upstream's loops tested a bit for each plane of each pixel
++    struct PlaneSpread
+     {
+-        uint16_t src_pos = scrnposB;
+-        uint8_t * dst = (uint8_t *)Shim::vram;
+-        int pixels_left = SCREEN_WIDTH * 200;
+-        int row_pixels = SCREEN_WIDTH;
+-        uint8_t bit_mask = 0x80;
+-
+-        while (pixels_left > 0)
++        uint64_t t[256];
++        constexpr PlaneSpread() : t{}
+         {
+-            uint8_t color = 0;
++            for (int b = 0; b < 256; b++)
++                for (int i = 0; i < 8; i++)
++                    if (b & (0x80 >> i)) t[b] |= 1ull << (8 * i);
++        }
++    };
++    constexpr PlaneSpread plane_spread;
+ 
+-            if (koe_planar[src_pos + PLANAR_WIDTH * DOUBlE_SCREEN_HEIGHT * 0] & bit_mask) color |= 1;
+-            if (koe_planar[src_pos + PLANAR_WIDTH * DOUBlE_SCREEN_HEIGHT * 1] & bit_mask) color |= 2;
+-            if (koe_planar[src_pos + PLANAR_WIDTH * DOUBlE_SCREEN_HEIGHT * 2] & bit_mask) color |= 4;
+-            if (koe_planar[src_pos + PLANAR_WIDTH * DOUBlE_SCREEN_HEIGHT * 3] & bit_mask) color |= 8;
++    static inline uint64_t pixels8(uint8_t p0, uint8_t p1, uint8_t p2, uint8_t p3)
++    {
++        return plane_spread.t[p0] | plane_spread.t[p1] << 1 | plane_spread.t[p2] << 2 | plane_spread.t[p3] << 3;
++    }
+ 
+-            *dst++ = color;
++    // 8 pixels out: one store when aligned (else the compiler, not seeing
++    // the alignment, stores a byte at a time)
++    static inline void put8(void * dst, uint64_t px, bool aligned)
++    {
++        if (aligned)
++            memcpy(__builtin_assume_aligned(dst, 8), &px, sizeof(px));
++        else
++            memcpy(dst, &px, sizeof(px));
++    }
+ 
+-            bit_mask = (bit_mask >> 1) | ((bit_mask & 1) << 7); // Rotate right
+-            if (bit_mask == 0x80)
+-            {
+-                src_pos++;
+-            }
++    // Resolve planar graphics to linear framebuffer
++    static void resolve_planar()
++    {
++        uint16_t src_pos = scrnposB; // wraps at 64K, as upstream's
++        uint8_t * dst = (uint8_t *)Shim::vram;
++        constexpr int plane = PLANAR_WIDTH * DOUBlE_SCREEN_HEIGHT;
+ 
+-            row_pixels--;
+-            if (row_pixels == 0)
++        for (int y = 0; y < 200; y++)
++        {
++            for (int x = 0; x < SCREEN_WIDTH / 8; x++, src_pos++, dst += 8)
+             {
+-                src_pos += 40;
+-                row_pixels = SCREEN_WIDTH;
++                const uint64_t px = pixels8(koe_planar[src_pos], koe_planar[src_pos + plane], koe_planar[src_pos + plane * 2],
++                                            koe_planar[src_pos + plane * 3]);
++                put8(dst, px, true); // vram is 64-byte aligned
+             }
+-
+-            pixels_left--;
++            src_pos += 40;
+         }
+     }
+ 
+@@ -469,20 +482,26 @@
+         char * dst = (char *)Shim::vram;
+         int dst_stride = SCREEN_WIDTH - x_shift;
+         int src_stride = (x_shift + 7) >> 3;
++        // Skink Max: 8 pixels at a time (pixels8); a part byte at a row's
++        // end, as upstream's, without moving on from it
++        const int full = dst_stride >> 3, rest = dst_stride & 7;
++        const bool aligned = (x_shift & 7) == 0; // vram is 64-byte aligned
+         for (int y = 0; y < 200; y++)
+         {
+             memset(dst, 0, x_shift);
+             dst += x_shift;
+-            for (int x = 0; x < dst_stride; x++)
++            for (int x = 0; x < full; x++, idx++, dst += 8)
+             {
+-                char bit = (x & 0x7);
+-                unsigned char color = 0;
+-                color |= ((planar_vram[0][page][idx]) & (1 << (7 - bit))) ? 1 : 0;
+-                color |= ((planar_vram[1][page][idx]) & (1 << (7 - bit))) ? 2 : 0;
+-                color |= ((planar_vram[2][page][idx]) & (1 << (7 - bit))) ? 4 : 0;
+-                color |= ((planar_vram[3][page][idx]) & (1 << (7 - bit))) ? 8 : 0;
+-                *(dst++) = color;
+-                if (bit == 7) idx++;
++                const uint64_t px = pixels8(planar_vram[0][page][idx], planar_vram[1][page][idx], planar_vram[2][page][idx],
++                                            planar_vram[3][page][idx]);
++                put8(dst, px, aligned);
++            }
++            if (rest)
++            {
++                const uint64_t px = pixels8(planar_vram[0][page][idx], planar_vram[1][page][idx], planar_vram[2][page][idx],
++                                            planar_vram[3][page][idx]);
++                memcpy(dst, &px, rest);
++                dst += rest;
+             }
+             idx += src_stride;
+         }
+diff --color -ruN a/Parts/TUNNELI/Tunneli.cpp c/Parts/TUNNELI/Tunneli.cpp
+--- a/Parts/TUNNELI/Tunneli.cpp	2026-12-14 10:38:49.413559746 -0600
++++ c/Parts/TUNNELI/Tunneli.cpp	2026-12-14 11:12:46.290767712 -0600
+@@ -155,7 +155,7 @@
+                 putki[100].x = (int16_t)(cosit[sy & 2047]) - (int16_t)(sinit[(sy * 3) & 4095]) - (int16_t)(cosit[sx & 2047]);
+                 putki[100].y = (int16_t)(sinit[(sx * 2) & 4095]) - (int16_t)(cosit[sx & 2047]) + (int16_t)(sinit[y & 4095]);
+ 
+-                memcpy(&putki[0], &putki[1], 100 * sizeof(rengas));
++                memmove(&putki[0], &putki[1], 100 * sizeof(rengas));
+ 
+                 ++sy;
+                 ++sx;
+diff --color -ruN a/skinkmax/audio.cpp c/skinkmax/audio.cpp
+--- a/skinkmax/audio.cpp	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/audio.cpp	2026-12-14 11:12:46.291498196 -0600
+@@ -0,0 +1,181 @@
++/*
++ * Second Reality++ on Skink Max: the music, in place of
++ * Music/audioPlayer.cpp's SDL and WinMM. On the Gravis Ultrasound
++ * (skinkmax/gus.cpp) the card plays it: a thread of its own runs the
++ * replayer's ticks at their times, each sending the card its changes, and
++ * the parts follow the music by the time since it started. Without one,
++ * st3play mixes it a period at a time on the thread, as on Windows, and
++ * the thread writes it to ALSA's default device at 48 kHz, the sound
++ * card's own rate, so nothing resamples it; the parts follow the frame
++ * playing now: the frames written less those ALSA still holds.
++ *
++ * This file is in the public domain, as Second Reality++ is.
++ */
++
++#include <alsa/asoundlib.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <time.h>
++
++#include "Music/audioPlayer.h"
++#include "skinkmax/gus.h"
++
++namespace AudioPlayer
++{
++    namespace
++    {
++        // About 21 ms a period, four of them queued
++        constexpr int PeriodFrames = 1024;
++        constexpr int Periods = 4;
++
++        snd_pcm_t * g_pcm;
++        pthread_t g_thread;
++        volatile bool g_stopping;
++        volatile uint64_t g_framesWritten;
++        int16_t g_buffer[PeriodFrames * 2];
++
++        bool g_gus;
++        timespec g_start;
++
++        uint64_t nanoseconds(const timespec & t)
++        {
++            return static_cast<uint64_t>(t.tv_sec) * 1000000000u + static_cast<uint64_t>(t.tv_nsec);
++        }
++
++        // Each tick at its time, counted from the start in samples so the
++        // ticks never drift
++        void * runGus(void *)
++        {
++            const uint64_t start = nanoseconds(g_start);
++            uint64_t samples = 0;
++            while (!g_stopping)
++            {
++                uint64_t at = start + samples * 1000000000u / Gus::Rate;
++                timespec t = { static_cast<time_t>(at / 1000000000u), static_cast<long>(at % 1000000000u) };
++                clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr);
++                if (!g_stopping)
++                {
++                    samples += st3play::Tick();
++                }
++            }
++            return nullptr;
++        }
++
++        void * run(void *)
++        {
++            while (!g_stopping)
++            {
++                st3play::FillAudioBuffer(g_buffer, PeriodFrames);
++                const int16_t * p = g_buffer;
++                int left = PeriodFrames;
++                while (left > 0 && !g_stopping)
++                {
++                    snd_pcm_sframes_t n = snd_pcm_writei(g_pcm, p, static_cast<snd_pcm_uframes_t>(left));
++                    if (n < 0)
++                    {
++                        if (snd_pcm_recover(g_pcm, static_cast<int>(n), 1) < 0)
++                        {
++                            return nullptr;
++                        }
++                        continue;
++                    }
++                    p += n * 2;
++                    left -= static_cast<int>(n);
++                    g_framesWritten += static_cast<uint64_t>(n);
++                }
++            }
++            return nullptr;
++        }
++    }
++
++    uint32_t getSamplePosition()
++    {
++        if (g_gus)
++        {
++            timespec now;
++            clock_gettime(CLOCK_MONOTONIC, &now);
++            return static_cast<uint32_t>((nanoseconds(now) - nanoseconds(g_start)) * Gus::Rate / 1000000000u);
++        }
++        if (!g_pcm)
++        {
++            return 0;
++        }
++        snd_pcm_sframes_t delay = 0;
++        if (snd_pcm_delay(g_pcm, &delay) < 0 || delay < 0)
++        {
++            delay = 0;
++        }
++        uint64_t written = g_framesWritten;
++        return static_cast<uint32_t>(written > static_cast<uint64_t>(delay) ? written - static_cast<uint64_t>(delay) : 0);
++    }
++
++    bool openMixer(uint32_t audioFreq, int32_t & samplesLeft, uint32_t & totalSampleCount)
++    {
++        closeMixer();
++
++        samplesLeft = 0;
++        totalSampleCount = 0;
++        g_framesWritten = 0;
++
++        if (Gus::active())
++        {
++            g_stopping = false;
++            clock_gettime(CLOCK_MONOTONIC, &g_start);
++            if (pthread_create(&g_thread, nullptr, runGus, nullptr) != 0)
++            {
++                fprintf(stderr, "secondreality: can't start the music's thread\n");
++                return false;
++            }
++            g_gus = true;
++            return true;
++        }
++
++        int err = snd_pcm_open(&g_pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
++        if (err < 0)
++        {
++            fprintf(stderr, "secondreality: snd_pcm_open: %s\n", snd_strerror(err));
++            g_pcm = nullptr;
++            return false;
++        }
++        err = snd_pcm_set_params(g_pcm, SND_PCM_FORMAT_S16, SND_PCM_ACCESS_RW_INTERLEAVED, 2, audioFreq, 1,
++                                 static_cast<unsigned>(static_cast<uint64_t>(PeriodFrames) * Periods * 1000000 / audioFreq));
++        if (err < 0)
++        {
++            fprintf(stderr, "secondreality: snd_pcm_set_params: %s\n", snd_strerror(err));
++            snd_pcm_close(g_pcm);
++            g_pcm = nullptr;
++            return false;
++        }
++        g_stopping = false;
++        if (pthread_create(&g_thread, nullptr, run, nullptr) != 0)
++        {
++            fprintf(stderr, "secondreality: can't start the music's thread\n");
++            snd_pcm_close(g_pcm);
++            g_pcm = nullptr;
++            return false;
++        }
++        return true;
++    }
++
++    void closeMixer()
++    {
++        if (g_gus)
++        {
++            g_stopping = true;
++            pthread_join(g_thread, nullptr);
++            g_gus = false;
++            return;
++        }
++        if (!g_pcm)
++        {
++            return;
++        }
++        g_stopping = true;
++        snd_pcm_drop(g_pcm);
++        pthread_join(g_thread, nullptr);
++        snd_pcm_close(g_pcm);
++        g_pcm = nullptr;
++    }
++
++    void Update(bool) {}
++}
+diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
+--- a/skinkmax/graphics.cpp	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/graphics.cpp	2026-12-14 11:12:59.272994417 -0600
+@@ -0,0 +1,446 @@
++/*
++ * Second Reality++ on Skink Max: the picture, in place of
++ * Graphics/Graphics.cpp's window and OpenGL. The parts draw into
++ * Shim::vram, 8-bit pixels with a VGA palette, as they did on DOS, so the
++ * framebuffer runs in its 8-bit indexed mode with the palette in
++ * hardware, and each frame is only copied:
++ *
++ *   320x200 : the framebuffer's 320-wide mode, doubled by the hardware,
++ *             200 lines centred
++ *   320x400 : 640x400, each pixel written twice across
++ *   640x350 : 640x350, as it is
++ *
++ * Three pages: one on the screen, one waiting for the vblank to be
++ * flipped to, one taking the next frame. A thread of its own does each
++ * flip (FB_ACTIVATE_VBL returns once it has happened) and loads that
++ * frame's palette just after, so a frame and its colours change together,
++ * while the demo goes on with the next frame; the demo waits only when it
++ * is a whole frame ahead of the screen. Esc quits, as upstream's.
++ *
++ * This file is in the public domain, as Second Reality++ is.
++ */
++
++#include <algorithm>
++#include <condition_variable>
++#include <mutex>
++#include <thread>
++
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <linux/fb.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++
++#include "Graphics/Graphics.h"
++
++extern "C"
++{
++#include "skinkmax/sys.h"
++}
++
++
++namespace
++{
++    int g_fd = -1;
++    fb_var_screeninfo g_orig, g_var;
++    bool g_modeSet;
++    unsigned char * g_mem;
++    size_t g_memLen;
++    unsigned g_line;
++    int g_fbW, g_fbH;
++    size_t g_base; // where the pages start
++
++    int g_demoW = SCREEN_WIDTH, g_demoH = SCREEN_HEIGHT;
++    // The framebuffer mode the demo's mode needs, set at its first frame
++    int g_wantW, g_wantH;
++    bool g_wantsToQuit;
++
++    unsigned int g_shownPalette[PaletteColorCount];
++    bool g_paletteShown;
++
++    // The flips: g_shown is the page on the screen, g_pending the one the
++    // flip thread has been given, -1 once it is on the screen, with the
++    // palette it is to show
++    constexpr int Pages = 3;
++    std::mutex g_flipLock;
++    std::condition_variable g_flipDone, g_flipAsked;
++    std::thread g_flipThread;
++    bool g_flipStop;
++    int g_shown, g_pending = -1;
++    unsigned int g_pendingPalette[PaletteColorCount];
++    fb_var_screeninfo g_pendingVar;
++
++    void loadPalette(const unsigned int * palette);
++    void copyFrame(unsigned char * page);
++
++    void flipThread()
++    {
++        std::unique_lock<std::mutex> lock(g_flipLock);
++        for (;;)
++        {
++            g_flipAsked.wait(lock, [] { return g_pending >= 0 || g_flipStop; });
++            if (g_pending < 0)
++            {
++                return;
++            }
++            fb_var_screeninfo var = g_pendingVar;
++            unsigned int palette[PaletteColorCount];
++            memcpy(palette, g_pendingPalette, sizeof(palette));
++            lock.unlock();
++
++            ioctl(g_fd, FBIOPAN_DISPLAY, &var);
++            loadPalette(palette);
++
++            lock.lock();
++            g_shown = g_pending;
++            g_pending = -1;
++            g_flipDone.notify_all();
++        }
++    }
++
++    // Back once the flip thread has nothing left to do
++    void flipsDone()
++    {
++        std::unique_lock<std::mutex> lock(g_flipLock);
++        g_flipDone.wait(lock, [] { return g_pending < 0; });
++    }
++
++    void flipStop()
++    {
++        if (!g_flipThread.joinable())
++        {
++            return;
++        }
++        {
++            std::lock_guard<std::mutex> lock(g_flipLock);
++            g_flipStop = true;
++        }
++        g_flipAsked.notify_all();
++        g_flipThread.join();
++    }
++
++    void fbClose()
++    {
++        flipsDone();
++        flipStop();
++        if (g_mem)
++        {
++            munmap(g_mem, g_memLen);
++            g_mem = nullptr;
++        }
++        if (g_modeSet)
++        {
++            ioctl(g_fd, FBIOPUT_VSCREENINFO, &g_orig);
++            g_modeSet = false;
++        }
++        if (g_fd >= 0)
++        {
++            close(g_fd);
++            g_fd = -1;
++        }
++    }
++
++    // The framebuffer in the demo's mode, showing the frame in Shim::vram.
++    // The driver changes MODE, BASE, PITCH and LINES together at a vblank,
++    // so the frame is drawn first, into pages placed clear of the page on
++    // the screen, and the switch lands on it whole: no black page between
++    // parts, none half drawn. Its palette is loaded just after, as each
++    // flip's is
++    bool fbMode(int w, int h)
++    {
++        fb_fix_screeninfo fix;
++
++        flipsDone();
++        if (!g_mem)
++        {
++            if (ioctl(g_fd, FBIOGET_FSCREENINFO, &fix) < 0)
++            {
++                fprintf(stderr, "secondreality: FBIOGET_FSCREENINFO: %s\n", strerror(errno));
++                return false;
++            }
++            // two sets of the largest mode's pages (640x400), one each
++            // side of a switch
++            g_memLen = std::min<size_t>(fix.smem_len, 2 * 640 * 400 * Pages);
++            void * mem = mmap(nullptr, g_memLen, PROT_READ | PROT_WRITE, MAP_SHARED, g_fd, 0);
++            if (mem == MAP_FAILED)
++            {
++                fprintf(stderr, "secondreality: mmap /dev/fb0: %s\n", strerror(errno));
++                return false;
++            }
++            g_mem = static_cast<unsigned char *>(mem);
++        }
++
++        // 8 bits: a line is xres bytes
++        const size_t line = static_cast<size_t>(w);
++        const size_t pages = line * static_cast<size_t>(h) * Pages;
++        size_t base = 0;
++        if (g_modeSet)
++        {
++            const size_t shown = g_base + static_cast<size_t>(g_shown) * g_fbH * g_line;
++            if (shown < pages)
++            {
++                base = (shown + static_cast<size_t>(g_fbH) * g_line + line - 1) / line * line;
++            }
++        }
++        if (base + pages > g_memLen)
++        {
++            fprintf(stderr, "secondreality: the framebuffer is too small for %dx%d\n", w, h);
++            return false;
++        }
++        g_line = static_cast<unsigned>(line);
++        g_fbW = w;
++        g_fbH = h;
++        g_base = base;
++        copyFrame(g_mem + base);
++
++        g_var = g_orig;
++        g_var.xres = g_var.xres_virtual = static_cast<unsigned>(w);
++        g_var.yres = static_cast<unsigned>(h);
++        g_var.yres_virtual = static_cast<unsigned>(base / line) + static_cast<unsigned>(h) * Pages;
++        g_var.xoffset = 0;
++        g_var.yoffset = static_cast<unsigned>(base / line);
++        g_var.bits_per_pixel = 8;
++        g_var.grayscale = 0;
++        g_var.activate = FB_ACTIVATE_NOW;
++        if (ioctl(g_fd, FBIOPUT_VSCREENINFO, &g_var) < 0)
++        {
++            fprintf(stderr, "secondreality: can't set %dx%d, 8 bits: %s\n", w, h, strerror(errno));
++            return false;
++        }
++        g_modeSet = true;
++        if (ioctl(g_fd, FBIOGET_VSCREENINFO, &g_var) < 0 || ioctl(g_fd, FBIOGET_FSCREENINFO, &fix) < 0)
++        {
++            fprintf(stderr, "secondreality: can't read the framebuffer's mode: %s\n", strerror(errno));
++            return false;
++        }
++        if (g_var.xres != static_cast<unsigned>(w) || g_var.yres != static_cast<unsigned>(h) || g_var.bits_per_pixel != 8 ||
++            fix.line_length != line)
++        {
++            fprintf(stderr, "secondreality: the framebuffer gave %ux%u, %u bits, %u a line, not %dx%d, 8 bits\n", g_var.xres,
++                    g_var.yres, g_var.bits_per_pixel, fix.line_length, w, h);
++            return false;
++        }
++        __u32 crtc = 0;
++        ioctl(g_fd, FBIO_WAITFORVSYNC, &crtc);
++        g_paletteShown = false;
++        loadPalette(Shim::palette);
++        g_shown = 0;
++        if (!g_flipThread.joinable())
++        {
++            // with every signal blocked, so none lands on it: a signal
++            // in the pan restarts it, setting the page again, and signals
++            // coming faster than the vblanks (a profiler's) stop the flips
++            sigset_t all, old;
++            sigfillset(&all);
++            pthread_sigmask(SIG_SETMASK, &all, &old);
++            g_flipThread = std::thread(flipThread);
++            pthread_sigmask(SIG_SETMASK, &old, nullptr);
++        }
++        return true;
++    }
++
++    void exitVideo()
++    {
++        fbClose();
++        SM_ConsoleRestore();
++    }
++
++    void key(int code, int pressed)
++    {
++        if (code == KEY_ESC && !pressed)
++        {
++            g_wantsToQuit = true;
++        }
++    }
++
++    // The palette, if it changed, as 16-bit fbdev colours
++    void loadPalette(const unsigned int * palette)
++    {
++        if (g_paletteShown && memcmp(g_shownPalette, palette, sizeof(g_shownPalette)) == 0)
++        {
++            return;
++        }
++        memcpy(g_shownPalette, palette, sizeof(g_shownPalette));
++        unsigned short r[PaletteColorCount], g[PaletteColorCount], b[PaletteColorCount];
++        for (int i = 0; i < PaletteColorCount; i++)
++        {
++            unsigned int c = g_shownPalette[i];
++            r[i] = static_cast<unsigned short>(((c >> 16) & 0xFF) * 0x101);
++            g[i] = static_cast<unsigned short>(((c >> 8) & 0xFF) * 0x101);
++            b[i] = static_cast<unsigned short>((c & 0xFF) * 0x101);
++        }
++        fb_cmap cmap = {};
++        cmap.start = 0;
++        cmap.len = PaletteColorCount;
++        cmap.red = r;
++        cmap.green = g;
++        cmap.blue = b;
++        ioctl(g_fd, FBIOPUTCMAP, &cmap);
++        g_paletteShown = true;
++    }
++
++    // 4 pixels, each twice across: their 4 bytes spread to 8
++    inline uint64_t doubled(uint32_t four)
++    {
++        uint64_t t = four;
++        t = (t | t << 16) & 0x0000FFFF0000FFFFull;
++        t = (t | t << 8) & 0x00FF00FF00FF00FFull;
++        return t | t << 8;
++    }
++
++    // The frame into the page not showing, a 64-bit store at a time: the
++    // framebuffer is uncached, so wide stores are what's quick. The frame
++    // is read 8 bytes at a time when it starts 8-byte aligned (vram is,
++    // and startpixel mostly is): of a pointer it can't see is aligned,
++    // the compiler reads a word a byte at a time, 8 loads and 14 shifts
++    // and ORs, as RISC-V traps misaligned loads
++    void copyFrame(unsigned char * page)
++    {
++        const unsigned char * src = Shim::vram + Shim::startpixel;
++        const bool aligned = (reinterpret_cast<uintptr_t>(src) & 7) == 0;
++
++        if (g_demoW == SCREEN_WIDTH && g_demoH == DOUBlE_SCREEN_HEIGHT && aligned)
++        {
++            for (int y = 0; y < g_demoH; y++, src += g_demoW)
++            {
++                volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(page + static_cast<size_t>(y) * g_line);
++                for (int x = 0; x < g_demoW; x += 8)
++                {
++                    uint64_t eight;
++                    memcpy(&eight, __builtin_assume_aligned(src + x, 8), sizeof(eight));
++                    *to++ = doubled(static_cast<uint32_t>(eight));
++                    *to++ = doubled(static_cast<uint32_t>(eight >> 32));
++                }
++            }
++            return;
++        }
++        if (g_demoW == SCREEN_WIDTH && g_demoH == DOUBlE_SCREEN_HEIGHT)
++        {
++            for (int y = 0; y < g_demoH; y++, src += g_demoW)
++            {
++                volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(page + static_cast<size_t>(y) * g_line);
++                for (int x = 0; x < g_demoW; x += 4)
++                {
++                    uint64_t p0 = src[x], p1 = src[x + 1], p2 = src[x + 2], p3 = src[x + 3];
++                    *to++ = (p0 | p0 << 8) | (p1 | p1 << 8) << 16 | (p2 | p2 << 8) << 32 | (p3 | p3 << 8) << 48;
++                }
++            }
++            return;
++        }
++        for (int y = 0; y < g_demoH; y++, src += g_demoW)
++        {
++            unsigned char * row = page + static_cast<size_t>(y) * g_line;
++            if (!aligned)
++            {
++                memcpy(row, src, g_demoW); // libc's, at any alignment
++                continue;
++            }
++            volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(row);
++            for (int x = 0; x < g_demoW; x += 8)
++            {
++                uint64_t w;
++                memcpy(&w, __builtin_assume_aligned(src + x, 8), sizeof(w));
++                *to++ = w;
++            }
++        }
++    }
++}
++
++bool Graphics::Init(WindowType)
++{
++    if (SM_ConsoleOpen() < 0)
++    {
++        return false;
++    }
++    g_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (g_fd < 0)
++    {
++        fprintf(stderr, "secondreality: /dev/fb0: %s\n", strerror(errno));
++        return false;
++    }
++    if (ioctl(g_fd, FBIOGET_VSCREENINFO, &g_orig) < 0)
++    {
++        fprintf(stderr, "secondreality: FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++        return false;
++    }
++    atexit(exitVideo);
++    return true;
++}
++
++void Graphics::Update()
++{
++    SM_PollKeyboard(key);
++    if (g_wantW == 0)
++    {
++        return;
++    }
++    if (!g_mem || g_wantW != g_fbW || g_wantH != g_fbH)
++    {
++        if (!fbMode(g_wantW, g_wantH))
++        {
++            exit(1);
++        }
++        return;
++    }
++
++    // The page neither on the screen nor waiting to be
++    int page;
++    {
++        std::lock_guard<std::mutex> lock(g_flipLock);
++        for (page = 0; page == g_shown || page == g_pending; page++)
++        {
++        }
++    }
++    copyFrame(g_mem + g_base + static_cast<size_t>(page) * g_fbH * g_line);
++
++    // A flip still waiting for the vblank means the demo is a frame ahead
++    std::unique_lock<std::mutex> lock(g_flipLock);
++    g_flipDone.wait(lock, [] { return g_pending < 0; });
++
++    g_pendingVar = g_var;
++    g_pendingVar.yoffset = static_cast<unsigned>(g_base / g_line) + static_cast<unsigned>(page * g_fbH);
++    g_pendingVar.activate = FB_ACTIVATE_VBL;
++    memcpy(g_pendingPalette, Shim::palette, sizeof(g_pendingPalette));
++    g_pending = page;
++    lock.unlock();
++    g_flipAsked.notify_one();
++}
++
++void Graphics::Close()
++{
++    exitVideo();
++}
++
++bool Graphics::WantsToQuit()
++{
++    return g_wantsToQuit;
++}
++
++void Graphics::ChangeMode(int x, int y, float)
++{
++    g_demoW = x;
++    g_demoH = y;
++
++    Common::reset();
++
++    // Set at the part's first frame, not here: parts wait for the music
++    // before drawing (U2A, OUTTA), and the last part's frame stays on the
++    // screen meanwhile, as it does in upstream's window
++    g_wantW = x;
++    g_wantH = y;
++    if (x == SCREEN_WIDTH && y == DOUBlE_SCREEN_HEIGHT)
++    {
++        g_wantW = DOUBlE_SCREEN_WIDTH;
++    }
++}
++
++void Graphics::HandleMessages() {}
++
++void Graphics::PrepareTextureForGPU() {}
+diff --color -ruN a/skinkmax/gus.cpp c/skinkmax/gus.cpp
+--- a/skinkmax/gus.cpp	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/gus.cpp	2026-12-14 11:12:46.291631756 -0600
+@@ -0,0 +1,233 @@
++/*
++ * Second Reality++ on Skink Max: the Gravis Ultrasound, through /dev/gus
++ * (Skink Max's skinkmax_gus driver): its ports mapped at offset 0, its
++ * 1 MB of memory after them. The registers as in Gravis's SDK; a voice's
++ * control and ramp control are written twice with a delay between, as
++ * Linux's OSS driver (gus_wave.c) writes them, since the GF1 can miss one
++ * write. Only the music's thread touches the registers while it plays.
++ *
++ * This file is in the public domain, as Second Reality++ is.
++ */
++
++#include "skinkmax/gus.h"
++
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <time.h>
++#include <unistd.h>
++
++namespace Gus
++{
++    namespace
++    {
++        constexpr size_t Ports = 4096;
++        constexpr size_t Memory = 1024 * 1024;
++
++        int g_fd = -1;
++        volatile uint8_t * g_ports;
++        uint8_t * g_memory;
++
++        // Port 0x3Xn
++        volatile uint8_t & p3(int n)
++        {
++            return g_ports[0x10 + n];
++        }
++        void voice(int v)
++        {
++            p3(2) = static_cast<uint8_t>(v);
++        }
++        void w8(int r, uint8_t x)
++        {
++            p3(3) = static_cast<uint8_t>(r);
++            p3(5) = x;
++        }
++        void w16(int r, uint16_t x)
++        {
++            p3(3) = static_cast<uint8_t>(r);
++            p3(4) = static_cast<uint8_t>(x);
++            p3(5) = static_cast<uint8_t>(x >> 8);
++        }
++        uint8_t r8(int r)
++        {
++            p3(3) = static_cast<uint8_t>(r);
++            return p3(5);
++        }
++        // OSS's gus_delay: seven reads of the DRAM port
++        void delay()
++        {
++            for (int i = 0; i < 7; i++)
++            {
++                (void)p3(7);
++            }
++        }
++        void w8twice(int r, uint8_t x)
++        {
++            w8(r, x);
++            delay();
++            w8(r, x);
++        }
++        // A sample address: bits 19..7 in the high register, 6..0 in the
++        // low one's 15..9
++        void address(int r, uint32_t a)
++        {
++            w16(r, static_cast<uint16_t>((a >> 7) & 0x1FFF));
++            w16(r + 1, static_cast<uint16_t>((a & 0x7F) << 9));
++        }
++        void sleepUs(long us)
++        {
++            timespec t = { 0, us * 1000 };
++            nanosleep(&t, nullptr);
++        }
++    }
++
++    bool open()
++    {
++        if (g_fd >= 0)
++        {
++            return true;
++        }
++        int fd = ::open("/dev/gus", O_RDWR | O_CLOEXEC);
++        if (fd < 0)
++        {
++            return false;
++        }
++        void * m = mmap(nullptr, Ports + Memory, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++        if (m == MAP_FAILED)
++        {
++            close(fd);
++            return false;
++        }
++        g_fd = fd;
++        g_ports = static_cast<volatile uint8_t *>(m);
++        g_memory = static_cast<uint8_t *>(m) + Ports;
++        return true;
++    }
++
++    bool active()
++    {
++        return g_fd >= 0;
++    }
++
++    uint8_t * memory()
++    {
++        return g_memory;
++    }
++
++    size_t memorySize()
++    {
++        return Memory;
++    }
++
++    void hold()
++    {
++        w8(0x4C, 0x00);
++    }
++
++    void start()
++    {
++        // Out of reset first, then the DAC: 0 straight to 3 loses the DAC
++        w8(0x4C, 0x01);
++        sleepUs(1000);
++        w8(0x0E, 0xC0 | (Voices - 1));
++        for (int v = 0; v < 32; v++)
++        {
++            voice(v);
++            w8twice(0x00, 0x03);
++            w8twice(0x0D, 0x03);
++            w16(0x09, 0);
++            w16(0x01, 0);
++            w8(0x0C, 7);
++        }
++        w8(0x4C, 0x03);
++    }
++
++    uint16_t frequency(uint32_t step16)
++    {
++        uint32_t fc = (step16 + 32) >> 6;
++        return static_cast<uint16_t>(fc > 0xFFFF ? 0xFFFF : fc);
++    }
++
++    // As Linux's snd_gf1_lvol_to_gvol_raw: the exponent is the octave, the
++    // mantissa linear within it
++    uint16_t volume(uint32_t linear)
++    {
++        if (linear > 65535)
++        {
++            linear = 65535;
++        }
++        uint32_t tmp = linear, e = 7;
++        if (tmp < 128)
++        {
++            while (e > 0 && tmp < (1u << e))
++            {
++                e--;
++            }
++        }
++        else
++        {
++            while (tmp > 255)
++            {
++                tmp >>= 1;
++                e++;
++            }
++        }
++        uint32_t m = linear - (1u << e);
++        if (m > 0)
++        {
++            if (e > 8)
++            {
++                m >>= e - 8;
++            }
++            else if (e < 8)
++            {
++                m <<= 8 - e;
++            }
++            m &= 255;
++        }
++        return static_cast<uint16_t>(((e << 8) | m) << 4);
++    }
++
++    bool stopped(int v)
++    {
++        voice(v);
++        return r8(0x80) & 0x01;
++    }
++
++    void stop(int v)
++    {
++        voice(v);
++        w8twice(0x00, 0x03);
++        w16(0x09, 0);
++    }
++
++    void play(int v, uint32_t pos, uint32_t start, uint32_t end, bool loop, uint16_t fc, uint16_t vol, uint8_t pan)
++    {
++        voice(v);
++        w8twice(0x00, 0x03);
++        w16(0x01, fc);
++        address(0x02, start);
++        address(0x04, end);
++        address(0x0A, pos);
++        w16(0x09, vol);
++        w8(0x0C, pan);
++        w8twice(0x00, loop ? 0x08 : 0x00);
++    }
++
++    void setFrequency(int v, uint16_t fc)
++    {
++        voice(v);
++        w16(0x01, fc);
++    }
++
++    void setVolume(int v, uint16_t vol)
++    {
++        voice(v);
++        w16(0x09, vol);
++    }
++
++    void setPan(int v, uint8_t pan)
++    {
++        voice(v);
++        w8(0x0C, pan);
++    }
++}
+diff --color -ruN a/skinkmax/gus.h c/skinkmax/gus.h
+--- a/skinkmax/gus.h	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/gus.h	2026-12-14 11:12:46.291464616 -0600
+@@ -0,0 +1,43 @@
++/*
++ * Second Reality++ on Skink Max: the Gravis Ultrasound, through /dev/gus.
++ * st3play's channels play on the card's own voices, its samples in the
++ * card's memory, as Scream Tracker 3 played them on a GUS.
++ *
++ * This file is in the public domain, as Second Reality++ is.
++ */
++
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++namespace Gus
++{
++    // 14 voices: the card plays at 44100 Hz
++    constexpr int Voices = 14;
++    constexpr uint32_t Rate = 44100;
++
++    // /dev/gus opened and mapped; false if there is none or it is in use
++    bool open();
++    bool active();
++
++    // The card's memory, written directly while the chip is held
++    uint8_t * memory();
++    size_t memorySize();
++    void hold();
++    // Started again: every voice stopped and silent, the DAC on
++    void start();
++
++    // A step of 1.0 sample per output sample is 1024
++    uint16_t frequency(uint32_t step16);
++    // 0..65535 linear to the card's 4.8 logarithmic volume, << 4
++    uint16_t volume(uint32_t linear);
++
++    bool stopped(int voice);
++    void stop(int voice);
++    void play(int voice, uint32_t pos, uint32_t start, uint32_t end, bool loop, uint16_t fc, uint16_t vol,
++              uint8_t pan);
++    void setFrequency(int voice, uint16_t fc);
++    void setVolume(int voice, uint16_t vol);
++    void setPan(int voice, uint8_t pan);
++}
+diff --color -ruN a/skinkmax/Makefile c/skinkmax/Makefile
+--- a/skinkmax/Makefile	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/Makefile	2026-12-14 11:12:46.291524746 -0600
+@@ -0,0 +1,35 @@
++# Second Reality++ on Skink Max: the demo with skinkmax/'s picture and
++# music (graphics.cpp, audio.cpp) in place of Graphics/Graphics.cpp's
++# window and OpenGL and Music/audioPlayer.cpp's SDL. Built from the
++# source's top: make -f skinkmax/Makefile
++
++CC ?= cc
++CXX ?= c++
++CFLAGS ?= -O2
++CXXFLAGS ?= -O2
++
++OUT := build-skinkmax
++
++CXX_SOURCES := main.cpp $(wildcard Blob/*.cpp Graphics/*.cpp Music/*.cpp Parts/*.cpp Parts/*/*.cpp skinkmax/*.cpp)
++CXX_SOURCES := $(filter-out Graphics/Graphics.cpp Music/audioPlayer.cpp,$(CXX_SOURCES))
++C_SOURCES := skinkmax/sys.c
++
++OBJECTS := $(CXX_SOURCES:%.cpp=$(OUT)/%.o) $(C_SOURCES:%.c=$(OUT)/%.o)
++
++all: $(OUT)/secondreality
++
++$(OUT)/secondreality: $(OBJECTS)
++	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ -lasound -pthread
++
++$(OUT)/%.o: %.cpp
++	@mkdir -p $(@D)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -pthread -I. -c -o $@ $<
++
++$(OUT)/%.o: %.c
++	@mkdir -p $(@D)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -I. -c -o $@ $<
++
++clean:
++	rm -rf $(OUT)
++
++.PHONY: all clean
+diff --color -ruN a/skinkmax/sys.c c/skinkmax/sys.c
+--- a/skinkmax/sys.c	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/sys.c	2026-12-14 11:12:46.291577686 -0600
+@@ -0,0 +1,422 @@
++/*
++ * Second Reality++ on Skink Max: the console, its keyboard and the time.
++ * Cave Story's Skink Max layer's code (skinkmax-cports user/cavestory),
++ * which is Rise of the Triad's, which is Duke Nukem 3D's, which began
++ * from czduke's czlayer.c:
++ *
++ *   console  : the one the game is started from, or, started from
++ *              elsewhere (an X terminal, SSH), the first free one, in
++ *              graphics mode, its modes put back as the game exits
++ *   keyboard : that console's, read raw (K_MEDIUMRAW)
++ *   mouse    : the first event device with X and Y movement and a left
++ *              button
++ *   time     : CLOCK_MONOTONIC
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#define _GNU_SOURCE
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "sys.h"
++
++/* ------------------------------------------------------------------ time */
++
++uint64_t SM_Micros(void)
++{
++	static uint64_t base;
++	struct timespec ts;
++	uint64_t t;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++	if (!base)
++		base = t;
++	return t - base;
++}
++
++void SM_Sleep(int ms)
++{
++	struct timespec ts;
++
++	if (ms <= 0)
++		return;
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
++	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++	{
++	}
++}
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;		/* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1; /* the console that was showing, if switched */
++static struct termios con_old_term;
++
++static void (*restore_hooks[4])(void);
++static int restore_hook_count;
++
++void SM_AtRestore(void (*fn)(void))
++{
++	if (restore_hook_count < 4)
++		restore_hooks[restore_hook_count++] = fn;
++}
++
++void SM_ConsoleRestore(void)
++{
++	int i;
++
++	for (i = 0; i < restore_hook_count; i++)
++		restore_hooks[i]();
++	restore_hook_count = 0;
++	if (con < 0)
++		return;
++	ioctl(con, KDSKBMODE, con_old_kbmode);
++	ioctl(con, KDSETMODE, KD_TEXT);
++	tcsetattr(con, TCSANOW, &con_old_term);
++	if (con_old_vt > 0)
++	{
++		ioctl(con, VT_ACTIVATE, con_old_vt);
++		ioctl(con, VT_WAITACTIVE, con_old_vt);
++	}
++	close(con);
++	con = -1;
++}
++
++static void fatal_signal(int sig)
++{
++	SM_ConsoleRestore();
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++
++/* Started from elsewhere, the game needs a virtual terminal as its
++ * controlling terminal: the kernel lets only that process, or root,
++ * switch to it and set its modes. So, before main, the game moves to a
++ * child in a session of its own, which opens the first free one; the
++ * process started waits for it, passes on the signals meant for it (the
++ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
++ * are found through /dev/tty0 as root, or else through the first one the
++ * user may open: their own console, or 7 to 63, which base-skinkmax gives
++ * the video group */
++static int vt_fd = -1, vt_num = -1, vt_errno;
++static pid_t vt_child;
++
++static void vt_pass_signal(int sig)
++{
++	if (vt_child > 0)
++		kill(vt_child, sig);
++}
++
++static int vt_free(void)
++{
++	char name[16];
++	int fd, n, vt = -1;
++
++	fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++	for (n = 1; fd < 0 && n < 64; n++)
++	{
++		snprintf(name, sizeof(name), "/dev/tty%d", n);
++		fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++	}
++	if (fd < 0)
++		return -1;
++	if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
++		vt = -1;
++	close(fd);
++	return vt;
++}
++
++__attribute__((constructor)) static void vt_detach(void)
++{
++	static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
++	char name[16];
++	int kbmode, status;
++	size_t i;
++	pid_t pid;
++
++	if (ioctl(0, KDGKBMODE, &kbmode) == 0)
++		return; /* on a console */
++	vt_num = vt_free();
++	if (vt_num < 1)
++	{
++		vt_errno = errno;
++		return;
++	}
++	pid = fork();
++	if (pid < 0)
++	{
++		vt_errno = errno;
++		return;
++	}
++	if (pid > 0)
++	{
++		vt_child = pid;
++		for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
++			signal(passed[i], vt_pass_signal);
++		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
++		{
++		}
++		if (WIFSIGNALED(status))
++		{
++			signal(WTERMSIG(status), SIG_DFL);
++			raise(WTERMSIG(status));
++		}
++		_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
++	}
++	setsid();
++	snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
++	vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
++	if (vt_fd < 0)
++		vt_errno = errno;
++}
++
++int SM_ConsoleOpen(void)
++{
++	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
++								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
++	struct termios t;
++	struct vt_stat vts;
++	struct stat st;
++	char name[16];
++	int vt = -1;
++	size_t i;
++
++	if (con >= 0)
++		return 0;
++
++	if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0)
++	{
++		/* Started from a console: that one, already showing */
++		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++	}
++	else
++	{
++		/* Started from elsewhere: the virtual terminal vt_detach opened */
++		if (vt_fd < 0)
++		{
++			fprintf(stderr,
++					"cavestory: not on a console, and no virtual terminal to "
++					"use: %s\n",
++					vt_errno ? strerror(vt_errno) : "none free");
++			return -1;
++		}
++		vt = vt_num;
++		snprintf(name, sizeof(name), "/dev/tty%d", vt);
++		con = vt_fd;
++		vt_fd = -1;
++		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
++			ioctl(con, VT_GETSTATE, &vts) != 0)
++		{
++			fprintf(stderr, "cavestory: %s isn't a virtual terminal\n", name);
++			close(con);
++			con = -1;
++			return -1;
++		}
++		con_old_vt = vts.v_active;
++	}
++	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
++	{
++		fprintf(stderr, "cavestory: %s: %s\n", name, strerror(errno));
++		if (con >= 0)
++			close(con);
++		con = -1;
++		return -1;
++	}
++	if (vt > 0 &&
++		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
++	{
++		fprintf(stderr, "cavestory: can't switch to %s: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
++	{
++		fprintf(stderr, "cavestory: can't put %s in graphics mode: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	/* No echo, signals or line buffering; reads that return at once
++	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++	 * shares); and the keyboard's keycodes, with presses and releases */
++	t = con_old_term;
++	cfmakeraw(&t);
++	t.c_cc[VMIN] = 0;
++	t.c_cc[VTIME] = 0;
++	tcsetattr(con, TCSAFLUSH, &t);
++	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
++	{
++		fprintf(stderr, "cavestory: can't read %s's keyboard raw: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	atexit(SM_ConsoleRestore);
++	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
++		signal(fatal[i], fatal_signal);
++	return 0;
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++void SM_PollKeyboard(void (*key)(int code, int pressed))
++{
++	static unsigned char seq[3];
++	static int seq_len;
++	unsigned char buf[64];
++	ssize_t n, i;
++
++	if (con < 0)
++		return;
++	while ((n = read(con, buf, sizeof(buf))) > 0)
++	{
++		for (i = 0; i < n; i++)
++		{
++			if (seq_len > 0)
++			{
++				seq[seq_len++] = buf[i];
++				if (seq_len == 3)
++				{
++					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
++						!(seq[0] & 0x80));
++					seq_len = 0;
++				}
++			}
++			else if ((buf[i] & 0x7f) == 0)
++			{
++				seq[0] = buf[i];
++				seq_len = 1;
++			}
++			else
++			{
++				key(buf[i] & 0x7f, !(buf[i] & 0x80));
++			}
++		}
++	}
++}
++
++/* ---------------------------------------------------------- event devices */
++
++int SM_HasBit(const unsigned long *bits, int bit)
++{
++	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++/* The event devices in /dev/input order (event0, event1, ... event10) */
++int SM_EventPaths(char paths[][32], int max)
++{
++	int found = 0, i;
++
++	for (i = 0; i < 64 && found < max; i++)
++	{
++		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
++		if (access(paths[found], F_OK) == 0)
++			found++;
++	}
++	return found;
++}
++
++static int mouse_fd = -1;
++static unsigned mouse_buttons;
++
++int SM_MouseOpen(void)
++{
++	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++	char paths[64][32];
++	int n, i, fd;
++
++	if (mouse_fd >= 0)
++		return 0;
++	n = SM_EventPaths(paths, 64);
++	for (i = 0; i < n && mouse_fd < 0; i++)
++	{
++		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0)
++			continue;
++		memset(rel, 0, sizeof(rel));
++		memset(key, 0, sizeof(key));
++		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
++			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
++			SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
++			SM_HasBit(key, BTN_LEFT))
++		{
++			mouse_fd = fd;
++			printf("cavestory: mouse on %s\n", paths[i]);
++		}
++		else
++		{
++			close(fd);
++		}
++	}
++	if (mouse_fd < 0)
++		printf("cavestory: no mouse (none, or no access to /dev/input)\n");
++	return mouse_fd < 0 ? -1 : 0;
++}
++
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
++{
++	struct input_event ie[32];
++	ssize_t n, i;
++
++	*dx = *dy = *wheel = 0;
++	if (mouse_fd >= 0)
++	{
++		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
++		{
++			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
++			{
++				if (ie[i].type == EV_REL && ie[i].code == REL_X)
++					*dx += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
++					*dy += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
++					*wheel += ie[i].value;
++				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
++						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
++				{
++					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
++					if (ie[i].value)
++						mouse_buttons |= bit;
++					else
++						mouse_buttons &= ~bit;
++				}
++			}
++		}
++	}
++	*buttons = mouse_buttons;
++}
+diff --color -ruN a/skinkmax/sys.h c/skinkmax/sys.h
+--- a/skinkmax/sys.h	1969-12-31 18:00:00.000000000 -0600
++++ c/skinkmax/sys.h	2026-12-14 11:12:46.291608016 -0600
+@@ -0,0 +1,39 @@
++/*
++ * Second Reality++ on Skink Max: the console, its keyboard and the time. See
++ * sys.c.
++ */
++
++#ifndef SKINKMAX_SYS_H
++#define SKINKMAX_SYS_H
++
++#include <stdint.h>
++
++/* Microseconds since the first call, CLOCK_MONOTONIC's */
++uint64_t SM_Micros(void);
++void SM_Sleep(int ms);
++
++/* The console the game runs on: graphics mode, its keyboard read raw.
++ * Opened once (later calls return at once), put back as the game exits
++ * or on a fatal signal. */
++int SM_ConsoleOpen(void);
++void SM_ConsoleRestore(void);
++/* fn called as the console is put back: at exit, or on a fatal signal,
++ * where it mustn't wait on a lock */
++void SM_AtRestore(void (*fn)(void));
++
++/* Keys since the last call, as Linux keycodes, each pressed or
++ * released; a held key's repeats come as presses */
++void SM_PollKeyboard(void (*key)(int code, int pressed));
++
++/* The first event device with X and Y movement and a left button */
++int SM_MouseOpen(void);
++/* Movement since the last call, the buttons held (bit 0 left, 1 right,
++ * 2 middle), and the wheel's clicks (up positive) */
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
++
++/* The event devices, /dev/input/event0 up, in number order */
++int SM_EventPaths(char paths[][32], int max);
++/* Whether bit is set in an EVIOCGBIT bitmap */
++int SM_HasBit(const unsigned long *bits, int bit);
++
++#endif

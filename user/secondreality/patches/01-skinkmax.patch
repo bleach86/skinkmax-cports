@@ -15,7 +15,7 @@ diff --color -ruN a/Graphics/shims.cpp c/Graphics/shims.cpp
  
 diff --color -ruN a/main.cpp c/main.cpp
 --- a/main.cpp	2026-12-14 10:38:49.415096494 -0600
-+++ c/main.cpp	2026-12-14 11:20:11.990183351 -0600
++++ c/main.cpp	2026-12-14 13:16:22.861893133 -0600
 @@ -11,6 +11,10 @@
  #include "Graphics/Graphics.h"
  #include "Parts/Common.h"
@@ -45,10 +45,10 @@ diff --color -ruN a/main.cpp c/main.cpp
      float elapsed = now - g_lastVblank;
  
 -    while (elapsed < cycle_ms)
-+    // Skink Max: the screen runs at 60 Hz, not the 70 Hz the demo was made
-+    // for, and a frame shown has already waited for its vblank (demo_blit
++    // Skink Max: a frame shown has already waited for its vblank (demo_blit
 +    // goes no more than a frame ahead of the screen), so no wait for a
-+    // 70 Hz tick after one: the two clocks' beat only lost frames. With no
++    // 70 Hz tick after one: the screen's 70.09 Hz (VGA's, as the demo was
++    // made for) and this clock's 70 would beat, losing frames. With no
 +    // frame shown (a part holding, or waiting for the music), sleep to the
 +    // tick rather than spin, so the music's thread has the one CPU
 +    // meanwhile
@@ -366,6 +366,297 @@ diff --color -ruN a/Parts/CITY/U2E.cpp c/Parts/CITY/U2E.cpp
                  Visu::co[c].o->r = Visu::getNewRMatrix();
                  Visu::co[c].o->r0 = Visu::getNewRMatrix();
  
+diff --color -ruN a/Parts/COMAN/COMAN_MAIN.cpp c/Parts/COMAN/COMAN_MAIN.cpp
+--- a/Parts/COMAN/COMAN_MAIN.cpp	2026-12-14 10:38:49.394610427 -0600
++++ c/Parts/COMAN/COMAN_MAIN.cpp	2026-12-14 16:24:25.593734424 -0600
+@@ -23,155 +23,123 @@
+         Palette palette{};
+     }
+ 
+-    static inline int16_t read_i16_le(const unsigned char * p)
++    // The original's register arithmetic, 32-bit adds whose carry goes into
++    // the low 16 bits only (add eax,ecx / adc ax,k): a + b, then its low half
++    // plus k and the carry, the high half left as the add made it. The
++    // registers are held zero-extended in 64 bits, so a carry is bit 32
++    static inline uint64_t add_adc16(uint64_t a, uint64_t b, uint64_t k)
+     {
+-        return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+-    }
+-
+-    static inline unsigned add32_cf(uint32_t * dst, uint32_t src)
+-    {
+-        uint32_t a = *dst, r = a + src;
+-
+-        *dst = r;
++        uint64_t r = a + b;
+ 
+-        return r < a; // CF
++        return (r & 0xFFFF0000u) | ((r + k + (r >> 32)) & 0xFFFFu);
+     }
+ 
+-    static inline unsigned adc32_cf(uint32_t * dst, uint32_t src, unsigned cf_in)
++    // The same with a second add of b, the first's carry in (add eax,ecx /
++    // adc eax,ecx / adc ax,k): a + b + b + the first carry, whose bit 32 up
++    // is both carries, so the second's is that less the first's
++    static inline uint64_t add2_adc16(uint64_t a, uint64_t b, uint64_t k)
+     {
+-        uint64_t s = (uint64_t)(*dst) + (uint64_t)src + (uint64_t)cf_in;
++        uint64_t r = a + b;
++        uint64_t c1 = r >> 32;
++        uint64_t u = r + b + c1;
+ 
+-        *dst = (uint32_t)s;
+-
+-        return (unsigned)(s >> 32);
++        return (u & 0xFFFF0000u) | ((u + k + (u >> 32) - c1) & 0xFFFFu);
+     }
+ 
+-    static inline unsigned adc16_into_low_u32(uint32_t * reg32, int16_t imm, unsigned cf_in)
++    // w1dta and w2dta, the words the loop reads at even offsets: each fits
++    // in a byte (-33..41, -56..63), so a byte each, half the cache
++    namespace
+     {
+-        uint16_t lo = (uint16_t)(*reg32 & 0xFFFFu);
+-        uint32_t s = (uint32_t)lo + (uint32_t)(uint16_t)imm + (uint32_t)cf_in;
+-        *reg32 = (*reg32 & 0xFFFF0000u) | (s & 0xFFFFu);
+-
+-        return (s > 0xFFFFu);
++        int8_t w1[32768], w2[32768];
++        // the blocks' fields side by side, and where mode 2's start (the
++        // blocks are mode 1's then mode 2's)
++        int16_t blk_bx[128], blk_dx[128];
++        uint32_t blk_inc[128];
++        size_t blk_mode2 = 0;
+     }
+ 
+-    void theloop3(int xw, int yw, int b)
++    static void prepare_tables()
+     {
+-        uint32_t EAX = 0;
+-        uint32_t ECX = 0xEC00FFFAu;
+-        uint32_t ESI = ((uint32_t)xw) & ~1u;
+-        uint32_t EDI = ((uint32_t)yw) & ~1u;
+-        int BP = b;
+-
++        for (size_t i = 0; i < 32768; ++i)
++        {
++            w1[i] = (int8_t)(int16_t)((uint16_t)Data::w1dta[2 * i] | ((uint16_t)Data::w1dta[2 * i + 1] << 8));
++            w2[i] = (int8_t)(int16_t)((uint16_t)Data::w2dta[2 * i] | ((uint16_t)Data::w2dta[2 * i + 1] << 8));
++        }
++        blk_mode2 = Data::kBlocks_Size;
+         for (size_t i = 0; i < Data::kBlocks_Size; ++i)
+         {
+-            const Data::TheLoopBlock & blk = Data::kBlocks[i];
+-
+-            if (blk.mode == 1)
+-            {
+-                uint16_t si = (uint16_t)ESI, di = (uint16_t)EDI;
+-                si = (uint16_t)(si + (uint16_t)theloop_xsina1);
+-                di = (uint16_t)(di + (uint16_t)theloop_ysina1);
+-                ESI = (ESI & 0xFFFF0000u) | si;
+-                EDI = (EDI & 0xFFFF0000u) | di;
+-            }
+-            else
+-            {
+-                uint16_t si = (uint16_t)ESI, di = (uint16_t)EDI;
+-                si = (uint16_t)(si + (uint16_t)theloop_xsina2);
+-                di = (uint16_t)(di + (uint16_t)theloop_ysina2);
+-                ESI = (ESI & 0xFFFF0000u) | si;
+-                EDI = (EDI & 0xFFFF0000u) | di;
+-            }
+-
+-            int16_t BX = read_i16_le(Data::w1dta + ESI);
+-            BX = (int16_t)(BX + read_i16_le(Data::w2dta + EDI));
+-            BX = (int16_t)(BX + blk.bx_add);
+-
+-            if ((int16_t)(uint16_t)(EAX & 0xFFFFu) >= BX)
+-            {
+-                if (blk.mode == 1)
+-                {
+-                    unsigned cf = add32_cf(&EAX, ECX);
+-                    (void)adc16_into_low_u32(&EAX, (int16_t)-1, cf);
+-                }
+-                else
+-                {
+-                    unsigned cf = add32_cf(&EAX, ECX);
+-                    cf = adc32_cf(&EAX, ECX, cf);
+-                    (void)adc16_into_low_u32(&EAX, (int16_t)-1, cf);
+-                }
++            blk_bx[i] = Data::kBlocks[i].bx_add;
++            blk_dx[i] = Data::kBlocks[i].dx_add;
++            blk_inc[i] = Data::kBlocks[i].eax_inc;
++            if (Data::kBlocks[i].mode == 2 && blk_mode2 == Data::kBlocks_Size) blk_mode2 = i;
++        }
++    }
+ 
+-                continue;
+-            }
++    // One run of blocks of one mode: MODE2's skip adds ECX twice. The state
++    // as the original's registers: si and di the word offsets into the
++    // tables (ESI and EDI, always even, over 2)
++    template <bool MODE2>
++    static inline void theloop_run(size_t from, size_t to, uint64_t & EAX, uint64_t & ECX, uint32_t & si, uint32_t & di, int & BP,
++                                   uint32_t dsi, uint32_t ddi)
++    {
++        for (size_t i = from; i < to; ++i)
++        {
++            si = (si + dsi) & 0x7FFFu;
++            di = (di + ddi) & 0x7FFFu;
+ 
+-            uint8_t DL = (uint8_t)((uint16_t)((uint16_t)BX + (uint16_t)blk.dx_add) & 0xFFu);
+-            DL >>= 1;
++            // w1 + w2 + bx_add stays well inside 16 bits
++            int BX = w1[si] + w2[di] + blk_bx[i];
+ 
+-            for (;;)
++            if ((int16_t)EAX < BX)
+             {
+-                unsigned cf = add32_cf(&EAX, blk.eax_inc);
+-                (void)adc16_into_low_u32(&EAX, 0, cf);
+-
+-                vbuf[BP] = DL;
++                uint8_t DL = (uint8_t)((BX + blk_dx[i]) & 0xFF) >> 1;
++                uint64_t inc = blk_inc[i];
+ 
+-                uint16_t AXu = (uint16_t)(EAX & 0xFFFFu);
+-                if ((int16_t)AXu >= BX)
++                for (;;)
+                 {
+-                    unsigned cf1 = adc32_cf(&ECX, 0x00A00000u << 4, 0);
+-                    (void)adc16_into_low_u32(&ECX, 0, cf1);
+-                    BP -= THELOOP_STRIDE;
+-
+-                    break;
+-                }
+-
+-                cf = add32_cf(&EAX, blk.eax_inc);
+-
+-                (void)adc16_into_low_u32(&EAX, 0, cf);
+-
+-                vbuf[BP - THELOOP_STRIDE] = DL;
+-
+-                AXu = (uint16_t)(EAX & 0xFFFFu);
+-                if ((int16_t)AXu >= BX)
+-                {
+-                    BP -= THELOOP_STRIDE;
++                    EAX = add_adc16(EAX, inc, 0);
++                    vbuf[BP] = DL;
++                    if ((int16_t)EAX >= BX)
++                    {
++                        ECX = add_adc16(ECX, 0x00A00000u << 4, 0);
++                        BP -= THELOOP_STRIDE;
++                        break;
++                    }
+ 
+-                    unsigned cf_add = add32_cf(&ECX, 0x00A00000u << 4);
+-                    unsigned cf2 = adc32_cf(&ECX, 0x00A00000u << 4, cf_add);
+-                    (void)adc16_into_low_u32(&ECX, 0, cf2);
+-                    BP -= THELOOP_STRIDE;
++                    EAX = add_adc16(EAX, inc, 0);
++                    vbuf[BP - THELOOP_STRIDE] = DL;
++                    if ((int16_t)EAX >= BX)
++                    {
++                        ECX = add2_adc16(ECX, 0x00A00000u << 4, 0);
++                        BP -= THELOOP_STRIDE * 2;
++                        break;
++                    }
+ 
+-                    break;
++                    EAX = add_adc16(EAX, inc, 0);
++                    vbuf[BP - THELOOP_STRIDE * 2] = DL;
++                    ECX = add_adc16(ECX, 0x01E00000u << 4, 0);
++                    BP -= THELOOP_STRIDE * 3;
++                    if ((int16_t)EAX >= BX) break;
+                 }
+-
+-                cf = add32_cf(&EAX, blk.eax_inc);
+-                (void)adc16_into_low_u32(&EAX, 0, cf);
+-
+-                vbuf[BP - THELOOP_STRIDE * 2] = DL;
+-
+-                unsigned cf_add = add32_cf(&ECX, 0x01E00000u << 4);
+-                (void)adc16_into_low_u32(&ECX, 0, cf_add);
+-
+-                BP -= THELOOP_STRIDE * 3;
+-
+-                AXu = (uint16_t)(EAX & 0xFFFFu);
+-                if ((int16_t)AXu >= BX) break;
+             }
+ 
+-            if (blk.mode == 1)
+-            {
+-                unsigned cf = add32_cf(&EAX, ECX);
+-                (void)adc16_into_low_u32(&EAX, (int16_t)-1, cf);
+-            }
+-            else
+-            {
+-                unsigned cf = add32_cf(&EAX, ECX);
+-                cf = adc32_cf(&EAX, ECX, cf);
+-                (void)adc16_into_low_u32(&EAX, (int16_t)-1, cf);
+-            }
++            EAX = MODE2 ? add2_adc16(EAX, ECX, 0xFFFFu) : add_adc16(EAX, ECX, 0xFFFFu);
+         }
+     }
+ 
++    void theloop3(int xw, int yw, int b)
++    {
++        uint64_t EAX = 0;
++        uint64_t ECX = 0xEC00FFFAu;
++        uint32_t si = ((uint32_t)xw & 0xFFFEu) >> 1;
++        uint32_t di = ((uint32_t)yw & 0xFFFEu) >> 1;
++        int BP = b;
++
++        theloop_run<false>(0, blk_mode2, EAX, ECX, si, di, BP, ((uint16_t)theloop_xsina1 >> 1), ((uint16_t)theloop_ysina1 >> 1));
++        theloop_run<true>(blk_mode2, Data::kBlocks_Size, EAX, ECX, si, di, BP, ((uint16_t)theloop_xsina2 >> 1),
++                          ((uint16_t)theloop_ysina2 >> 1));
++    }
++
+     void new_docol(int xw, int yw, int xa, int ya, int b)
+     {
+         theloop_heigth = static_cast<short>(cameralevel);
+@@ -199,23 +167,23 @@
+ 
+         uint8_t * dst_line = clear_base + 18 * 80 * 4 + (size_t)startrise * SCREEN_WIDTH;
+ 
++        // Each row: the left half's pixels and the right half's side by
++        // side, each twice (a a b b), eight bytes a store; the rows start at
++        // multiples of 320 in vram, which is aligned
++        typedef uint64_t __attribute__((may_alias, aligned(8))) word;
++
+         for (int y = 0; y < lines; ++y)
+         {
+             const uint8_t * s = src0 + y * 160;
+-            uint8_t * d = dst_line + y * SCREEN_WIDTH;
++            word * d = (word *)(dst_line + y * SCREEN_WIDTH);
+ 
+-            for (int z = 0; z < 80; ++z)
++            for (int z = 0; z < 80; z += 2)
+             {
+-                uint8_t a = s[z];
+-                d[4 * z + 0] = a;
+-                d[4 * z + 1] = a;
+-            }
++                // a0 b0 a1 b1 in every other byte, then each into the byte
++                // above it too
++                uint64_t x = (uint64_t)s[z] | (uint64_t)s[z + 80] << 16 | (uint64_t)s[z + 1] << 32 | (uint64_t)s[z + 81] << 48;
+ 
+-            for (int z = 0; z < 80; ++z)
+-            {
+-                uint8_t b = s[z + 80];
+-                d[4 * z + 2] = b;
+-                d[4 * z + 3] = b;
++                d[z / 2] = x | x << 8;
+             }
+         }
+ 
+@@ -313,6 +281,7 @@
+         CLEAR(combg);
+         CLEAR(combguse);
+         CLEAR(vbuf);
++        prepare_tables();
+ 
+         cameralevel = 0;
+ 
 diff --color -ruN a/Parts/Common.cpp c/Parts/Common.cpp
 --- a/Parts/Common.cpp	2026-12-14 10:38:49.410062160 -0600
 +++ c/Parts/Common.cpp	2026-12-14 12:02:29.712771392 -0600
@@ -599,6 +890,225 @@ diff --color -ruN a/Parts/LENS/LENS_MAIN.cpp c/Parts/LENS/LENS_MAIN.cpp
 +
              x = pathdata1[frame * 2 + 0];
              y = pathdata1[frame * 2 + 1];
+ 
+diff --color -ruN a/Parts/PLZPART/PLZ.cpp c/Parts/PLZPART/PLZ.cpp
+--- a/Parts/PLZPART/PLZ.cpp	2026-12-14 10:38:49.413181325 -0600
++++ c/Parts/PLZPART/PLZ.cpp	2026-12-14 12:56:30.306772835 -0600
+@@ -1,5 +1,7 @@
+ #include <math.h>
+ 
++#include <algorithm>
++
+ #include "Parts/Common.h"
+ 
+ #include "PLZ_Data.h"
+@@ -114,10 +116,12 @@
+ 
+         int drop_y = 0;
+ 
+-        const uint8_t * LC1[Size]{}; // psini   + c1 + 8*ccc
+-        const uint8_t * LC2[Size]{}; // lsini16 + (c2<<1) + (80*8 - 8*ccc)
+-        const uint8_t * LC3[Size]{}; // psini   + c3 + (80*4 - 4*ccc)
+-        const uint8_t * LC4[Size]{}; // lsini4  + (c4<<1) + 32*ccc
++        // Skink Max: column 0's place in the tables, as indexes; each
++        // column on is 8, -4, -4 and 16 further
++        int LC1 = 0; // psini:   c1 + 8*ccc
++        int LC2 = 0; // lsini16: c2 + 80*4 - 4*ccc
++        int LC3 = 0; // psini:   c3 + 80*4 - 4*ccc
++        int LC4 = 0; // lsini4:  c4 + 16*ccc
+ 
+         const short * sinit = (const short *)Data::_sinit;
+         const short * kosinit = (const short *)Data::_kosinit;
+@@ -287,63 +291,42 @@
+         }
+     }
+ 
+-    static inline uint16_t rd16le(const uint8_t * p, const uint8_t * minP)
+-    {
+-        p = minP + (((p - minP) & (Data::sinBufferSize - 1)) & (~1));
+-
+-        return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+-    }
+-
+-    static inline uint8_t rd8le(const uint8_t * p, const uint8_t * minP)
+-    {
+-        p = minP + ((p - minP) & (Data::sinBufferSize - 1));
+-
+-        return p[0];
+-    }
+-
+-    // Runtime ccc order inside the unrolled loop: 3,2,1,0, 7,6,5,4, ...
+-    static inline int ccc_from_k(int k)
+-    {
+-        return (k & ~3) + (3 - (k & 3));
+-    }
+-
+     int setplzparas(int c1, int c2, int c3, int c4)
+     {
+-        const uint32_t C1 = (uint16_t)c1;
+-        const uint32_t C2 = (uint16_t)c2;
+-        const uint32_t C3 = (uint16_t)c3;
+-        const uint32_t C4 = (uint16_t)c4;
+-
+-        for (int ccc = 0; ccc < static_cast<int>(Size); ++ccc)
+-        {
+-            LC1[ccc] = Data::psini + (C1 + 8 * ccc);
+-            LC2[ccc] = ((const uint8_t *)Data::lsini16) + ((C2 << 1) + (80 * 8 - 8 * ccc));
+-            LC3[ccc] = Data::psini + (C3 + 80 * 4 - 4 * ccc);
+-            LC4[ccc] = ((const uint8_t *)Data::lsini4) + ((C4 << 1) + 32 * ccc);
+-        }
++        LC1 = (uint16_t)c1;
++        LC2 = (uint16_t)c2 + 80 * 4;
++        LC3 = (uint16_t)c3 + 80 * 4;
++        LC4 = (uint16_t)c4;
+ 
+         return 0;
+     }
+ 
+-    int plzline(int y, char * vseg)
+-    {
+-        const uint32_t y2 = ((uint32_t)(uint16_t)y) << 1;
+-
+-        uint8_t out[Size];
+-
+-        for (int k = 0; k < static_cast<int>(COUNT(out)); ++k)
+-        {
+-            const int ccc = ccc_from_k(k);
+-            const uint16_t bx1 = rd16le(LC2[ccc] + y2, (const uint8_t *)Data::lsini16);
+-            const uint8_t s1 = rd8le(LC1[ccc] + (uint32_t)bx1, Data::psini);
+-            const uint16_t bx2 = rd16le(LC4[ccc] + y2, (const uint8_t *)Data::lsini4);
+-            const uint8_t s2 = rd8le(LC3[ccc] + (uint32_t)bx2 + y2, Data::psini);
++    // Skink Max: the tables read as what they are, 16-bit words and bytes,
++    // their indexes wrapped as upstream's byte offsets were; the same
++    // pixels, without a misaligned word read or a pointer's sums for each.
++    // Not inlined: in plz(), four times over, it ran out of registers and
++    // fetched the tables' addresses again for every pixel
++    __attribute__((noinline)) int plzline(int y, char * vseg)
++    {
++        constexpr int Words = Data::sinBufferSize / 2 - 1;
++        constexpr int Bytes = Data::sinBufferSize - 1;
++        const uint16_t * lsini16 = (const uint16_t *)Data::lsini16;
++        const uint16_t * lsini4 = (const uint16_t *)Data::lsini4;
++        const uint8_t * psini = Data::psini;
++
++        int i1 = LC1, i2 = LC2 + y, i3 = LC3 + 2 * y, i4 = LC4 + y;
++        uint8_t * out = (uint8_t *)vseg;
++
++        for (int ccc = 0; ccc < static_cast<int>(Size); ++ccc, i1 += 8, i2 -= 4, i3 -= 4, i4 += 16)
++        {
++            const int bx1 = lsini16[i2 & Words];
++            const int bx2 = lsini4[i4 & Words];
++            const uint8_t s1 = psini[(i1 + bx1) & Bytes];
++            const uint8_t s2 = psini[(i3 + bx2) & Bytes];
+ 
+             out[ccc] = (uint8_t)(s1 + s2);
+         }
+ 
+-        memcpy(vseg, out, COUNT(out));
+-
+         return 0;
+     }
+ 
+@@ -444,6 +427,14 @@
+ 
+         initpparas();
+ 
++        // Skink Max: the plasma's motion, the drop and the fades ran in the
++        // original's retrace interrupt (COPPER.ASM's copper2), a step each
++        // 70 Hz tick; stepped once a drawn frame, the plasma moved at a
++        // third of its speed and the last drop ended seconds late, past the
++        // music's cue for the cube, which then waited half a minute for the
++        // next one
++        int ticks = 1;
++
+         while (!demo_wantstoquit())
+         {
+             Common::frame_count = 0;
+@@ -483,45 +474,50 @@
+             for (y = 0; y < static_cast<int>(MAXY); y += 2)
+                 plzline(y, plz_vidmem[1] + y * Size + YADD * 6);
+ 
+-            if (Common::cop_drop)
++            for (int t = 0; t < ticks; t++)
+             {
+-                do_drop();
++                moveplz();
++
++                if (Common::cop_drop)
++                {
++                    do_drop();
++                }
+             }
+ 
+             Common::copper2();
+ 
+-            moveplz();
+-
+             {
+-                char * src1 = plz_vidmem[0];
+-                char * src2 = plz_vidmem[1];
+-                char * dst = (char *)(Shim::vram + drop_y * SCREEN_WIDTH);
++                // Skink Max: black only where the plasma isn't, and its
++                // lines put together eight bytes at a time (drop_y lines
++                // of 320 down, each line 64-bit aligned in vram)
++                const int top = drop_y < DOUBlE_SCREEN_HEIGHT ? static_cast<int>(drop_y) : DOUBlE_SCREEN_HEIGHT;
++                const int lines = std::min(static_cast<int>(MAXY), DOUBlE_SCREEN_HEIGHT - top);
+ 
+-                memset(Shim::vram, 0, SCREEN_WIDTH * DOUBlE_SCREEN_HEIGHT);
++                memset(Shim::vram, 0, SCREEN_WIDTH * top);
++                memset(Shim::vram + (top + lines) * SCREEN_WIDTH, 0, SCREEN_WIDTH * (DOUBlE_SCREEN_HEIGHT - top - lines));
+ 
+-                for (int index = 0; index < static_cast<int>(MAXY); index++)
++                for (int index = 0; index < lines; index++)
+                 {
+-                    if (index + drop_y >= DOUBlE_SCREEN_HEIGHT)
+-                    {
+-                        break;
+-                    }
+-                    src1 += 2;
+-                    src2 += 2;
+-                    for (int x = 0; x < 80; x++)
++                    const uint8_t * src1 = (const uint8_t *)plz_vidmem[0] + index * Size + 2;
++                    const uint8_t * src2 = (const uint8_t *)plz_vidmem[1] + index * Size + 2;
++                    unsigned char * dst = Shim::vram + (top + index) * SCREEN_WIDTH;
++
++                    uint64_t * to = (uint64_t *)__builtin_assume_aligned(dst, 8);
++
++                    for (int x = 0; x < 80; x += 2)
+                     {
+-                        *dst++ = *src2;
+-                        *dst++ = *src1;
+-                        *dst++ = *src2++;
+-                        *dst++ = *src1++;
++                        const uint64_t a = src2[x] | src1[x] << 8;
++                        const uint64_t b = src2[x + 1] | src1[x + 1] << 8;
++
++                        *to++ = (a | a << 16) | (b | b << 16) << 32;
+                     }
+-                    src1 += 2;
+-                    src2 += 2;
+                 }
+             }
+ 
+             demo_blit();
+ 
+-            Common::frame_count += demo_vsync();
++            ticks = demo_vsync();
++            Common::frame_count += ticks;
+         }
+     }
+ 
+@@ -1174,10 +1170,7 @@
+ 
+         drop_y = 0;
+ 
+-        CLEAR(LC1);
+-        CLEAR(LC2);
+-        CLEAR(LC3);
+-        CLEAR(LC4);
++        LC1 = LC2 = LC3 = LC4 = 0;
+ 
+         CLEAR(fpal);
  
 diff --color -ruN a/Parts/TECHNO/KOE.cpp c/Parts/TECHNO/KOE.cpp
 --- a/Parts/TECHNO/KOE.cpp	2026-12-14 10:38:49.413368925 -0600
@@ -980,8 +1490,8 @@ diff --color -ruN a/skinkmax/audio.cpp c/skinkmax/audio.cpp
 +}
 diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 --- a/skinkmax/graphics.cpp	1969-12-31 18:00:00.000000000 -0600
-+++ c/skinkmax/graphics.cpp	2026-12-14 11:12:59.272994417 -0600
-@@ -0,0 +1,446 @@
++++ c/skinkmax/graphics.cpp	2026-12-14 13:16:27.505800886 -0600
+@@ -0,0 +1,406 @@
 +/*
 + * Second Reality++ on Skink Max: the picture, in place of
 + * Graphics/Graphics.cpp's window and OpenGL. The parts draw into
@@ -989,10 +1499,12 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 + * framebuffer runs in its 8-bit indexed mode with the palette in
 + * hardware, and each frame is only copied:
 + *
-+ *   320x200 : the framebuffer's 320-wide mode, doubled by the hardware,
-+ *             200 lines centred
-+ *   320x400 : 640x400, each pixel written twice across
++ *   320x200 : the framebuffer's 320-wide mode, each pixel and line shown
++ *             twice by the hardware
++ *   320x400 : the 320-wide mode, each pixel shown twice, each line once
 + *   640x350 : 640x350, as it is
++ *
++ * all three in the screen's 400-line frame at 70 Hz, as on VGA.
 + *
 + * Three pages: one on the screen, one waiting for the vblank to be
 + * flipped to, one taking the next frame. A thread of its own does each
@@ -1149,9 +1661,9 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 +                fprintf(stderr, "secondreality: FBIOGET_FSCREENINFO: %s\n", strerror(errno));
 +                return false;
 +            }
-+            // two sets of the largest mode's pages (640x400), one each
++            // two sets of the largest mode's pages (640x350), one each
 +            // side of a switch
-+            g_memLen = std::min<size_t>(fix.smem_len, 2 * 640 * 400 * Pages);
++            g_memLen = std::min<size_t>(fix.smem_len, 2 * 640 * 350 * Pages);
 +            void * mem = mmap(nullptr, g_memLen, PROT_READ | PROT_WRITE, MAP_SHARED, g_fd, 0);
 +            if (mem == MAP_FAILED)
 +            {
@@ -1270,15 +1782,6 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 +        g_paletteShown = true;
 +    }
 +
-+    // 4 pixels, each twice across: their 4 bytes spread to 8
-+    inline uint64_t doubled(uint32_t four)
-+    {
-+        uint64_t t = four;
-+        t = (t | t << 16) & 0x0000FFFF0000FFFFull;
-+        t = (t | t << 8) & 0x00FF00FF00FF00FFull;
-+        return t | t << 8;
-+    }
-+
 +    // The frame into the page not showing, a 64-bit store at a time: the
 +    // framebuffer is uncached, so wide stores are what's quick. The frame
 +    // is read 8 bytes at a time when it starts 8-byte aligned (vram is,
@@ -1290,34 +1793,6 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 +        const unsigned char * src = Shim::vram + Shim::startpixel;
 +        const bool aligned = (reinterpret_cast<uintptr_t>(src) & 7) == 0;
 +
-+        if (g_demoW == SCREEN_WIDTH && g_demoH == DOUBlE_SCREEN_HEIGHT && aligned)
-+        {
-+            for (int y = 0; y < g_demoH; y++, src += g_demoW)
-+            {
-+                volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(page + static_cast<size_t>(y) * g_line);
-+                for (int x = 0; x < g_demoW; x += 8)
-+                {
-+                    uint64_t eight;
-+                    memcpy(&eight, __builtin_assume_aligned(src + x, 8), sizeof(eight));
-+                    *to++ = doubled(static_cast<uint32_t>(eight));
-+                    *to++ = doubled(static_cast<uint32_t>(eight >> 32));
-+                }
-+            }
-+            return;
-+        }
-+        if (g_demoW == SCREEN_WIDTH && g_demoH == DOUBlE_SCREEN_HEIGHT)
-+        {
-+            for (int y = 0; y < g_demoH; y++, src += g_demoW)
-+            {
-+                volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(page + static_cast<size_t>(y) * g_line);
-+                for (int x = 0; x < g_demoW; x += 4)
-+                {
-+                    uint64_t p0 = src[x], p1 = src[x + 1], p2 = src[x + 2], p3 = src[x + 3];
-+                    *to++ = (p0 | p0 << 8) | (p1 | p1 << 8) << 16 | (p2 | p2 << 8) << 32 | (p3 | p3 << 8) << 48;
-+                }
-+            }
-+            return;
-+        }
 +        for (int y = 0; y < g_demoH; y++, src += g_demoW)
 +        {
 +            unsigned char * row = page + static_cast<size_t>(y) * g_line;
@@ -1327,11 +1802,10 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 +                continue;
 +            }
 +            volatile uint64_t * to = reinterpret_cast<volatile uint64_t *>(row);
++            const uint64_t * from = static_cast<const uint64_t *>(__builtin_assume_aligned(src, 8));
 +            for (int x = 0; x < g_demoW; x += 8)
 +            {
-+                uint64_t w;
-+                memcpy(&w, __builtin_assume_aligned(src + x, 8), sizeof(w));
-+                *to++ = w;
++                *to++ = *from++;
 +            }
 +        }
 +    }
@@ -1419,10 +1893,6 @@ diff --color -ruN a/skinkmax/graphics.cpp c/skinkmax/graphics.cpp
 +    // screen meanwhile, as it does in upstream's window
 +    g_wantW = x;
 +    g_wantH = y;
-+    if (x == SCREEN_WIDTH && y == DOUBlE_SCREEN_HEIGHT)
-+    {
-+        g_wantW = DOUBlE_SCREEN_WIDTH;
-+    }
 +}
 +
 +void Graphics::HandleMessages() {}

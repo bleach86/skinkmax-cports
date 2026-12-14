@@ -1,6 +1,6 @@
 pkgname = "secondreality"
 pkgver = "0_git20261117"
-pkgrel = 0
+pkgrel = 1
 _commit = "4079ed0b07bdbc8728b01f29b1e36f21ca3e3e0c"
 archs = ["riscv64"]
 build_style = "makefile"

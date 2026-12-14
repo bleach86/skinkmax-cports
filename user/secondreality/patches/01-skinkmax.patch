@@ -15,7 +15,7 @@ diff --color -ruN a/Graphics/shims.cpp c/Graphics/shims.cpp
  
 diff --color -ruN a/main.cpp c/main.cpp
 --- a/main.cpp	2026-12-14 10:38:49.415096494 -0600
-+++ c/main.cpp	2026-12-14 11:12:59.272807946 -0600
++++ c/main.cpp	2026-12-14 11:20:11.990183351 -0600
 @@ -11,6 +11,10 @@
  #include "Graphics/Graphics.h"
  #include "Parts/Common.h"
@@ -27,18 +27,53 @@ diff --color -ruN a/main.cpp c/main.cpp
  #define FORWARD_PART(X) \
      namespace X         \
      {                   \
-@@ -152,8 +156,11 @@
+@@ -122,8 +126,12 @@
+     g_graphics.ChangeMode(x, y, jsss);
+ }
+ 
++// Skink Max: a frame shown since the last demo_vsync
++static bool g_blitted;
++
+ void demo_blit()
+ {
++    g_blitted = true;
+     g_graphics.Update();
+ }
+ 
+@@ -152,8 +160,18 @@
      float now = get_time_ms_precise();
      float elapsed = now - g_lastVblank;
  
-+    // Skink Max: sleep to the tick rather than spin, so the music's thread
-+    // has the one CPU meanwhile
-     while (elapsed < cycle_ms)
+-    while (elapsed < cycle_ms)
++    // Skink Max: the screen runs at 60 Hz, not the 70 Hz the demo was made
++    // for, and a frame shown has already waited for its vblank (demo_blit
++    // goes no more than a frame ahead of the screen), so no wait for a
++    // 70 Hz tick after one: the two clocks' beat only lost frames. With no
++    // frame shown (a part holding, or waiting for the music), sleep to the
++    // tick rather than spin, so the music's thread has the one CPU
++    // meanwhile
++    const bool blitted = g_blitted;
++    g_blitted = false;
++    while (!blitted && elapsed < cycle_ms)
      {
 +        usleep(static_cast<useconds_t>((cycle_ms - elapsed) * 1000.0f) + 1);
          now = get_time_ms_precise();
          elapsed = now - g_lastVblank;
      }
+@@ -168,6 +186,13 @@
+         ticks = 1;
+         g_lastVblank = now;
+     }
++    else if (ticks < 1)
++    {
++        // Skink Max: a frame shown inside a tick still counts one, as a
++        // retrace did; the ticks after give the time back
++        ticks = 1;
++        g_lastVblank += cycle_ms;
++    }
+     else
+     {
+         g_lastVblank += ticks * cycle_ms;
 diff --color -ruN a/Music/music.cpp c/Music/music.cpp
 --- a/Music/music.cpp	2026-12-14 10:38:49.393509532 -0600
 +++ c/Music/music.cpp	2026-12-14 11:12:46.278073072 -0600
@@ -333,8 +368,60 @@ diff --color -ruN a/Parts/CITY/U2E.cpp c/Parts/CITY/U2E.cpp
  
 diff --color -ruN a/Parts/Common.cpp c/Parts/Common.cpp
 --- a/Parts/Common.cpp	2026-12-14 10:38:49.410062160 -0600
-+++ c/Parts/Common.cpp	2026-12-14 11:12:46.278679665 -0600
-@@ -159,10 +159,9 @@
++++ c/Parts/Common.cpp	2026-12-14 12:02:29.712771392 -0600
+@@ -91,34 +91,44 @@
+         cop_drop = {};
+     }
+ 
++    // Skink Max: the picture's header and 16-bit lengths read with memcpy:
++    // they sit at any alignment, and RISC-V traps a misaligned load to the
++    // kernel
++    static inline short readp_short(const char * p)
++    {
++        short v;
++        memcpy(&v, p, sizeof(v));
++        return v;
++    }
++
+     void readp(char * dest, int row, const char * src)
+     {
+         int bytes;
+-        struct st_readp * hdr;
+-        hdr = (struct st_readp *)src;
++        struct st_readp hdr;
++        memcpy(&hdr, src, sizeof(hdr));
+ 
+         if (row == -1)
+         {
+-            memcpy(dest, src + 16, hdr->cols * 3);
++            memcpy(dest, src + 16, hdr.cols * 3);
+ 
+             return;
+         }
+ 
+-        if (row >= hdr->hig)
++        if (row >= hdr.hig)
+         {
+             return;
+         }
+ 
+-        src += hdr->add * 16;
++        src += hdr.add * 16;
+ 
+         while (row)
+         {
+-            src += *(short *)src;
++            src += readp_short(src);
+             src += 2;
+             row--;
+         }
+ 
+-        bytes = *(short *)src;
++        bytes = readp_short(src);
+         src += 2;
+ 
+         const unsigned char * end = (const unsigned char *)(src + bytes);
+@@ -159,10 +169,9 @@
      {
          if (frame_count++; do_pal)
          {
@@ -398,9 +485,124 @@ diff --color -ruN a/Parts/INTRO3D/U2A.cpp c/Parts/INTRO3D/U2A.cpp
                  Visu::co[c].o->r = Visu::getNewRMatrix();
                  Visu::co[c].o->r0 = Visu::getNewRMatrix();
                  memset(Visu::co[c].o->r, 0, sizeof(Visu::rmatrix));
+diff --color -ruN a/Parts/LENS/LENS_MAIN.cpp c/Parts/LENS/LENS_MAIN.cpp
+--- a/Parts/LENS/LENS_MAIN.cpp	2026-12-14 10:38:49.412112220 -0600
++++ c/Parts/LENS/LENS_MAIN.cpp	2026-12-14 12:02:29.712654451 -0600
+@@ -2,12 +2,20 @@
+ 
+ #include "LENS_MAIN_Data.h"
+ 
++// Skink Max: the lens tables' 16-bit entries read a byte at a time: they
++// sit at any alignment, and RISC-V traps a misaligned load to the kernel
++static inline int16_t lens_i16(const void * p)
++{
++    const uint8_t * b = (const uint8_t *)p;
++    return (int16_t)((uint16_t)b[0] | ((uint16_t)b[1] << 8));
++}
++
+ #define DOWORD(dst_offset, src_offset1, src_offset2, src_base, offset_table, mask, dst_base) \
+     do                                                                                       \
+     {                                                                                        \
+-        int16_t idx1 = *(int16_t *)&offset_table[src_offset1];                               \
++        int16_t idx1 = lens_i16(&offset_table[src_offset1]);                                 \
+         uint8_t al = src_base[idx1];                                                         \
+-        int16_t idx2 = *(int16_t *)&offset_table[src_offset2];                               \
++        int16_t idx2 = lens_i16(&offset_table[src_offset2]);                                 \
+         uint8_t ah = src_base[idx2];                                                         \
+         uint16_t ax = al | (ah << 8) | mask;                                                 \
+         *(uint16_t *)&dst_base[dst_offset] = ax;                                             \
+@@ -57,14 +65,14 @@
+         mask = (M & 0xFF) | ((M & 0xFF) << 8);
+ 
+         esi = (uint8_t *)lens + (Y << 2);
+-        count = *(int16_t *)(esi + 2);
+-        uint16_t offset = *(uint16_t *)esi;
++        count = lens_i16(esi + 2);
++        uint16_t offset = (uint16_t)lens_i16(esi);
+ 
+         if (count < 4) return;
+ 
+         // Get offset table
+         esi = (uint8_t *)lens + offset;
+-        int16_t displacement = *(int16_t *)esi;
++        int16_t displacement = lens_i16(esi);
+ 
+         // Setup pointers
+         edi = (uint8_t *)back + U + displacement;
+@@ -74,7 +82,7 @@
+         // Handle odd alignment
+         if ((uintptr_t)ebp & 1)
+         {
+-            int16_t idx = *(int16_t *)esi;
++            int16_t idx = lens_i16(esi);
+             esi += 2;
+             *ebp = edi[idx] | (M & 0xFF);
+             ebp++;
+@@ -100,7 +108,7 @@
+         {
+             ebp += count & ~1;
+             esi += (count & ~1) << 1;
+-            int16_t idx = *(int16_t *)(esi + SCREEN_WIDTH);
++            int16_t idx = lens_i16(esi + SCREEN_WIDTH);
+             ebp[SCREEN_WIDTH] = edi[idx] | (M & 0xFF);
+         }
+     }
+@@ -117,14 +125,14 @@
+ 
+         // Get row info
+         esi = (uint8_t *)lens + (Y << 2);
+-        count = *(int16_t *)(esi + 2);
+-        uint16_t offset = *(uint16_t *)esi;
++        count = lens_i16(esi + 2);
++        uint16_t offset = (uint16_t)lens_i16(esi);
+ 
+         if (!count) return;
+ 
+         // Get base offset
+         esi = (uint8_t *)lens + offset;
+-        int16_t base = *(int16_t *)esi;
++        int16_t base = lens_i16(esi);
+ 
+         // Setup pointers
+         edi = (uint8_t *)back + U + base;
+@@ -133,8 +141,8 @@
+         // Process remapped pixels
+         while (count--)
+         {
+-            int16_t src_idx = *(int16_t *)(ebp + 2);
+-            int16_t dst_idx = *(int16_t *)ebp;
++            int16_t src_idx = lens_i16(ebp + 2);
++            int16_t dst_idx = lens_i16(ebp);
+             Shim::vram[U + base + dst_idx] = edi[src_idx] | mask;
+             ebp += 4;
+         }
+@@ -435,6 +443,7 @@
+         x = 65 * 64;
+         y = -50 * 64;
+         uframe = frame = 0;
++        int drawn = 0;
+ 
+         while (!demo_wantstoquit() && uframe < 715)
+         {
+@@ -445,6 +454,15 @@
+                 Common::setpalarea(lens_fade2 + a * 3 * 192, 64, 192);
+             }
+ 
++            // Skink Max: the steps passed over drawn too, unshown. drawlens
++            // restores only what the lens covered a step before, as at
++            // 70 Hz a frame was a step; at 60 Hz the lens moves 2 steps
++            // some frames, and the pixels of the step skipped stayed
++            // distorted, a trail behind it
++            for (int f = drawn + 1; f < frame; f++)
++                drawlens(pathdata1[f * 2 + 0], pathdata1[f * 2 + 1]);
++            drawn = frame;
++
+             x = pathdata1[frame * 2 + 0];
+             y = pathdata1[frame * 2 + 1];
+ 
 diff --color -ruN a/Parts/TECHNO/KOE.cpp c/Parts/TECHNO/KOE.cpp
 --- a/Parts/TECHNO/KOE.cpp	2026-12-14 10:38:49.413368925 -0600
-+++ c/Parts/TECHNO/KOE.cpp	2026-12-14 11:12:46.290585901 -0600
++++ c/Parts/TECHNO/KOE.cpp	2026-12-14 11:41:32.345500370 -0600
 @@ -280,40 +280,53 @@
          framecountB = 0;
      }
@@ -517,6 +719,68 @@ diff --color -ruN a/Parts/TECHNO/KOE.cpp c/Parts/TECHNO/KOE.cpp
              }
              idx += src_stride;
          }
+@@ -566,30 +585,29 @@
+         }
+     }
+ 
++    // Skink Max: 8 pixels at a time (pixels8), as resolve_planar, where
++    // upstream's loop tested a bit for each plane of each pixel. The rows
++    // start scrnposAl bits into a byte: each plane's next 8 pixels are
++    // then the low bits of one byte and the high bits of the next, the
++    // bytes upstream's loop read too
+     void resolve_planar_KOEA()
+     {
+         uint32_t esi = (uint16_t)scrnposA;
+-        uint8_t * edi = Shim::vram;
+-        uint8_t bl = (uint8_t)(0x80u >> (scrnposAl & 7));
+-        uint32_t ecx = 320u * 200u;
+-        uint32_t edx = 320u;
+-
+-        while (ecx--)
+-        {
+-            uint8_t al = 0;
+-            if (koe_planar[esi + 0 * PITCH] & bl) al |= 1;
+-            if (koe_planar[esi + 1 * PITCH] & bl) al |= 2;
+-            if (koe_planar[esi + 2 * PITCH] & bl) al |= 4;
+-            if (koe_planar[esi + 3 * PITCH] & bl) al |= 8;
+-            *edi++ = al;
++        uint8_t * dst = Shim::vram;
++        const unsigned k = scrnposAl & 7;
+ 
+-            bl = (uint8_t)((bl >> 1) | (bl << 7)); // ror bl,1
+-            if (bl & 0x80) ++esi;                  // advance byte when bit wrapped
+-
+-            if (--edx == 0)
++        for (int y = 0; y < 200; y++, esi += 80) // a row's 40 bytes, then 40 more on
++        {
++            const uint8_t * s = koe_planar + esi;
++            for (int x = 0; x < SCREEN_WIDTH / 8; x++, s++, dst += 8)
+             {
+-                esi += 40;
+-                edx = SCREEN_WIDTH;
++                uint8_t p[4];
++                for (int n = 0; n < 4; n++)
++                {
++                    const uint8_t * b = s + n * PITCH;
++                    p[n] = k ? static_cast<uint8_t>(b[0] << k | b[1] >> (8 - k)) : b[0];
++                }
++                put8(dst, pixels8(p[0], p[1], p[2], p[3]), true); // vram is 64-byte aligned
+             }
+         }
+     }
+@@ -716,8 +734,10 @@
+                 src += (int32_t)byte_off;
+                 src += esi_base;
+ 
+-                for (int i = 0; i < 44; i += 4)
+-                    *(uint32_t *)(edi + i) = *(const uint32_t *)(src + i);
++                // Skink Max: memcpy, where upstream copied a 32-bit word at
++                // a time at any alignment, which RISC-V traps to the kernel
++                // for each word
++                memcpy(edi, src, 44);
+ 
+                 edi += PLANAR_WIDTH;
+                 esi_base += PLANAR_WIDTH;
 diff --color -ruN a/Parts/TUNNELI/Tunneli.cpp c/Parts/TUNNELI/Tunneli.cpp
 --- a/Parts/TUNNELI/Tunneli.cpp	2026-12-14 10:38:49.413559746 -0600
 +++ c/Parts/TUNNELI/Tunneli.cpp	2026-12-14 11:12:46.290767712 -0600

@@ -1,0 +1,6 @@
+
+config SND_SKINKMAX_GUS
+	bool "Skink Max's Gravis Ultrasound"
+	depends on SND && RISCV
+	help
+	  Skink Max's GF1 as /dev/gus, for a program to play on its voices.

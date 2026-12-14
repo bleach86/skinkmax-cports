@@ -2,11 +2,22 @@
 # Skink Max's boot file: /boot/SKINKMAX.BIN, which the boot loader reads from
 # the card's FAT partition into the bottom of RAM and starts. OpenSBI
 # (opensbi-skinkmax's fw_jump, the device tree built in) jumps 2M up, so the
-# newest kernel goes there; OpenSBI copies the device tree 34M up, so the
+# installed kernel goes there; OpenSBI copies the device tree 34M up, so the
 # kernel, its bss included, has 32M. And the boot loader's picture,
 # /boot/SKINKMAX.PIC.
+#
+# The installed kernel is the one whose package files are there (apk-dist,
+# as 00-setup-kernels takes them): after an upgrade the old one's modules
+# stay until the reboot, but its package files are gone. Not the highest
+# version in /boot: linux-version can't order 6.18.67-10-skinkmax after
+# 6.18.67-9-skinkmax (apk sees the same version in both, and the strings
+# compare with 10 first)
 
-KERNVER=$(linux-version list | linux-version sort | tail -n1)
+KERNVER=$(for k in /usr/lib/modules/*/apk-dist/.apk-series; do
+    [ -f "$k" ] || continue
+    k=${k%/apk-dist/.apk-series}
+    echo "${k#/usr/lib/modules/}"
+done | linux-version sort | tail -n1)
 FW=/usr/lib/opensbi/skinkmax/fw_jump.bin
 PIC=/usr/lib/skinkmax/SKINKMAX.PIC
 

@@ -160,7 +160,7 @@ index 95e1b60..0b61589 100644
      /* 0x78 */ 0x0,
      /* 0x79 */ 0x0,
      /* 0x7a */ 0x0,
-@@ -251,111 +261,164 @@ int tty_is_kbd(int fd)
+@@ -251,111 +261,174 @@ int tty_is_kbd(int fd)
      }
  }
  
@@ -201,6 +201,16 @@ index 95e1b60..0b61589 100644
  
 -    printf("Cleaning up.\n");
 -    fflush(stdout);
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++    int mode;
++
++    return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++           ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
 +static int vt_free(void)
 +{
 +    char name[16];
@@ -259,7 +269,7 @@ index 95e1b60..0b61589 100644
 +    size_t i;
 +    pid_t pid;
 +
-+    if (ioctl(0, KDGKBMODE, &kbmode) == 0)
++    if (on_console(&kbmode))
 +        return; /* on a console */
 +    vt_num = vt_free();
 +    if (vt_num < 1) {
@@ -341,7 +351,7 @@ index 95e1b60..0b61589 100644
 +    char name[16];
 +    int vt = -1;
 +
-+    if (ioctl(0, KDGKBMODE, &old_mode) == 0 && fstat(0, &st) == 0) {
++    if (on_console(&old_mode) && fstat(0, &st) == 0) {
 +        /* Started from a console: its own descriptor, as login's open
 +           belongs to root. Nothing to switch, as it's showing. */
 +        kb = fcntl(0, F_DUPFD_CLOEXEC, 3);
@@ -407,7 +417,7 @@ index 95e1b60..0b61589 100644
  }
  
  int kbd_read(int *pressed, unsigned char *key)
-@@ -366,7 +429,8 @@ int kbd_read(int *pressed, unsigned char *key)
+@@ -366,7 +439,8 @@ int kbd_read(int *pressed, unsigned char *key)
          return 0;
      }
  
@@ -417,7 +427,7 @@ index 95e1b60..0b61589 100644
      *key = data & 0x7F;
  
      /* Print the keycode. The top bit is the pressed/released
-@@ -436,16 +500,11 @@ void I_GetEvent(void)
+@@ -436,16 +510,11 @@ void I_GetEvent(void)
      
      while (kbd_read(&pressed, &key))
      {
@@ -435,7 +445,7 @@ index 95e1b60..0b61589 100644
          {
              // data1 has the key pressed, data2 has the character
              // (shift-translated, etc)
-@@ -475,25 +534,17 @@ void I_GetEvent(void)
+@@ -475,25 +544,17 @@ void I_GetEvent(void)
              {
                  D_PostEvent(&event);
              }

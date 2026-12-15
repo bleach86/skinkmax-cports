@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Doom (fbDOOM)
+Exec=fbdoom
+Icon=fbdoom
+Type=Application
+Comment=id Software's Doom
+Categories=Game;ActionGame;

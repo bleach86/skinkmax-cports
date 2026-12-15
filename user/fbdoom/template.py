@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 2
+pkgrel = 3
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom at its 2.1.0 release's commit, for the files fbDOOM lacks
 _choco = "d61a8018fd43137342a587b6e05a487e8c3a566b"
@@ -60,3 +60,12 @@ def pre_build(self):
 
 def install(self):
     self.install_bin("fbdoom/fbdoom")
+    # Chocolate Doom's menu entry and icon, as fbdoom
+    self.install_file(
+        self.files_path / "fbdoom.desktop", "usr/share/applications"
+    )
+    self.install_file(
+        "chocolate-doom/data/doom.png",
+        "usr/share/icons/hicolor/64x64/apps",
+        name="fbdoom.png",
+    )

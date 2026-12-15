@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=The Ur-Quan Masters
+GenericName=Space Adventure
+Comment=Star Control II: explore, trade and fight across the galaxy
+Icon=urquan
+TryExec=urquan
+Exec=urquan
+Terminal=false
+Categories=Game;AdventureGame;

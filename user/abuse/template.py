@@ -1,6 +1,6 @@
 pkgname = "abuse"
 pkgver = "0.9.1"
-pkgrel = 1
+pkgrel = 2
 # jfaudiolib as duke3d and rott have it, with the same ALSA and OPL3
 # drivers (02, 03)
 _jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"
@@ -52,3 +52,14 @@ def install(self):
     for d in ["lisp", "addon", "art", "levels", "netlevel"]:
         self.install_files(f"data/{d}", "usr/share/games/abuse")
     self.install_license("COPYING")
+    # the menu entry upstream has but doesn't install, with its 32-pixel icon:
+    # the menu's is 160, no size hicolor has
+    self.install_file(
+        "data/freedesktop/com.github.Xenoveritas.abuse.desktop",
+        "usr/share/applications",
+    )
+    self.install_file(
+        "doc/abuse.png",
+        "usr/share/icons/hicolor/32x32/apps",
+        name="com.github.Xenoveritas.abuse.png",
+    )

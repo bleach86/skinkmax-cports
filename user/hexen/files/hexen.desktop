@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hexen (Chocolate Hexen)
+GenericName=First-Person Shooter
+Comment=Raven Software's Hexen: Beyond Heretic
+Icon=hexen
+TryExec=hexen
+Exec=hexen
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;doom;heretic;hexen;raven;

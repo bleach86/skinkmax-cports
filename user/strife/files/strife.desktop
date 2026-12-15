@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Strife (Chocolate Strife)
+GenericName=First-Person Shooter
+Comment=Rogue Entertainment's Strife
+Icon=strife
+TryExec=strife
+Exec=strife
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;doom;strife;rogue;

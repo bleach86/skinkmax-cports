@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Wolfenstein 3D (Intenseflow)
+GenericName=First-Person Shooter
+Comment=id Software's Wolfenstein 3D
+Icon=wolf3d
+TryExec=wolf3d
+Exec=wolf3d
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;wolfenstein;wolf3d;spear of destiny;

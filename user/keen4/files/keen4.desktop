@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 4 (Omnispeak)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Goodbye, Galaxy!: Secret of the Oracle
+Icon=keen4
+TryExec=keen4
+Exec=keen4
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;goodbye galaxy;secret of the oracle;omnispeak;

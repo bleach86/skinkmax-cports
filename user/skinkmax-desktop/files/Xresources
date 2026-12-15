@@ -1,0 +1,9 @@
+! Skink Max's X resources, loaded for every X session by
+! /etc/X11/Xsession.d/20skinkmax-xresources; a user's own ~/.Xresources is
+! loaded after them, and wins
+
+! The terminal: a plain scrollbar in the desktop's border colour, the icon
+! its menu entry has, and Ayu's colours (iTerm2-Color-Schemes' Ayu)
+URxvt.scrollstyle: plain
+URxvt.scrollColor: #2d3640
+URxvt.iconFile: /usr/share/icons/AdwaitaLegacy/48x48/legacy/utilities-terminal.png

@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# Skink Max's X resources, then the user's own over them
+xrdb -merge /etc/X11/Xresources
+[ -r "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"

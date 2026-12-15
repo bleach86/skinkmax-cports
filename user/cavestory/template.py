@@ -1,6 +1,6 @@
 pkgname = "cavestory"
 pkgver = "2.6.5_git20261023"
-pkgrel = 0
+pkgrel = 1
 _commit = "decfe2406e5b640153d0b77d34fc2d5c486ea433"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -39,6 +39,16 @@ def install(self):
         "build-skinkmax/nxextract", "usr/lib/cavestory-data", mode=0o755
     )
     self.install_file(self.files_path / "README", "usr/share/cavestory-data")
+    # upstream's menu entry and icon, as cavestory: nxengine-evo's own
+    # package has them under upstream's name
+    self.install_file(
+        self.files_path / "cavestory.desktop", "usr/share/applications"
+    )
+    self.install_file(
+        "platform/xdg/org.nxengine.nxengine_evo.png",
+        "usr/share/icons/hicolor/256x256/apps",
+        name="cavestory.png",
+    )
 
 
 @split("data")

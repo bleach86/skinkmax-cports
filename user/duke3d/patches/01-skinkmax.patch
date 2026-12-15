@@ -69,7 +69,7 @@ new file mode 100644
 index 0000000..36c5ffa
 --- /dev/null
 +++ b/skinkmax/layer.c
-@@ -0,0 +1,889 @@
+@@ -0,0 +1,899 @@
 +/*
 + * Build engine system layer for Skink Max.
 + *
@@ -225,6 +225,16 @@ index 0000000..36c5ffa
 +    if (vt_child > 0) kill(vt_child, sig);
 +}
 +
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++    int mode;
++
++    return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++           ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
 +static int vt_free(void)
 +{
 +    char name[16];
@@ -249,7 +259,7 @@ index 0000000..36c5ffa
 +    size_t i;
 +    pid_t pid;
 +
-+    if (ioctl(0, KDGKBMODE, &kbmode) == 0) return;  /* on a console */
++    if (on_console(&kbmode)) return;  /* on a console */
 +    vt_num = vt_free();
 +    if (vt_num < 1) {
 +        vt_errno = errno;
@@ -285,7 +295,7 @@ index 0000000..36c5ffa
 +    char name[16];
 +    int vt = -1;
 +
-+    if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0) {
++    if (on_console(&con_old_kbmode) && fstat(0, &st) == 0) {
 +        /* Started from a console: that one, already showing */
 +        con = fcntl(0, F_DUPFD_CLOEXEC, 3);
 +        snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));

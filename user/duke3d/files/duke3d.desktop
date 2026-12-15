@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Duke Nukem 3D (JFDuke3D)
+GenericName=First-Person Shooter
+Comment=3D Realms' Duke Nukem 3D
+Icon=duke3d
+TryExec=duke3d
+Exec=duke3d
+Terminal=false
+Categories=Game;ActionGame;

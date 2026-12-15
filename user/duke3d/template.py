@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20260102"
-pkgrel = 2
+pkgrel = 3
 _commit = "55c5f9592d2a78e427a2bbdb13ce3c4c9ccf6f04"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "40a98be571e359a70fc60476899e4650e285dbca"
@@ -48,3 +48,12 @@ options = ["!check"]
 def install(self):
     self.install_bin("build-skinkmax/duke3d")
     self.install_license("jfbuild/buildlic.txt")
+    # a menu entry, which upstream hasn't, with upstream's icon
+    self.install_file(
+        self.files_path / "duke3d.desktop", "usr/share/applications"
+    )
+    self.install_file(
+        "rsrc/game.png",
+        "usr/share/icons/hicolor/128x128/apps",
+        name="duke3d.png",
+    )

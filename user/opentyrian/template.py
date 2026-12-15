@@ -1,6 +1,6 @@
 pkgname = "opentyrian"
 pkgver = "2.1.20260913"
-pkgrel = 1
+pkgrel = 2
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -35,3 +35,11 @@ options = ["!check"]
 def install(self):
     self.install_bin("build-skinkmax/opentyrian")
     self.install_man("linux/man/opentyrian.6")
+    # the Makefile's menu entry and icons
+    self.install_file("linux/opentyrian.desktop", "usr/share/applications")
+    for s in [22, 24, 32, 48, 128]:
+        self.install_file(
+            f"linux/icons/tyrian-{s}.png",
+            f"usr/share/icons/hicolor/{s}x{s}/apps",
+            name="opentyrian.png",
+        )

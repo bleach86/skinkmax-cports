@@ -409,6 +409,9 @@ def _setup_dummy(rootp, archn):
         f"libcxxabi-devel={llvm_ver}",
         f"libunwind={llvm_ver}",
         f"libunwind-devel={llvm_ver}",
+        # chimerautils depends on it by name, for the runtimes' layout,
+        # which the sysroot's own runtimes stand in for
+        f"llvm-runtimes={llvm_ver}",
         "so:libc.so=0",
         "so:libc++abi.so.1=1.0",
         "so:libc++.so.1=1.0",

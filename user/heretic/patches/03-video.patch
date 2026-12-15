@@ -1,9 +1,9 @@
 diff --git a/src/i_video_fbdev.c b/src/i_video_fbdev.c
 new file mode 100644
-index 00000000..a3b820f5
+index 00000000..3a3a2169
 --- /dev/null
 +++ b/src/i_video_fbdev.c
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,476 @@
 +//
 +// Copyright(C) 1993-1996 Id Software, Inc.
 +// Copyright(C) 2005-2014 Simon Howard
@@ -52,6 +52,7 @@ index 00000000..a3b820f5
 +#include "i_system.h"
 +#include "i_timer.h"
 +#include "i_video.h"
++#include "i_video_fbdev.h"
 +#include "m_argv.h"
 +#include "m_config.h"
 +#include "tables.h"
@@ -128,17 +129,19 @@ index 00000000..a3b820f5
 +    raise(sig);
 +}
 +
-+void I_InitGraphics(void)
++// The framebuffer, opened once, and its mode restored at exit or on a
++// fatal signal
++
++static void OpenFramebuffer(void)
 +{
 +    static const int fatal_signals[] =
 +        { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGINT, SIGTERM, SIGHUP };
-+    struct fb_fix_screeninfo fix;
 +    unsigned int i;
 +
-+    // The terminal first: in graphics mode, the console leaves the
-+    // screen alone
-+
-+    I_InitInput();
++    if (fd_fb >= 0)
++    {
++        return;
++    }
 +
 +    fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
 +    if (fd_fb < 0)
@@ -151,10 +154,38 @@ index 00000000..a3b820f5
 +        I_Error("I_InitGraphics: FBIOGET_VSCREENINFO: %s", strerror(errno));
 +    }
 +
++    I_AtExit(I_ShutdownGraphics, true);
++
++    for (i = 0; i < arrlen(fatal_signals); ++i)
++    {
++        signal(fatal_signals[i], FatalSignal);
++    }
++}
++
++// A width x height mode, 8 bits, pages high, mapped and cleared; the
++// pages' memory, or NULL if the framebuffer can't do it. For the game's
++// screen and Hexen's startup screen (i_videohr_fbdev.c).
++
++byte *I_FbSetMode(int width, int height, int pages, unsigned int *line_length)
++{
++    struct fb_fix_screeninfo fix;
++
++    // The terminal first: in graphics mode, the console leaves the
++    // screen alone
++
++    I_InitInput();
++    OpenFramebuffer();
++
++    if (fb_mem != NULL)
++    {
++        munmap(fb_mem, fb_mem_len);
++        fb_mem = NULL;
++    }
++
 +    fb = fb_orig;
-+    fb.xres = fb.xres_virtual = SCREENWIDTH;
-+    fb.yres = SCREENHEIGHT;
-+    fb.yres_virtual = SCREENHEIGHT * 2;
++    fb.xres = fb.xres_virtual = width;
++    fb.yres = height;
++    fb.yres_virtual = height * pages;
 +    fb.xoffset = fb.yoffset = 0;
 +    fb.bits_per_pixel = 8;
 +    fb.grayscale = 0;
@@ -162,46 +193,68 @@ index 00000000..a3b820f5
 +
 +    if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
 +    {
-+        I_Error("I_InitGraphics: can't set %dx%d, 8 bits: %s",
-+                SCREENWIDTH, SCREENHEIGHT, strerror(errno));
++        return NULL;
 +    }
 +
 +    fb_mode_set = true;
-+    I_AtExit(I_ShutdownGraphics, true);
-+
-+    for (i = 0; i < arrlen(fatal_signals); ++i)
-+    {
-+        signal(fatal_signals[i], FatalSignal);
-+    }
 +
 +    if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0
-+     || ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0)
-+    {
-+        I_Error("I_InitGraphics: can't read the framebuffer's mode: %s",
-+                strerror(errno));
-+    }
-+
-+    if (fb.xres != SCREENWIDTH || fb.yres != SCREENHEIGHT
-+     || fb.bits_per_pixel != 8 || fb.yres_virtual < SCREENHEIGHT * 2
++     || ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0
++     || fb.xres != width || fb.yres != height
++     || fb.bits_per_pixel != 8 || fb.yres_virtual < height * pages
 +     || fix.visual != FB_VISUAL_PSEUDOCOLOR)
 +    {
-+        I_Error("I_InitGraphics: the framebuffer gave %dx%d (%d high), "
-+                "%d bits, not %dx%d, 8 bits",
-+                fb.xres, fb.yres, fb.yres_virtual, fb.bits_per_pixel,
-+                SCREENWIDTH, SCREENHEIGHT);
++        return NULL;
 +    }
 +
 +    fb_line_length = fix.line_length;
-+    fb_mem_len = (size_t) fb_line_length * SCREENHEIGHT * 2;
++    fb_mem_len = (size_t) fb_line_length * height * pages;
 +    fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED,
 +                  fd_fb, 0);
 +
 +    if (fb_mem == MAP_FAILED)
 +    {
-+        I_Error("I_InitGraphics: mmap: %s", strerror(errno));
++        fb_mem = NULL;
++        return NULL;
 +    }
 +
 +    memset(fb_mem, 0, fb_mem_len);
++    *line_length = fb_line_length;
++
++    return fb_mem;
++}
++
++// Colours first to first + n - 1, 8 bits a component
++
++void I_FbSetColors(int first, int n, const byte *rgb)
++{
++    uint16_t r[256], g[256], b[256];
++    struct fb_cmap cmap = { first, n, r, g, b, NULL };
++    int i;
++
++    for (i = 0; i < n; ++i)
++    {
++        r[i] = rgb[i * 3 + 0] * 0x101;
++        g[i] = rgb[i * 3 + 1] * 0x101;
++        b[i] = rgb[i * 3 + 2] * 0x101;
++    }
++
++    if (fd_fb >= 0)
++    {
++        ioctl(fd_fb, FBIOPUTCMAP, &cmap);
++    }
++}
++
++void I_InitGraphics(void)
++{
++    unsigned int line_length;
++
++    if (I_FbSetMode(SCREENWIDTH, SCREENHEIGHT, 2, &line_length) == NULL)
++    {
++        I_Error("I_InitGraphics: the framebuffer can't do %dx%d, 8 bits, "
++                "two pages", SCREENWIDTH, SCREENHEIGHT);
++    }
++
 +    fb_page = 1;
 +
 +    // The buffer the game draws on
@@ -322,8 +375,6 @@ index 00000000..a3b820f5
 +//
 +void I_SetPalette(byte *doompalette)
 +{
-+    uint16_t r[256], g[256], b[256];
-+    struct fb_cmap cmap = { 0, 256, r, g, b, NULL };
 +    int i;
 +
 +    for (i = 0; i < 256; ++i)
@@ -331,15 +382,9 @@ index 00000000..a3b820f5
 +        palette[i].r = gammatable[usegamma][*doompalette++] & ~3;
 +        palette[i].g = gammatable[usegamma][*doompalette++] & ~3;
 +        palette[i].b = gammatable[usegamma][*doompalette++] & ~3;
-+        r[i] = palette[i].r * 0x101;
-+        g[i] = palette[i].g * 0x101;
-+        b[i] = palette[i].b * 0x101;
 +    }
 +
-+    if (fd_fb >= 0)
-+    {
-+        ioctl(fd_fb, FBIOPUTCMAP, &cmap);
-+    }
++    I_FbSetColors(0, 256, (const byte *) palette);
 +}
 +
 +// Given an RGB value, find the closest matching palette index.
@@ -434,4 +479,262 @@ index 00000000..a3b820f5
 +{
 +    M_BindIntVariable("use_mouse",                 &usemouse);
 +    M_BindIntVariable("usegamma",                  &usegamma);
++}
+diff --git a/src/i_video_fbdev.h b/src/i_video_fbdev.h
+new file mode 100644
+index 00000000..2b71d644
+--- /dev/null
++++ b/src/i_video_fbdev.h
+@@ -0,0 +1,19 @@
++//
++// Skink Max: the framebuffer (i_video_fbdev.c), for the game's screen and
++// Hexen's startup screen (i_videohr_fbdev.c)
++//
++
++#ifndef __I_VIDEO_FBDEV__
++#define __I_VIDEO_FBDEV__
++
++#include "doomtype.h"
++
++// A width x height mode, 8 bits, pages high, mapped and cleared, with the
++// console in graphics mode; the pages' memory, or NULL if the framebuffer
++// can't do it
++byte *I_FbSetMode(int width, int height, int pages, unsigned int *line_length);
++
++// Colours first to first + n - 1, 8 bits a component
++void I_FbSetColors(int first, int n, const byte *rgb);
++
++#endif /* #ifndef __I_VIDEO_FBDEV__ */
+diff --git a/src/i_videohr_fbdev.c b/src/i_videohr_fbdev.c
+new file mode 100644
+index 00000000..1a553f48
+--- /dev/null
++++ b/src/i_videohr_fbdev.c
+@@ -0,0 +1,227 @@
++//
++// Copyright(C) 2005-2014 Simon Howard
++//
++// This program is free software; you can redistribute it and/or
++// modify it under the terms of the GNU General Public License
++// as published by the Free Software Foundation; either version 2
++// of the License, or (at your option) any later version.
++//
++// This program is distributed in the hope that it will be useful,
++// but WITHOUT ANY WARRANTY; without even the implied warranty of
++// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++// GNU General Public License for more details.
++//
++// DESCRIPTION:
++//     SDL emulation of VGA 640x480x4 planar video mode,
++//     for Hexen startup loading screen.
++//
++// Skink Max: i_videohr.c on the framebuffer (i_video_fbdev.c's), in its
++// 640x480 8-bit mode, the 16 colours its first 16; Escape read from the
++// console's keyboard (i_input_tty.c's).
++//
++
++#include <string.h>
++
++#include "doomtype.h"
++#include "i_input_tty.h"
++#include "i_timer.h"
++#include "i_video.h"
++#include "i_video_fbdev.h"
++#include "i_videohr.h"
++
++// Palette fade-in takes two seconds
++
++#define FADE_TIME 2000
++
++#define HR_SCREENWIDTH 640
++#define HR_SCREENHEIGHT 480
++
++static byte *hr_screen = NULL;
++static unsigned int hr_line_length;
++
++boolean I_SetVideoModeHR(void)
++{
++    hr_screen = I_FbSetMode(HR_SCREENWIDTH, HR_SCREENHEIGHT, 1,
++                            &hr_line_length);
++
++    return hr_screen != NULL;
++}
++
++void I_SetWindowTitleHR(const char *title)
++{
++}
++
++// The game's mode, set by I_InitGraphics, replaces it
++
++void I_UnsetVideoModeHR(void)
++{
++    hr_screen = NULL;
++}
++
++void I_ClearScreenHR(void)
++{
++    int y;
++
++    if (hr_screen == NULL)
++    {
++        return;
++    }
++
++    for (y = 0; y < HR_SCREENHEIGHT; ++y)
++    {
++        memset(hr_screen + y * hr_line_length, 0, HR_SCREENWIDTH);
++    }
++}
++
++void I_SlamBlockHR(int x, int y, int w, int h, const byte *src)
++{
++    const byte *srcptrs[4];
++    byte srcbits[4];
++    byte *dest;
++    int x1, y1;
++    int i;
++    int bit;
++
++    if (hr_screen == NULL)
++    {
++        return;
++    }
++
++    // Set up source pointers to read from source buffer - each 4-bit 
++    // pixel has its bits split into four sub-buffers
++
++    for (i=0; i<4; ++i)
++    {
++        srcptrs[i] = src + (i * w * h / 8);
++    }
++
++    // Draw each pixel
++
++    bit = 0;
++
++    for (y1=y; y1<y+h; ++y1)
++    {
++        dest = hr_screen + y1 * hr_line_length + x;
++
++        for (x1=x; x1<x+w; ++x1)
++        {
++            // Get the bits for this pixel
++            // For each bit, find the byte containing it, shift down
++            // and mask out the specific bit wanted.
++
++            for (i=0; i<4; ++i)
++            {
++                srcbits[i] = (srcptrs[i][bit / 8] >> (7 - (bit % 8))) & 0x1;
++            }
++
++            // Reassemble the pixel value
++
++            *dest = (srcbits[0] << 0) 
++                  | (srcbits[1] << 1)
++                  | (srcbits[2] << 2)
++                  | (srcbits[3] << 3);
++
++            // Next pixel!
++
++            ++dest;
++            ++bit;
++        }
++    }
++}
++
++void I_SlamHR(const byte *buffer)
++{
++    I_SlamBlockHR(0, 0, HR_SCREENWIDTH, HR_SCREENHEIGHT, buffer);
++}
++
++void I_InitPaletteHR(void)
++{
++    // ...
++}
++
++// VGA's 6-bit components, as 8
++
++void I_SetPaletteHR(const byte *palette)
++{
++    byte rgb[16 * 3];
++    int i;
++
++    for (i = 0; i < 16 * 3; ++i)
++    {
++        rgb[i] = palette[i] * 4;
++    }
++
++    I_FbSetColors(0, 16, rgb);
++}
++
++void I_FadeToPaletteHR(const byte *palette)
++{
++    byte tmppal[16 * 3];
++    int starttime;
++    int elapsed;
++    int i;
++
++    starttime = I_GetTimeMS();
++
++    for (;;)
++    {
++        elapsed = I_GetTimeMS() - starttime;
++
++        if (elapsed >= FADE_TIME)
++        {
++            break;
++        }
++
++        // Generate the fake palette
++
++        for (i=0; i<16 * 3; ++i) 
++        {
++            tmppal[i] = (palette[i] * elapsed) / FADE_TIME;
++        }
++
++        I_SetPaletteHR(tmppal);
++
++        // Sleep a bit
++
++        I_Sleep(10);
++    }
++
++    // Set the final palette
++
++    I_SetPaletteHR(palette);
++}
++
++void I_BlackPaletteHR(void)
++{
++    byte blackpal[16 * 3];
++
++    memset(blackpal, 0, sizeof(blackpal));
++
++    I_SetPaletteHR(blackpal);
++}
++
++// Check if the user has hit the escape key to abort startup.
++boolean I_CheckAbortHR(void)
++{
++    boolean result = false;
++    int pressed;
++    unsigned char key;
++
++    // Not initialized?
++    if (hr_screen == NULL)
++    {
++        return false;
++    }
++
++    // Escape's keycode, pressed
++
++    while (kbd_read(&pressed, &key))
++    {
++        if (pressed && key == 0x01)
++        {
++            result = true;
++        }
++    }
++
++    return result;
 +}

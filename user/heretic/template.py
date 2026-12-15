@@ -1,6 +1,6 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 0
+pkgrel = 1
 archs = ["riscv64"]
 build_style = "makefile"
 # patches/ add skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
@@ -33,7 +33,7 @@ def pre_build(self):
 
 
 def install(self):
-    self.install_bin("build-skinkmax/heretic")
+    self.install_bin("build-skinkmax/heretic/heretic")
     # Chocolate Heretic's menu entry and icon, as heretic
     self.install_file(
         self.files_path / "heretic.desktop", "usr/share/applications"

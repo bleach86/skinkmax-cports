@@ -3074,10 +3074,10 @@ index caad87af..28c5d559 100644
  
 diff --git a/src/i_gussound.c b/src/i_gussound.c
 new file mode 100644
-index 00000000..7e4b0e68
+index 00000000..aebc2c74
 --- /dev/null
 +++ b/src/i_gussound.c
-@@ -0,0 +1,469 @@
+@@ -0,0 +1,487 @@
 +//
 +// Sound effects on Skink Max's GUS (/dev/gus), in place of SDL_mixer: each
 +// sound's samples in the card's memory, and a voice of the card's playing
@@ -3092,10 +3092,10 @@ index 00000000..7e4b0e68
 +// the sounds played longest ago, and not playing, make room.
 +//
 +// Volume and separation as the SDL module applies them, on the card's
-+// linear volume and its 16 pan positions. Pitch (Heretic's and Hexen's
-+// random shifts, with snd_pitchshift) as that module's PitchShift has it:
-+// a sound of length L at pitch p plays over (2 - p / NORM_PITCH) * L, so
-+// at that much lower a rate.
++// linear volume and its 16 pan positions, sent only when they change.
++// Pitch (Heretic's and Hexen's random shifts, with snd_pitchshift) as that
++// module's PitchShift has it: a sound of length L at pitch p plays over
++// (2 - p / NORM_PITCH) * L, so at that much lower a rate.
 +//
 +// Without the card (no /dev/gus, or in use), the ALSA module plays them.
 +//
@@ -3139,6 +3139,7 @@ index 00000000..7e4b0e68
 +{
 +    sfxinfo_t *sfxinfo;     // NULL: not playing
 +    unsigned int started;   // gus.t1_ticks when told
++    unsigned short volume, pan;     // as the card was last told
 +} gus_voice_t;
 +
 +static gus_voice_t voices[NUM_VOICES];
@@ -3392,10 +3393,24 @@ index 00000000..7e4b0e68
 +
 +    __gus_lock();
 +
++    // Only what's changed: the game tells each playing sound's every tic
++
 +    if (VoicePlaying(handle))
 +    {
-+        gus_do_voice_volume(handle, Volume(vol));
-+        gus_do_voice_pan(handle, Pan(sep));
++        unsigned short volume = Volume(vol), pan = Pan(sep);
++
++        if (volume != voices[handle].volume)
++        {
++            gus_do_voice_volume(handle, volume);
++            voices[handle].volume = volume;
++        }
++
++        if (pan != voices[handle].pan)
++        {
++            gus_do_voice_pan(handle, pan);
++            voices[handle].pan = pan;
++        }
++
 +        gus_do_flush();
 +    }
 +
@@ -3436,7 +3451,10 @@ index 00000000..7e4b0e68
 +        rate = rate * NORM_PITCH / (2 * NORM_PITCH - pitch);
 +    }
 +
-+    gus_do_voice_start(channel, snd->program, rate, Volume(vol), Pan(sep));
++    voices[channel].volume = Volume(vol);
++    voices[channel].pan = Pan(sep);
++    gus_do_voice_start(channel, snd->program, rate,
++                       voices[channel].volume, voices[channel].pan);
 +    gus_do_flush();
 +
 +    voices[channel].sfxinfo = sfxinfo;

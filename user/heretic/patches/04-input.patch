@@ -21,10 +21,10 @@ index 0dda76d0..95c49450 100644
  #endif
 diff --git a/src/i_input_tty.c b/src/i_input_tty.c
 new file mode 100644
-index 00000000..82c309e2
+index 00000000..314fe63d
 --- /dev/null
 +++ b/src/i_input_tty.c
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,630 @@
 +//
 +// Copyright(C) 1993-1996 Id Software, Inc.
 +// Copyright(C) 2005-2014 Simon Howard
@@ -621,8 +621,18 @@ index 00000000..82c309e2
 +    I_ReadMouse();
 +}
 +
++// Once: for Hexen's startup screen, then the game's
++
 +void I_InitInput(void)
 +{
++    static boolean done = false;
++
++    if (done)
++    {
++        return;
++    }
++
++    done = true;
 +    kbd_init();
 +    I_InitMouse();
 +}
@@ -647,16 +657,20 @@ index 00000000..82c309e2
 +
 diff --git a/src/i_input_tty.h b/src/i_input_tty.h
 new file mode 100644
-index 00000000..a2ab6959
+index 00000000..11ea0a44
 --- /dev/null
 +++ b/src/i_input_tty.h
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,15 @@
 +#ifndef __I_INPUT_TTY__
 +#define __I_INPUT_TTY__
 +// The console the game runs on: its keyboard, and the mouse
 +void I_InitInput(void);
 +void I_GetEvent(void);
 +void I_ShutdownConsole(void);
++
++// A key from the keyboard, if one's waiting: its keycode, and whether it
++// was pressed or released
++int kbd_read(int *pressed, unsigned char *key);
 +
 +// i_mouse_evdev.c's
 +void I_InitMouse(void);

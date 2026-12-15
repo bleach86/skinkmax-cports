@@ -1,0 +1,11 @@
+Hexen's four-level demo (id's release of October 1995) is not in this
+package: its trigger downloads
+https://www.gamers.org/pub/idgames/idstuff/hexen/hexndemo.zip, checks its
+SHA-256 (469ee3a254959d2fca624aec7391292fbd1ac3ebd9074b65f05cbc74de3c4572)
+and unpacks it into /usr/share/games/hexen, all but the DOS programs.
+/usr/share/games/doom/hexen.wad, where Chocolate Hexen looks, is a link
+to its HEXEN.WAD.
+
+If the download failed, try again with:  apk fix hexen-demo
+After removing the package, the demo's files are still there; remove
+them with:  rm -r /usr/share/games/hexen

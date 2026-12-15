@@ -1,6 +1,6 @@
 pkgname = "rott"
 pkgver = "2026.11.29"
-pkgrel = 2
+pkgrel = 3
 _tag = "20261129"
 # jfaudiolib as duke3d has it, with the same ALSA and OPL3 drivers (02, 03)
 _jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"
@@ -43,3 +43,12 @@ options = ["!check"]
 
 def install(self):
     self.install_bin("build-skinkmax/rott")
+    # CMake's menu entry and icon, as rott
+    self.install_file(
+        self.files_path / "rott.desktop", "usr/share/applications"
+    )
+    self.install_file(
+        "misc/taradino.png",
+        "usr/share/icons/hicolor/128x128/apps",
+        name="rott.png",
+    )

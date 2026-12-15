@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rise of the Triad (Taradino)
+GenericName=First-Person Shooter
+Comment=Apogee's Rise of the Triad
+Icon=rott
+TryExec=rott
+Exec=rott
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;3d;rott;rise of the triad;apogee;

@@ -2399,7 +2399,7 @@ new file mode 100644
 index 0000000..9466589
 --- /dev/null
 +++ b/skinkmax/sys.c
-@@ -0,0 +1,595 @@
+@@ -0,0 +1,605 @@
 +/*
 + * Rise of the Triad (Taradino) on Skink Max: the system underneath, in
 + * place of SDL. The console, keyboard and mouse code is Duke Nukem 3D's
@@ -2596,6 +2596,16 @@ index 0000000..9466589
 +		kill(vt_child, sig);
 +}
 +
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++	int mode;
++
++	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
 +static int vt_free(void)
 +{
 +	char name[16];
@@ -2623,7 +2633,7 @@ index 0000000..9466589
 +	size_t i;
 +	pid_t pid;
 +
-+	if (ioctl(0, KDGKBMODE, &kbmode) == 0)
++	if (on_console(&kbmode))
 +		return; /* on a console */
 +	vt_num = vt_free();
 +	if (vt_num < 1)
@@ -2673,7 +2683,7 @@ index 0000000..9466589
 +	if (con >= 0)
 +		return 0;
 +
-+	if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0)
++	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
 +	{
 +		/* Started from a console: that one, already showing */
 +		con = fcntl(0, F_DUPFD_CLOEXEC, 3);

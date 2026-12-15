@@ -352,11 +352,14 @@ static int skinkmax_fb_probe(struct platform_device *pdev)
 	info->fbops = &skinkmax_fb_ops;
 	info->pseudo_palette = fb->pseudo_palette;
 
-	/* What OpenSBI's console left on: 640x480 RGB565, the first page */
+	/* What OpenSBI's console left on: 640x480 RGB565, the first page,
+	 * in a picture 8 screens tall that the console scrolls through by
+	 * panning, redrawing the screen only when it comes to the end */
 	info->var = (struct fb_var_screeninfo){
-		.xres = 640, .yres = 480, .bits_per_pixel = 16,
-		.activate = FB_ACTIVATE_NOW,
+		.xres = 640, .yres = 480, .yres_virtual = 8 * 480,
+		.bits_per_pixel = 16, .activate = FB_ACTIVATE_NOW,
 	};
+	info->flags = FBINFO_HWACCEL_YPAN;
 	err = skinkmax_fb_check_var(&info->var, info);
 	if (err)
 		return err;

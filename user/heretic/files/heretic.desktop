@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Heretic (Chocolate Heretic)
+GenericName=First-Person Shooter
+Comment=Raven Software's Heretic
+Icon=heretic
+TryExec=heretic
+Exec=heretic
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;doom;heretic;raven;

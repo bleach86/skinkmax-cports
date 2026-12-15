@@ -1,0 +1,515 @@
+diff --git a/src/aes_prng.c b/src/aes_prng.c
+index aad0a38a..437f9ebe 100644
+--- a/src/aes_prng.c
++++ b/src/aes_prng.c
+@@ -642,8 +642,8 @@ static uint32_t aes_ror32(uint32_t word, unsigned int shift)
+     return (word >> shift) | (word << (32 - shift));
+ }
+ 
+-#define cpu_to_le32(x) SDL_SwapLE32(x)
+-#define le32_to_cpu(x) SDL_SwapLE32(x)
++#define cpu_to_le32(x) htole32(x)
++#define le32_to_cpu(x) le32toh(x)
+ 
+ #define star_x(x) (((x) & 0x7f7f7f7f) << 1) ^ ((((x) & 0x80808080) >> 7) * 0x1b)
+ 
+diff --git a/src/i_main.c b/src/i_main.c
+index ec618293..5a31e77a 100644
+--- a/src/i_main.c
++++ b/src/i_main.c
+@@ -22,7 +22,6 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+-#include "SDL.h"
+ 
+ #include "doomtype.h"
+ #include "i_system.h"
+@@ -68,10 +67,6 @@ int main(int argc, char **argv)
+     M_FindResponseFile();
+     M_SetExeDir();
+ 
+-    #ifdef SDL_HINT_NO_SIGNAL_HANDLERS
+-    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+-    #endif
+-
+     // start doom
+ 
+     D_DoomMain ();
+diff --git a/src/i_stubs_skinkmax.c b/src/i_stubs_skinkmax.c
+new file mode 100644
+index 00000000..f496fd6d
+--- /dev/null
++++ b/src/i_stubs_skinkmax.c
+@@ -0,0 +1,164 @@
++//
++// Skink Max: what's left of Chocolate Doom's SDL parts.
++//
++// - The joystick (i_joystick.c, SDL's game controllers): none yet. Its
++//   variables are bound all the same, so a configuration file keeps them.
++// - textscreen (SDL's): TXT_Init fails, so Heretic and Hexen skip their
++//   text startup screens; and there's no ENDTEXT screen at exit
++//   (i_endoom.c).
++// - The SDL sound's libsamplerate settings (i_sdlsound.c): kept for the
++//   configuration file.
++// - The network game's waiting screen (net_gui.c, textscreen's): none; the
++//   network game itself needs SDL2_net, which is off.
++//
++
++#include <stdlib.h>
++
++#include "doomtype.h"
++#include "i_endoom.h"
++#include "i_joystick.h"
++#include "i_sound.h"
++#include "m_config.h"
++#include "m_misc.h"
++#include "net_gui.h"
++#include "txt_main.h"
++#include "txt_io.h"
++
++// i_joystick.c
++
++static int usejoystick = 0;
++static int use_gamepad = 0;
++static int gamepad_type = 0;
++static char *joystick_guid = "";
++static int joystick_index = -1;
++static int joystick_x_axis = 0;
++static int joystick_x_invert = 0;
++static int joystick_y_axis = 1;
++static int joystick_y_invert = 0;
++static int joystick_strafe_axis = -1;
++static int joystick_strafe_invert = 0;
++static int joystick_look_axis = -1;
++static int joystick_look_invert = 0;
++static int joystick_x_dead_zone = 33;
++static int joystick_y_dead_zone = 33;
++static int joystick_strafe_dead_zone = 33;
++static int joystick_look_dead_zone = 33;
++int use_analog = 0;
++int joystick_turn_sensitivity = 10;
++int joystick_move_sensitivity = 10;
++int joystick_look_sensitivity = 10;
++static int joystick_physical_buttons[NUM_VIRTUAL_BUTTONS] = {
++    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
++};
++
++void I_InitJoystick(void)
++{
++}
++
++void I_ShutdownJoystick(void)
++{
++}
++
++void I_UpdateJoystick(void)
++{
++}
++
++void I_BindJoystickVariables(void)
++{
++    int i;
++
++    M_BindIntVariable("use_joystick",          &usejoystick);
++    M_BindIntVariable("use_gamepad",           &use_gamepad);
++    M_BindIntVariable("gamepad_type",          &gamepad_type);
++    M_BindStringVariable("joystick_guid",      &joystick_guid);
++    M_BindIntVariable("joystick_index",        &joystick_index);
++    M_BindIntVariable("joystick_x_axis",       &joystick_x_axis);
++    M_BindIntVariable("joystick_y_axis",       &joystick_y_axis);
++    M_BindIntVariable("joystick_strafe_axis",  &joystick_strafe_axis);
++    M_BindIntVariable("joystick_x_invert",     &joystick_x_invert);
++    M_BindIntVariable("joystick_y_invert",     &joystick_y_invert);
++    M_BindIntVariable("joystick_strafe_invert",&joystick_strafe_invert);
++    M_BindIntVariable("joystick_look_axis",    &joystick_look_axis);
++    M_BindIntVariable("joystick_look_invert",  &joystick_look_invert);
++    M_BindIntVariable("joystick_x_dead_zone", &joystick_x_dead_zone);
++    M_BindIntVariable("joystick_y_dead_zone", &joystick_y_dead_zone);
++    M_BindIntVariable("joystick_strafe_dead_zone", &joystick_strafe_dead_zone);
++    M_BindIntVariable("joystick_look_dead_zone", &joystick_look_dead_zone);
++    M_BindIntVariable("use_analog", &use_analog);
++    M_BindIntVariable("joystick_turn_sensitivity", &joystick_turn_sensitivity);
++    M_BindIntVariable("joystick_move_sensitivity", &joystick_move_sensitivity);
++    M_BindIntVariable("joystick_look_sensitivity", &joystick_look_sensitivity);
++
++    for (i = 0; i < NUM_VIRTUAL_BUTTONS; ++i)
++    {
++        char name[32];
++        M_snprintf(name, sizeof(name), "joystick_physical_button%i", i);
++        M_BindIntVariable(name, &joystick_physical_buttons[i]);
++    }
++}
++
++// i_sdlsound.c
++
++int use_libsamplerate = 0;
++float libsamplerate_scale = 0.65f;
++
++// i_endoom.c
++
++void I_Endoom(byte *endoom_data)
++{
++}
++
++// net_gui.c
++
++void NET_WaitForLaunch(void)
++{
++}
++
++// textscreen
++
++int TXT_Init(void)
++{
++    return 0;
++}
++
++void TXT_Shutdown(void)
++{
++}
++
++unsigned char *TXT_GetScreenData(void)
++{
++    return NULL;
++}
++
++int TXT_GetChar(void)
++{
++    return -1;
++}
++
++void TXT_UpdateScreen(void)
++{
++}
++
++void TXT_SetWindowTitle(const char *title)
++{
++}
++
++void TXT_PutChar(int c)
++{
++}
++
++void TXT_Puts(const char *s)
++{
++}
++
++void TXT_GotoXY(int x, int y)
++{
++}
++
++void TXT_FGColor(txt_color_t color)
++{
++}
++
++void TXT_BGColor(int color, int blinking)
++{
++}
+diff --git a/src/i_swap.h b/src/i_swap.h
+index 3dee8e3f..4ed6a4dc 100644
+--- a/src/i_swap.h
++++ b/src/i_swap.h
+@@ -20,7 +20,7 @@
+ #ifndef __I_SWAP__
+ #define __I_SWAP__
+ 
+-#include "SDL_endian.h"
++#include <endian.h>
+ 
+ // Endianess handling.
+ // WAD files are stored little endian.
+@@ -30,12 +30,12 @@
+ // These are deliberately cast to signed values; this is the behaviour
+ // of the macros in the original source and some code relies on it.
+ 
+-#define SHORT(x)  ((signed short) SDL_SwapLE16(x))
+-#define LONG(x)   ((signed int) SDL_SwapLE32(x))
++#define SHORT(x)  ((signed short) le16toh(x))
++#define LONG(x)   ((signed int) le32toh(x))
+ 
+ // Defines for checking the endianness of the system.
+ 
+-#if SDL_BYTEORDER == SDL_BIG_ENDIAN
++#if __BYTE_ORDER == __BIG_ENDIAN
+ #define SYS_BIG_ENDIAN
+ #endif
+ 
+diff --git a/src/i_system.c b/src/i_system.c
+index dba35903..1f05fe83 100644
+--- a/src/i_system.c
++++ b/src/i_system.c
+@@ -30,7 +30,6 @@
+ #include <unistd.h>
+ #endif
+ 
+-#include "SDL.h"
+ 
+ #include "config.h"
+ 
+@@ -262,8 +261,6 @@ void I_Quit (void)
+         entry = entry->next;
+     }
+ 
+-    SDL_Quit();
+-
+     exit(0);
+ }
+ 
+@@ -328,19 +325,12 @@ void I_Error (const char *error, ...)
+     //
+     exit_gui_popup = !M_ParmExists("-nogui");
+ 
+-    // Pop up a GUI dialog box to show the error message, if the
+-    // game was not run from the console (and the user will
+-    // therefore be unable to otherwise see the message).
+-    if (exit_gui_popup && !I_ConsoleStdout())
+-    {
+-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
+-                                 PACKAGE_STRING, msgbuf, NULL);
+-    }
++    // Skink Max: no GUI to pop up a dialog box in; the message is on
++    // stderr.
++    (void) exit_gui_popup;
+ 
+     // abort();
+ 
+-    SDL_Quit();
+-
+     exit(-1);
+ }
+ 
+diff --git a/src/i_timer.c b/src/i_timer.c
+index 4ec6fb04..d27be50c 100644
+--- a/src/i_timer.c
++++ b/src/i_timer.c
+@@ -16,23 +16,37 @@
+ //      Timer functions.
+ //
+ 
+-#include "SDL.h"
++#include <errno.h>
++#include <stdint.h>
++#include <time.h>
+ 
+ #include "i_timer.h"
+ #include "doomtype.h"
+ 
++// Skink Max: SDL_GetTicks and SDL_Delay without SDL: milliseconds of
++// CLOCK_MONOTONIC, a 32-bit count as SDL 2's, and nanosleep
++
++static uint32_t GetTicks(void)
++{
++    struct timespec ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++
++    return (uint32_t) ((uint64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
++}
++
+ //
+ // I_GetTime
+ // returns time in 1/35th second tics
+ //
+ 
+-static Uint32 basetime = 0;
++static uint32_t basetime = 0;
+ 
+ int  I_GetTime (void)
+ {
+-    Uint32 ticks;
++    uint32_t ticks;
+ 
+-    ticks = SDL_GetTicks();
++    ticks = GetTicks();
+ 
+     if (basetime == 0)
+         basetime = ticks;
+@@ -48,9 +62,9 @@ int  I_GetTime (void)
+ 
+ int I_GetTimeMS(void)
+ {
+-    Uint32 ticks;
++    uint32_t ticks;
+ 
+-    ticks = SDL_GetTicks();
++    ticks = GetTicks();
+ 
+     if (basetime == 0)
+         basetime = ticks;
+@@ -62,7 +76,19 @@ int I_GetTimeMS(void)
+ 
+ void I_Sleep(int ms)
+ {
+-    SDL_Delay(ms);
++    struct timespec ts;
++
++    if (ms <= 0)
++    {
++        return;
++    }
++
++    ts.tv_sec = ms / 1000;
++    ts.tv_nsec = (long) (ms % 1000) * 1000000L;
++
++    while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++    {
++    }
+ }
+ 
+ void I_WaitVBL(int count)
+@@ -73,10 +99,6 @@ void I_WaitVBL(int count)
+ 
+ void I_InitTimer(void)
+ {
+-    // initialize timer
+-
+-    SDL_SetHint(SDL_HINT_WINDOWS_DISABLE_THREAD_NAMING, "1");
+-
+-    SDL_Init(SDL_INIT_TIMER);
++    // Nothing to set up: the clock is the kernel's
+ }
+ 
+diff --git a/src/m_argv.c b/src/m_argv.c
+index 724a42b6..e0d4b0d1 100644
+--- a/src/m_argv.c
++++ b/src/m_argv.c
+@@ -21,7 +21,6 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "SDL_stdinc.h"
+ 
+ #include "doomtype.h"
+ #include "d_iwad.h"
+@@ -521,7 +520,7 @@ void M_AddLooseFiles(void)
+     // sort the argument list by file type, except for the zeroth argument
+     // which is the executable invocation itself
+ 
+-    SDL_qsort(arguments + 1, myargc - 1, sizeof(*arguments), CompareByFileType);
++    qsort(arguments + 1, myargc - 1, sizeof(*arguments), CompareByFileType);
+ 
+     newargv[0] = myargv[0];
+ 
+diff --git a/src/m_config.c b/src/m_config.c
+index e1a0260a..b3c7a922 100644
+--- a/src/m_config.c
++++ b/src/m_config.c
+@@ -26,7 +26,8 @@
+ #include <assert.h>
+ #include <locale.h>
+ 
+-#include "SDL_filesystem.h"
++#include <errno.h>
++#include <sys/stat.h>
+ 
+ #include "config.h"
+ 
+@@ -2612,6 +2613,45 @@ float M_GetFloatVariable(const char *name)
+     return *variable->location.f;
+ }
+ 
++// Skink Max: SDL 2's SDL_GetPrefPath("", PACKAGE_TARNAME) on Unix, without
++// SDL: $XDG_DATA_HOME/chocolate-doom/, or ~/.local/share/chocolate-doom/,
++// made (0700) if it isn't there. Allocated; NULL if there's no home.
++
++static char *GetPrefPath(void)
++{
++    const char *envr = getenv("XDG_DATA_HOME");
++    const char *append = "/";
++    char *path, *p;
++
++    if (envr == NULL)
++    {
++        envr = getenv("HOME");
++        if (envr == NULL)
++        {
++            return NULL;
++        }
++        append = "/.local/share/";
++    }
++
++    path = M_StringJoin(envr, append, PACKAGE_TARNAME, "/", NULL);
++
++    for (p = path + 1; *p != '\0'; ++p)
++    {
++        if (*p == '/')
++        {
++            *p = '\0';
++            if (mkdir(path, 0700) != 0 && errno != EEXIST)
++            {
++                free(path);
++                return NULL;
++            }
++            *p = '/';
++        }
++    }
++
++    return path;
++}
++
+ // Get the path to the default configuration dir to use, if NULL
+ // is passed to M_SetConfigDir.
+ 
+@@ -2620,18 +2660,18 @@ static char *GetDefaultConfigDir(void)
+ #if !defined(_WIN32) || defined(_WIN32_WCE)
+ 
+     // Configuration settings are stored in an OS-appropriate path
+-    // determined by SDL.  On typical Unix systems, this might be
++    // determined as SDL does (GetPrefPath).  On typical Unix systems, this might be
+     // ~/.local/share/chocolate-doom.  On Windows, we behave like
+     // Vanilla Doom and save in the current directory.
+ 
+     char *result;
+     char *copy;
+ 
+-    result = SDL_GetPrefPath("", PACKAGE_TARNAME);
++    result = GetPrefPath();
+     if (result != NULL)
+     {
+         copy = M_StringDuplicate(result);
+-        SDL_free(result);
++        free(result);
+         return copy;
+     }
+ #endif /* #ifndef _WIN32 */
+@@ -2689,10 +2729,10 @@ void M_SetMusicPackDir(void)
+         return;
+     }
+ 
+-    prefdir = SDL_GetPrefPath("", PACKAGE_TARNAME);
++    prefdir = GetPrefPath();
+     if (prefdir == NULL)
+     {
+-        printf("M_SetMusicPackDir: SDL_GetPrefPath failed, music pack directory not set\n");
++        printf("M_SetMusicPackDir: GetPrefPath failed, music pack directory not set\n");
+         return;
+     }
+     music_pack_path = M_StringJoin(prefdir, "music-packs", NULL);
+@@ -2709,7 +2749,7 @@ void M_SetMusicPackDir(void)
+ 
+     free(readme_path);
+     free(music_pack_path);
+-    SDL_free(prefdir);
++    free(prefdir);
+ }
+ 
+ //
+@@ -2790,14 +2830,14 @@ char *M_GetAutoloadDir(const char *iwadname)
+     if (autoload_path == NULL || strlen(autoload_path) == 0)
+     {
+         char *prefdir;
+-        prefdir = SDL_GetPrefPath("", PACKAGE_TARNAME);
++        prefdir = GetPrefPath();
+         if (prefdir == NULL)
+         {
+-            printf("M_GetAutoloadDir: SDL_GetPrefPath failed\n");
++            printf("M_GetAutoloadDir: GetPrefPath failed\n");
+             return NULL;
+         }
+         autoload_path = M_StringJoin(prefdir, "autoload", NULL);
+-        SDL_free(prefdir);
++        free(prefdir);
+     }
+ 
+     M_MakeDirectory(autoload_path);

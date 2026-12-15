@@ -1,6 +1,6 @@
 pkgname = "urquan"
 pkgver = "0.8.0"
-pkgrel = 0
+pkgrel = 1
 archs = ["riscv64"]
 build_wrksrc = "sc2"
 build_style = "makefile"

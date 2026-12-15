@@ -1374,7 +1374,7 @@ diff -ruN uqm-orig/sc2/skinkmax/drv_gus.h uqm/sc2/skinkmax/drv_gus.h
 diff -ruN uqm-orig/sc2/skinkmax/gus.c uqm/sc2/skinkmax/gus.c
 --- uqm-orig/sc2/skinkmax/gus.c	1969-12-31 18:00:00.000000000 -0600
 +++ uqm/sc2/skinkmax/gus.c	2026-12-14 19:59:03.179650626 -0600
-@@ -0,0 +1,1638 @@
+@@ -0,0 +1,1644 @@
 +/*	MikMod sound library
 +	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
 +	complete list.
@@ -1405,7 +1405,8 @@ diff -ruN uqm-orig/sc2/skinkmax/gus.c uqm/sc2/skinkmax/gus.c
 +  comes as a read of /dev/gus, in a thread of its own that runs the IRQ
 +  handler; a mutex stands for DOS's disable() and enable(). Samples go
 +  into the card's memory through its DRAM port, the only way while it
-+  plays (Skink Max's GUS has no DMA).
++  plays (Skink Max's GUS has no DMA). The detection stops voice 0's
++  volume ramp as well as the voice.
 +==============================================================================*/
 +
 +#include <errno.h>
@@ -1736,6 +1737,11 @@ diff -ruN uqm-orig/sc2/skinkmax/gus.c uqm/sc2/skinkmax/gus.c
 +	 */
 +	__gus_select_voice(0);
 +	__gus_stop_voice();
++	/* Out of reset, Skink Max's GF1 can have voice 0's volume ramp
++	   running (its control reads 0): left so, it overwrites the volume
++	   written below */
++	__gus_stop_controller(GF1R_VOLUME_CONTROL);
++	__gus_delay();
 +	__gus_outregw(GF1R_FREQUENCY, 0x1234);
 +	__gus_outregw(GF1R_VOLUME, 0x5670);
 +	return ((__gus_inregw(GF1R_FREQUENCY) & 0xfffe) == 0x1234)

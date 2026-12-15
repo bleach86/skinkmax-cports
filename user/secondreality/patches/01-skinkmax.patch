@@ -2224,7 +2224,7 @@ diff --color -ruN a/skinkmax/Makefile c/skinkmax/Makefile
 diff --color -ruN a/skinkmax/sys.c c/skinkmax/sys.c
 --- a/skinkmax/sys.c	1969-12-31 18:00:00.000000000 -0600
 +++ c/skinkmax/sys.c	2026-12-14 11:12:46.291577686 -0600
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,432 @@
 +/*
 + * Second Reality++ on Skink Max: the console, its keyboard and the time.
 + * Cave Story's Skink Max layer's code (skinkmax-cports user/cavestory),
@@ -2363,6 +2363,16 @@ diff --color -ruN a/skinkmax/sys.c c/skinkmax/sys.c
 +		kill(vt_child, sig);
 +}
 +
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++	int mode;
++
++	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
 +static int vt_free(void)
 +{
 +	char name[16];
@@ -2390,7 +2400,7 @@ diff --color -ruN a/skinkmax/sys.c c/skinkmax/sys.c
 +	size_t i;
 +	pid_t pid;
 +
-+	if (ioctl(0, KDGKBMODE, &kbmode) == 0)
++	if (on_console(&kbmode))
 +		return; /* on a console */
 +	vt_num = vt_free();
 +	if (vt_num < 1)
@@ -2440,7 +2450,7 @@ diff --color -ruN a/skinkmax/sys.c c/skinkmax/sys.c
 +	if (con >= 0)
 +		return 0;
 +
-+	if (ioctl(0, KDGKBMODE, &con_old_kbmode) == 0 && fstat(0, &st) == 0)
++	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
 +	{
 +		/* Started from a console: that one, already showing */
 +		con = fcntl(0, F_DUPFD_CLOEXEC, 3);

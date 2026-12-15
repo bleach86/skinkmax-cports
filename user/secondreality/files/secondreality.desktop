@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Second Reality
+GenericName=Demo
+Comment=Future Crew's 1993 demo
+Icon=secondreality
+TryExec=secondreality
+Exec=secondreality
+Terminal=false
+Categories=Game;

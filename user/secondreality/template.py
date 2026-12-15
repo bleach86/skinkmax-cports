@@ -1,10 +1,11 @@
 pkgname = "secondreality"
 pkgver = "0_git20261117"
-pkgrel = 2
+pkgrel = 3
 _commit = "4079ed0b07bdbc8728b01f29b1e36f21ca3e3e0c"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
+hostmakedepends = ["imagemagick"]
 makedepends = ["alsa-lib-devel"]
 pkgdesc = "Future Crew's Second Reality (Second Reality++), on Skink Max"
 license = "Unlicense AND GPL-2.0-or-later"
@@ -36,4 +37,19 @@ options = ["!check"]
 
 def install(self):
     self.install_bin("build-skinkmax/secondreality")
+    self.install_file(
+        self.files_path / "secondreality.desktop", "usr/share/applications"
+    )
+    # Its only icon past the Windows build's 32x32 face is the iOS app's,
+    # 1024x1024, a size the hicolor theme doesn't have
+    self.do(
+        "magick",
+        "iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+        "-resize",
+        "256x256",
+        "secondreality.png",
+    )
+    self.install_file(
+        "secondreality.png", "usr/share/icons/hicolor/256x256/apps"
+    )
     self.install_license("LICENSE.md")

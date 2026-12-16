@@ -1,0 +1,15 @@
+Lure of the Temptress is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Lure%20of%20the%20Temptress/lure-1.1.zip
+  (SHA-256 f3178245a1483da1168c3a11e70b65d33c389f1f5df63d4f3a356886c1890108)
+
+from ScummVM's freeware release (English), and unpacks it into
+/usr/share/games/lure-of-the-temptress.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/lure-of-the-temptress lure
+
+If the download failed, try again with:  apk fix lure-of-the-temptress
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/lure-of-the-temptress

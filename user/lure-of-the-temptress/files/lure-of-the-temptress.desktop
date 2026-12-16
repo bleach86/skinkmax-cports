@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lure of the Temptress
+GenericName=Adventure
+Comment=Lure of the Temptress, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/lure-of-the-temptress lure
+Terminal=false
+Categories=Game;AdventureGame;

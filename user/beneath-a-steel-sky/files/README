@@ -1,0 +1,15 @@
+Beneath a Steel Sky is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Beneath%20a%20Steel%20Sky/bass-cd-1.2.zip
+  (SHA-256 53209b9400eab6fd7fa71518b2f357c8de75cfeaa5ba57024575ab79cc974593)
+
+from ScummVM's freeware release (CD version, with speech), and unpacks
+it into /usr/share/games/beneath-a-steel-sky.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/beneath-a-steel-sky sky
+
+If the download failed, try again with:  apk fix beneath-a-steel-sky
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/beneath-a-steel-sky

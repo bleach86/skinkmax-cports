@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Beneath a Steel Sky
+GenericName=Adventure
+Comment=Beneath a Steel Sky, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/beneath-a-steel-sky sky
+Terminal=false
+Categories=Game;AdventureGame;

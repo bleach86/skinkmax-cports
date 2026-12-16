@@ -1,0 +1,15 @@
+God of Thunder is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/God%20of%20Thunder/gotfree.zip
+  (SHA-256 94962e6fcbc6d547debda11224d00fdec7a0d03bacdf7d82d08ed8ea289c0c5e)
+
+from ScummVM's freeware release, and unpacks it into
+/usr/share/games/god-of-thunder.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/god-of-thunder got
+
+If the download failed, try again with:  apk fix god-of-thunder
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/god-of-thunder

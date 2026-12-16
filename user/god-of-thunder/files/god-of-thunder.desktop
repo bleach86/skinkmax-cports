@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=God of Thunder
+GenericName=Action Adventure
+Comment=God of Thunder, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/god-of-thunder got
+Terminal=false
+Categories=Game;ActionGame;AdventureGame;

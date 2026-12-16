@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Drascula: The Vampire Strikes Back
+GenericName=Adventure
+Comment=Drascula: The Vampire Strikes Back, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/drascula drascula
+Terminal=false
+Categories=Game;AdventureGame;

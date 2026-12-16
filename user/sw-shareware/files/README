@@ -1,0 +1,11 @@
+Shadow Warrior's shareware episode (3D Realms' release 1.2 of August
+1997) is not in this package: its trigger downloads
+https://www.gamers.org/pub/mirrors/ftp.3drealms.com/share/3dsw12.zip,
+checks its SHA-256
+(6e41b3769d0373fc160c2113469c6f8bc2932dc1a77b69c81c1bd9644a189a8f) and
+unpacks it into /usr/share/games/jfsw, all but the DOS programs, where
+the sw package's game looks.
+
+If the download failed, try again with:  apk fix sw-shareware
+After removing the package, the episode's files are still there; remove
+them with:  rm -r /usr/share/games/jfsw

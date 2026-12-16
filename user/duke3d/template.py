@@ -1,11 +1,11 @@
 pkgname = "duke3d"
-pkgver = "0_git20260102"
-pkgrel = 3
-_commit = "55c5f9592d2a78e427a2bbdb13ce3c4c9ccf6f04"
+pkgver = "0_git20261208"
+pkgrel = 0
+_commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
 # the submodules' commits, as JFDuke3D's own pins them
-_jfbuild = "40a98be571e359a70fc60476899e4650e285dbca"
+_jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
 _jfmact = "731c0cc4aabd3cc0f510c9322825f1b61b2e47b3"
-_jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"
+_jfaudiolib = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -23,10 +23,10 @@ source = [
 ]
 source_paths = [".", "jfbuild", "jfmact", "jfaudiolib"]
 sha256 = [
-    "cac7159bb7aa4f7b2519a29946c33f60ef4af21e51a2ae9d90fb3ed6bc4e88c1",
-    "0b456114551810baa55f82bc3e2f2897816a9216277f564a22cf853fdcdc10bf",
+    "0ddb362fed0e758ad6abecd74cda0b1407967d7fb9f83d73b31822ffe9ad8fce",
+    "f2a76838e580b0311c307c697f15a9838b29bee549300b536db134e0792ae101",
     "64d4378500aaa47341734f79f7ae7b99e4171fdc03f4d6452fd0f5cb3ce41792",
-    "407d98620648ba6beb231d728950a98f261c4fc3127be4f0dbcdd984e7476676",
+    "8d09653d6e91ffc66ebde14880d7d964a37c47cdaef99516d98f829d226b5583",
 ]
 # The Skink Max layer (patches/01-skinkmax.patch, from czduke's) in place
 # of SDL: the picture on the framebuffer, the keyboard from the virtual

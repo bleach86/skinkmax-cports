@@ -1,0 +1,39 @@
+diff --git a/boron/eval/compress.c b/boron/eval/compress.c
+index 16922e2..c6af32a 100644
+--- a/boron/eval/compress.c
++++ b/boron/eval/compress.c
+@@ -22,6 +22,7 @@
+ #include <bzlib.h>
+ #else
+ #include <zlib.h>
++#define USE_ZLIB
+ #endif
+ 
+ 
+@@ -44,7 +45,7 @@ CFUNC(cfunc_compress)
+         UBuffer* bin;
+         char* inp;      // Would be const except for bz2 interface.
+         unsigned int len;
+-#ifdef ZLIB_H
++#ifdef USE_ZLIB
+         uLongf blen;
+ #else
+         unsigned int blen;
+@@ -89,7 +90,7 @@ CFUNC(cfunc_compress)
+         if( len > 0 )
+         {
+             int ret;
+-#ifdef ZLIB_H
++#ifdef USE_ZLIB
+             ret = compress( bin->ptr.b + bin->used, &blen, (Bytef*) inp, len );
+             if( ret == Z_BUF_ERROR )
+ #else
+@@ -117,7 +118,7 @@ CFUNC(cfunc_compress)
+ */
+ int ur_decompress( const void* data, int len, UBuffer* binOut )
+ {
+-#ifdef ZLIB_H
++#ifdef USE_ZLIB
+ #define BUF_LOW     32
+     z_stream strm;
+     int ok;

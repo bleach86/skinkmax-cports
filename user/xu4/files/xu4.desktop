@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ultima IV (xu4)
+GenericName=Role-Playing Game
+Comment=Origin's Ultima IV: Quest of the Avatar
+Icon=xu4
+TryExec=xu4
+Exec=xu4
+Terminal=false
+Categories=Game;RolePlaying;

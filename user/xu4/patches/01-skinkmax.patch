@@ -1,0 +1,2653 @@
+diff --git a/module/Ultima-IV/config.b b/module/Ultima-IV/config.b
+index 097c0a9..c59d339 100644
+--- a/module/Ultima-IV/config.b
++++ b/module/Ultima-IV/config.b
+@@ -460,54 +460,54 @@ ega-palette: [
+ 
+ music: [
+     path %music/minstrel
+-    %wanderer.ogg
+-    %townes.ogg
+-    %shrines.ogg
+-    %merchants.ogg
+-    %rule_britannia.ogg
+-    %fanfare.ogg
+-    %dungeons.ogg
+-    %combat.ogg
+-    %castles.ogg
++    %wanderer.mid
++    %townes.mid
++    %shrines.mid
++    %merchants.mid
++    %rule_britannia.mid
++    %fanfare.mid
++    %dungeons.mid
++    %combat.mid
++    %castles.mid
+ ]
+ 
+ sound: [
+     path %sound
+-    %title_fade_c64.ogg
++    %title_fade_c64.wav
+     %walk_normal_c64.wav
+     %walk_slowed_c64.wav
+     %walk_combat_c64.wav
+-    %blocked_dos.ogg
+-    %error_dos.ogg
+-    %pc_attack_dos.ogg
+-    %pc_struck_dos.ogg
+-    %npc_attack_dos.ogg
+-    %npc_struck_dos.ogg
+-    %enemy_magic_proj_hit.ogg
+-    %enemy_magic_proj_hit.ogg
+-    %poison_effect.ogg
+-    %poison_damage_dos.ogg
+-    %evade_dos.ogg          ; Evaded
+-    %evade_dos.ogg          ; Flee
+-    %evade_dos.ogg          ; Item stolen
+-    %magic.ogg              ; LB heals
+-    %reaper_sleeper.ogg     ; Level up
+-    %elevate.ogg            ; Gain virtue
+-    %moongate_dos.ogg
+-    %cannon.rfx
+-    %party_struck.rfx
+-    %fx_tremor.ogg
+-    %spell_precast_dos.ogg
+-    %spell_flash_dos.ogg
+-    %whirlpool.rfx
+-    %cyclone.rfx
+-    %gate_open.ogg
+-    %stone_falling.ogg
+-    %wind_gust.ogg
+-    %ui_click.rfx
+-    %ui_tick.rfx
+-    %fizzle.rfx
+-    %ignite.rfx
++    %blocked_dos.wav
++    %error_dos.wav
++    %pc_attack_dos.wav
++    %pc_struck_dos.wav
++    %npc_attack_dos.wav
++    %npc_struck_dos.wav
++    %enemy_magic_proj_hit.wav
++    %enemy_magic_proj_hit.wav
++    %poison_effect.wav
++    %poison_damage_dos.wav
++    %evade_dos.wav          ; Evaded
++    %evade_dos.wav          ; Flee
++    %evade_dos.wav          ; Item stolen
++    %magic.wav              ; LB heals
++    %reaper_sleeper.wav     ; Level up
++    %elevate.wav            ; Gain virtue
++    %moongate_dos.wav
++    %cannon.wav
++    %party_struck.wav
++    %fx_tremor.wav
++    %spell_precast_dos.wav
++    %spell_flash_dos.wav
++    %whirlpool.wav
++    %cyclone.wav
++    %gate_open.wav
++    %stone_falling.wav
++    %wind_gust.wav
++    %ui_click.wav
++    %ui_tick.wav
++    %fizzle.wav
++    %ignite.wav
+ ]
+ 
+ layouts: [
+diff --git a/skinkmax/Makefile b/skinkmax/Makefile
+new file mode 100644
+index 0000000..f848228
+--- /dev/null
++++ b/skinkmax/Makefile
+@@ -0,0 +1,75 @@
++# xu4 for Skink Max: the game with src/screen_skinkmax.cpp,
++# src/gpu_skinkmax.cpp and src/sound_skinkmax.cpp in place of GLV, OpenGL
++# and Faun; jfaudiolib for the sound (its ALSA and OPL3 drivers); Boron's
++# library, configured as xu4's own builds configure it (its configure's
++# --no-execute --no-socket --static --thread). Run from the tree's top:
++#   make -f skinkmax/Makefile CC="..." CXX="..." LDFLAGS="..."
++
++CC       ?= cc
++CXX      ?= c++
++CFLAGS   ?= -O2
++CXXFLAGS ?= -O2
++LDFLAGS  ?=
++
++VERSION := 1.4.3
++BUILD   := build-skinkmax
++AUDIO   := jfaudiolib
++BORON   := boron
++
++CPPFLAGS += -Isrc -Isrc/support -I$(BORON)/include -I$(AUDIO)/include \
++	-I$(AUDIO)/src -DUSE_BORON -DCONF_MODULE -DNDEBUG \
++	-DVERSION=\"$(VERSION)\" -DSKINKMAX
++AUDIO_CPPFLAGS := -DHAVE_ALSA_PCM -DHAVE_OPL3
++LDLIBS += -lpng -lz -lasound -lpthread -lm
++BORON_CPPFLAGS := -I$(BORON)/include -I$(BORON)/urlan -I$(BORON)/eval \
++	-I$(BORON)/support -DCONFIG_CHECKSUM -DCONFIG_COMPRESS=1 -DCONFIG_HASHMAP \
++	-DCONFIG_RANDOM -DCONFIG_LINENOISE -DCONFIG_STATIC -DCONFIG_THREAD
++
++CSRCS := lzw/hash lzw/lzw support/notify support/stringTable \
++	support/txf_draw support/unzip module support/cdi
++CXXSRCS := annotation aura camp cheat city codex combat controller context \
++	creature death debug direction discourse dungeon dungeonview error \
++	event filesystem game gamebrowser gui image imageloader imagemgr \
++	imageview intro item location map maploader menu menuitem names \
++	object party person portal progress_bar rle savegame scale screen \
++	settings shrine spell stats textview tile tileanim tileset tileview \
++	u4file view xu4 lzw/u4decode lzw/u6decode config_boron \
++	screen_skinkmax gpu_skinkmax sound_skinkmax
++PORT_SRCS := fb sys
++BORON_SRCS := urlan/env urlan/array urlan/binary urlan/block urlan/coord \
++	urlan/date urlan/path urlan/string urlan/context urlan/gc \
++	urlan/serialize urlan/tokenize urlan/vector urlan/parse_block \
++	urlan/parse_string urlan/hashmap support/str support/mem_util \
++	support/quickSortIndex support/fpconv support/well512 unix/os \
++	eval/boron eval/port_file eval/wait eval/random eval/port_thread
++AUDIO_SRCS := drivers fx_man multivoc mix mixst pitch music midi \
++	driver_nosound asssys driver_alsa_pcm driver_opl3 al_midi gmtimbre
++
++OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CSRCS) $(CXXSRCS))) \
++	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS))) \
++	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
++	$(addprefix $(BUILD)/boron/,$(addsuffix .o,$(BORON_SRCS)))
++
++$(BUILD)/xu4: $(OBJS)
++	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
++
++$(BUILD)/%.o: src/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
++
++$(BUILD)/%.o: src/%.cpp
++	@mkdir -p $(dir $@)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
++
++$(BUILD)/port/%.o: skinkmax/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
++
++$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
++	@mkdir -p $(dir $@)
++	$(CC) -I$(AUDIO)/include -I$(AUDIO)/src $(AUDIO_CPPFLAGS) $(CFLAGS) \
++		-std=gnu99 -fno-strict-aliasing -w -c $< -o $@
++
++$(BUILD)/boron/%.o: $(BORON)/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(BORON_CPPFLAGS) $(CFLAGS) -std=gnu99 -c $< -o $@
+diff --git a/skinkmax/fb.c b/skinkmax/fb.c
+new file mode 100644
+index 0000000..55dd03d
+--- /dev/null
++++ b/skinkmax/fb.c
+@@ -0,0 +1,139 @@
++/*
++ * xu4 on Skink Max: the framebuffer, as Omnispeak's Skink Max port has
++ * it (skinkmax-cports user/keen4, skinkmax/fb.c), in the 32-bit format:
++ * a mode two pages high, each frame drawn into the page not shown and
++ * then shown. The mode the console had is put back as the game exits,
++ * or on a fatal signal (sys.c's SM_AtRestore).
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <linux/fb.h>
++
++#include "fb.h"
++#include "sys.h"
++
++static int fd_fb = -1;
++static struct fb_var_screeninfo fb, fb_orig;
++static int fb_mode_set;
++static uint8_t *fb_mem;
++static size_t fb_mem_len;
++static unsigned int fb_line_length;
++static int fb_height, fb_page;
++
++static void restore(void)
++{
++	if (fb_mode_set)
++	{
++		ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb_orig);
++		fb_mode_set = 0;
++	}
++}
++
++int SM_FbSetMode(int width, int height)
++{
++	struct fb_fix_screeninfo fix;
++
++	/* The console first: in graphics mode, it leaves the screen alone */
++	if (SM_ConsoleOpen() != 0)
++		return -1;
++
++	if (fd_fb < 0)
++	{
++		fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++		if (fd_fb < 0)
++		{
++			fprintf(stderr, "/dev/fb0: %s\n", strerror(errno));
++			return -1;
++		}
++		if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb_orig) < 0)
++		{
++			fprintf(stderr, "FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++			return -1;
++		}
++		SM_AtRestore(restore);
++	}
++
++	if (fb_mem)
++	{
++		munmap(fb_mem, fb_mem_len);
++		fb_mem = NULL;
++	}
++
++	fb = fb_orig;
++	fb.xres = fb.xres_virtual = width;
++	fb.yres = height;
++	fb.yres_virtual = height * 2;
++	fb.xoffset = fb.yoffset = 0;
++	fb.bits_per_pixel = 32;
++	fb.grayscale = 0;
++	fb.activate = FB_ACTIVATE_NOW;
++
++	if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
++	{
++		fprintf(stderr, "%dx%d, 32 bits: %s\n", width, height, strerror(errno));
++		return -1;
++	}
++	fb_mode_set = 1;
++
++	if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0 ||
++		ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0 ||
++		(int)fb.xres != width || (int)fb.yres != height ||
++		fb.bits_per_pixel != 32 || (int)fb.yres_virtual < height * 2 ||
++		fix.visual != FB_VISUAL_TRUECOLOR || fb.red.offset != 16 ||
++		fb.green.offset != 8 || fb.blue.offset != 0)
++	{
++		fprintf(stderr, "the framebuffer has no %dx%d XRGB8888 mode\n", width,
++				height);
++		return -1;
++	}
++
++	fb_line_length = fix.line_length;
++	fb_mem_len = (size_t)fb_line_length * height * 2;
++	fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb,
++				  0);
++	if (fb_mem == MAP_FAILED)
++	{
++		fb_mem = NULL;
++		fprintf(stderr, "mmap /dev/fb0: %s\n", strerror(errno));
++		return -1;
++	}
++	memset(fb_mem, 0, fb_mem_len);
++	fb_height = height;
++	fb_page = 1;
++	return 0;
++}
++
++uint32_t *SM_FbBackPage(int *pitch)
++{
++	if (!fb_mem)
++		return NULL;
++	*pitch = (int)(fb_line_length / 4);
++	return (uint32_t *)(void *)(fb_mem +
++								(size_t)fb_page * fb_height * fb_line_length);
++}
++
++void SM_FbFlip(void)
++{
++	if (!fb_mem)
++		return;
++	fb.yoffset = fb_page * fb_height;
++	ioctl(fd_fb, FBIOPAN_DISPLAY, &fb);
++	fb_page ^= 1;
++}
+diff --git a/skinkmax/fb.h b/skinkmax/fb.h
+new file mode 100644
+index 0000000..84f8fbc
+--- /dev/null
++++ b/skinkmax/fb.h
+@@ -0,0 +1,26 @@
++/*
++ * xu4 on Skink Max: the framebuffer. See fb.c.
++ */
++
++#ifndef SKINKMAX_FB_H
++#define SKINKMAX_FB_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A width x height mode, 32 bits a pixel (XRGB8888), on the console the
++   game runs on; 0, or -1 with the reason printed */
++int SM_FbSetMode(int width, int height);
++/* The page not shown, pitch the returned value's: draw a frame into it,
++   then show it with SM_FbFlip */
++uint32_t *SM_FbBackPage(int *pitch);
++void SM_FbFlip(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/skinkmax/sndconv.c b/skinkmax/sndconv.c
+new file mode 100644
+index 0000000..42ef607
+--- /dev/null
++++ b/skinkmax/sndconv.c
+@@ -0,0 +1,187 @@
++/*
++ * xu4 on Skink Max: a sound effect of the module as a 16-bit WAV file,
++ * made when the package is built, so the game plays only WAV files
++ * (src/sound_skinkmax.cpp). An Ogg Vorbis file is decoded (libvorbisfile),
++ * an rFX file synthesised as Faun synthesises it (its sfx_gen.c, seeded
++ * from the file by its well512.c), a WAV file copied.
++ *
++ *   sndconv <in.ogg|in.rfx|in.wav> <out.wav>
++ *
++ * This file is part of XU4.
++ *
++ * XU4 is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 2 of the License, or
++ * (at your option) any later version.
++ */
++
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <vorbis/vorbisfile.h>
++
++#include "sfx_gen.h"
++#include "well512.h"
++
++static Well512 rng;
++
++int sfx_random(int range)
++{
++	return well512_genU32(&rng) % range;
++}
++
++static void put16(FILE *fp, unsigned v)
++{
++	fputc(v & 0xff, fp);
++	fputc((v >> 8) & 0xff, fp);
++}
++
++static void put32(FILE *fp, uint32_t v)
++{
++	put16(fp, v & 0xffff);
++	put16(fp, v >> 16);
++}
++
++static int write_wav(const char *name, const int16_t *s, uint32_t frames,
++					 int channels, uint32_t rate)
++{
++	uint32_t bytes = frames * channels * 2;
++	FILE *fp = fopen(name, "wb");
++
++	if (!fp)
++	{
++		perror(name);
++		return 1;
++	}
++	fwrite("RIFF", 1, 4, fp);
++	put32(fp, 36 + bytes);
++	fwrite("WAVEfmt ", 1, 8, fp);
++	put32(fp, 16);
++	put16(fp, 1);
++	put16(fp, channels);
++	put32(fp, rate);
++	put32(fp, rate * channels * 2);
++	put16(fp, channels * 2);
++	put16(fp, 16);
++	fwrite("data", 1, 4, fp);
++	put32(fp, bytes);
++	for (uint32_t i = 0; i < frames * channels; i++)
++		put16(fp, (uint16_t)s[i]);
++	if (fclose(fp) != 0)
++	{
++		perror(name);
++		return 1;
++	}
++	return 0;
++}
++
++static int from_ogg(const char *in, const char *out)
++{
++	OggVorbis_File vf;
++	vorbis_info *vi;
++	int16_t *s = NULL;
++	size_t used = 0, avail = 0;
++	int section;
++	long n;
++
++	if (ov_fopen(in, &vf) != 0)
++	{
++		fprintf(stderr, "%s: not Ogg Vorbis\n", in);
++		return 1;
++	}
++	vi = ov_info(&vf, -1);
++	for (;;)
++	{
++		if (avail - used < 4096)
++		{
++			avail = avail ? avail * 2 : 65536;
++			s = realloc(s, avail * 2);
++			if (!s)
++				return 1;
++		}
++		n = ov_read(&vf, (char *)(s + used), (int)((avail - used) * 2), 0, 2,
++					1, &section);
++		if (n < 0)
++		{
++			fprintf(stderr, "%s: read error\n", in);
++			return 1;
++		}
++		if (n == 0)
++			break;
++		used += n / 2;
++	}
++	n = write_wav(out, s, used / vi->channels, vi->channels, vi->rate);
++	ov_clear(&vf);
++	free(s);
++	return (int)n;
++}
++
++static int from_rfx(const char *in, const char *out)
++{
++	uint8_t head[8];
++	SfxParams sp;
++	SfxSynth *synth;
++	int16_t *s;
++	FILE *fp = fopen(in, "rb");
++	int frames, r;
++
++	if (!fp || fread(head, 1, 8, fp) != 8 || memcmp(head, "rFX ", 4) ||
++		(head[4] | (head[5] << 8)) != 200 ||
++		fread(&sp, 1, sizeof(sp), fp) != sizeof(sp))
++	{
++		fprintf(stderr, "%s: not an rFX 200 file\n", in);
++		return 1;
++	}
++	fclose(fp);
++
++	synth = sfx_allocSynth(SFX_F32, 44100, 6);
++	well512_init(&rng, sp.randSeed);
++	frames = sfx_generateWave(synth, &sp);
++	s = malloc(sizeof(int16_t) * (frames ? frames : 1));
++	for (int i = 0; i < frames; i++)
++	{
++		float v = synth->samples.f[i] * 32767.0f;
++		s[i] = v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : (int16_t)v;
++	}
++	r = write_wav(out, s, frames, 1, 44100);
++	free(s);
++	free(synth);
++	return r;
++}
++
++static int copy(const char *in, const char *out)
++{
++	FILE *a = fopen(in, "rb"), *b = fopen(out, "wb");
++	char buf[8192];
++	size_t n;
++
++	if (!a || !b)
++	{
++		perror(a ? out : in);
++		return 1;
++	}
++	while ((n = fread(buf, 1, sizeof(buf), a)) > 0)
++		fwrite(buf, 1, n, b);
++	fclose(a);
++	return fclose(b) != 0;
++}
++
++int main(int argc, char **argv)
++{
++	const char *ext;
++
++	if (argc != 3 || !(ext = strrchr(argv[1], '.')))
++	{
++		fprintf(stderr, "usage: sndconv <in.ogg|in.rfx|in.wav> <out.wav>\n");
++		return 2;
++	}
++	if (!strcmp(ext, ".ogg"))
++		return from_ogg(argv[1], argv[2]);
++	if (!strcmp(ext, ".rfx"))
++		return from_rfx(argv[1], argv[2]);
++	if (!strcmp(ext, ".wav"))
++		return copy(argv[1], argv[2]);
++	fprintf(stderr, "%s: unknown kind of file\n", argv[1]);
++	return 2;
++}
+diff --git a/skinkmax/sys.c b/skinkmax/sys.c
+new file mode 100644
+index 0000000..24469c2
+--- /dev/null
++++ b/skinkmax/sys.c
+@@ -0,0 +1,433 @@
++/*
++ * xu4 on Skink Max: the system underneath its backends
++ * (src/screen_skinkmax.cpp). Omnispeak's Skink Max code (skinkmax-cports
++ * user/keen4), which is Cave Story's (user/cavestory), Rise of the
++ * Triad's (user/rott) and Duke Nukem 3D's, which began from czduke's
++ * czlayer.c:
++ *
++ *   console  : the one the game is started from, or, started from
++ *              elsewhere (an X terminal, SSH), the first free one, in
++ *              graphics mode, its modes put back as the game exits
++ *   keyboard : that console's, read raw (K_MEDIUMRAW)
++ *   mouse    : the first event device with X and Y movement and a left
++ *              button
++ *   time     : CLOCK_MONOTONIC
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#define _GNU_SOURCE
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "sys.h"
++
++/* ------------------------------------------------------------------ time */
++
++uint64_t SM_Micros(void)
++{
++	static uint64_t base;
++	struct timespec ts;
++	uint64_t t;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++	if (!base)
++		base = t;
++	return t - base;
++}
++
++void SM_Sleep(int ms)
++{
++	struct timespec ts;
++
++	if (ms <= 0)
++		return;
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
++	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++	{
++	}
++}
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;		/* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1; /* the console that was showing, if switched */
++static struct termios con_old_term;
++
++static void (*restore_hooks[4])(void);
++static int restore_hook_count;
++
++void SM_AtRestore(void (*fn)(void))
++{
++	if (restore_hook_count < 4)
++		restore_hooks[restore_hook_count++] = fn;
++}
++
++void SM_ConsoleRestore(void)
++{
++	int i;
++
++	for (i = 0; i < restore_hook_count; i++)
++		restore_hooks[i]();
++	restore_hook_count = 0;
++	if (con < 0)
++		return;
++	ioctl(con, KDSKBMODE, con_old_kbmode);
++	ioctl(con, KDSETMODE, KD_TEXT);
++	tcsetattr(con, TCSANOW, &con_old_term);
++	if (con_old_vt > 0)
++	{
++		ioctl(con, VT_ACTIVATE, con_old_vt);
++		ioctl(con, VT_WAITACTIVE, con_old_vt);
++	}
++	close(con);
++	con = -1;
++}
++
++static void fatal_signal(int sig)
++{
++	SM_ConsoleRestore();
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++
++/* Started from elsewhere, the game needs a virtual terminal as its
++ * controlling terminal: the kernel lets only that process, or root,
++ * switch to it and set its modes. So, before main, the game moves to a
++ * child in a session of its own, which opens the first free one; the
++ * process started waits for it, passes on the signals meant for it (the
++ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
++ * are found through /dev/tty0 as root, or else through the first one the
++ * user may open: their own console, or 7 to 63, which base-skinkmax gives
++ * the video group */
++static int vt_fd = -1, vt_num = -1, vt_errno;
++static pid_t vt_child;
++
++static void vt_pass_signal(int sig)
++{
++	if (vt_child > 0)
++		kill(vt_child, sig);
++}
++
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++	int mode;
++
++	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
++static int vt_free(void)
++{
++	char name[16];
++	int fd, n, vt = -1;
++
++	fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++	for (n = 1; fd < 0 && n < 64; n++)
++	{
++		snprintf(name, sizeof(name), "/dev/tty%d", n);
++		fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++	}
++	if (fd < 0)
++		return -1;
++	if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
++		vt = -1;
++	close(fd);
++	return vt;
++}
++
++__attribute__((constructor)) static void vt_detach(void)
++{
++	static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
++	char name[16];
++	int kbmode, status;
++	size_t i;
++	pid_t pid;
++
++	if (on_console(&kbmode))
++		return; /* on a console */
++	vt_num = vt_free();
++	if (vt_num < 1)
++	{
++		vt_errno = errno;
++		return;
++	}
++	pid = fork();
++	if (pid < 0)
++	{
++		vt_errno = errno;
++		return;
++	}
++	if (pid > 0)
++	{
++		vt_child = pid;
++		for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
++			signal(passed[i], vt_pass_signal);
++		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
++		{
++		}
++		if (WIFSIGNALED(status))
++		{
++			signal(WTERMSIG(status), SIG_DFL);
++			raise(WTERMSIG(status));
++		}
++		_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
++	}
++	setsid();
++	snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
++	vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
++	if (vt_fd < 0)
++		vt_errno = errno;
++}
++
++int SM_ConsoleOpen(void)
++{
++	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
++								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
++	struct termios t;
++	struct vt_stat vts;
++	struct stat st;
++	char name[16];
++	int vt = -1;
++	size_t i;
++
++	if (con >= 0)
++		return 0;
++
++	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
++	{
++		/* Started from a console: that one, already showing */
++		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++	}
++	else
++	{
++		/* Started from elsewhere: the virtual terminal vt_detach opened */
++		if (vt_fd < 0)
++		{
++			fprintf(stderr,
++					"xu4: not on a console, and no virtual terminal to "
++					"use: %s\n",
++					vt_errno ? strerror(vt_errno) : "none free");
++			return -1;
++		}
++		vt = vt_num;
++		snprintf(name, sizeof(name), "/dev/tty%d", vt);
++		con = vt_fd;
++		vt_fd = -1;
++		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
++			ioctl(con, VT_GETSTATE, &vts) != 0)
++		{
++			fprintf(stderr, "xu4: %s isn't a virtual terminal\n", name);
++			close(con);
++			con = -1;
++			return -1;
++		}
++		con_old_vt = vts.v_active;
++	}
++	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
++	{
++		fprintf(stderr, "xu4: %s: %s\n", name, strerror(errno));
++		if (con >= 0)
++			close(con);
++		con = -1;
++		return -1;
++	}
++	if (vt > 0 &&
++		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
++	{
++		fprintf(stderr, "xu4: can't switch to %s: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
++	{
++		fprintf(stderr, "xu4: can't put %s in graphics mode: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	/* No echo, signals or line buffering; reads that return at once
++	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++	 * shares); and the keyboard's keycodes, with presses and releases */
++	t = con_old_term;
++	cfmakeraw(&t);
++	t.c_cc[VMIN] = 0;
++	t.c_cc[VTIME] = 0;
++	tcsetattr(con, TCSAFLUSH, &t);
++	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
++	{
++		fprintf(stderr, "xu4: can't read %s's keyboard raw: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	atexit(SM_ConsoleRestore);
++	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
++		signal(fatal[i], fatal_signal);
++	return 0;
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++void SM_PollKeyboard(void (*key)(int code, int pressed))
++{
++	static unsigned char seq[3];
++	static int seq_len;
++	unsigned char buf[64];
++	ssize_t n, i;
++
++	if (con < 0)
++		return;
++	while ((n = read(con, buf, sizeof(buf))) > 0)
++	{
++		for (i = 0; i < n; i++)
++		{
++			if (seq_len > 0)
++			{
++				seq[seq_len++] = buf[i];
++				if (seq_len == 3)
++				{
++					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
++						!(seq[0] & 0x80));
++					seq_len = 0;
++				}
++			}
++			else if ((buf[i] & 0x7f) == 0)
++			{
++				seq[0] = buf[i];
++				seq_len = 1;
++			}
++			else
++			{
++				key(buf[i] & 0x7f, !(buf[i] & 0x80));
++			}
++		}
++	}
++}
++
++/* ---------------------------------------------------------- event devices */
++
++int SM_HasBit(const unsigned long *bits, int bit)
++{
++	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++/* The event devices in /dev/input order (event0, event1, ... event10) */
++int SM_EventPaths(char paths[][32], int max)
++{
++	int found = 0, i;
++
++	for (i = 0; i < 64 && found < max; i++)
++	{
++		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
++		if (access(paths[found], F_OK) == 0)
++			found++;
++	}
++	return found;
++}
++
++static int mouse_fd = -1;
++static unsigned mouse_buttons;
++
++int SM_MouseOpen(void)
++{
++	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++	char paths[64][32];
++	int n, i, fd;
++
++	if (mouse_fd >= 0)
++		return 0;
++	n = SM_EventPaths(paths, 64);
++	for (i = 0; i < n && mouse_fd < 0; i++)
++	{
++		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0)
++			continue;
++		memset(rel, 0, sizeof(rel));
++		memset(key, 0, sizeof(key));
++		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
++			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
++			SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
++			SM_HasBit(key, BTN_LEFT))
++		{
++			mouse_fd = fd;
++			printf("xu4: mouse on %s\n", paths[i]);
++		}
++		else
++		{
++			close(fd);
++		}
++	}
++	if (mouse_fd < 0)
++		printf("xu4: no mouse (none, or no access to /dev/input)\n");
++	return mouse_fd < 0 ? -1 : 0;
++}
++
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
++{
++	struct input_event ie[32];
++	ssize_t n, i;
++
++	*dx = *dy = *wheel = 0;
++	if (mouse_fd >= 0)
++	{
++		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
++		{
++			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
++			{
++				if (ie[i].type == EV_REL && ie[i].code == REL_X)
++					*dx += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
++					*dy += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
++					*wheel += ie[i].value;
++				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
++						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
++				{
++					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
++					if (ie[i].value)
++						mouse_buttons |= bit;
++					else
++						mouse_buttons &= ~bit;
++				}
++			}
++		}
++	}
++	*buttons = mouse_buttons;
++}
+diff --git a/skinkmax/sys.h b/skinkmax/sys.h
+new file mode 100644
+index 0000000..a866f29
+--- /dev/null
++++ b/skinkmax/sys.h
+@@ -0,0 +1,47 @@
++/*
++ * xu4 on Skink Max: the system underneath its backends. See
++ * sys.c.
++ */
++
++#ifndef SKINKMAX_SYS_H
++#define SKINKMAX_SYS_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Microseconds since the first call, CLOCK_MONOTONIC's */
++uint64_t SM_Micros(void);
++void SM_Sleep(int ms);
++
++/* The console the game runs on: graphics mode, its keyboard read raw.
++ * Opened once (later calls return at once), put back as the game exits
++ * or on a fatal signal. */
++int SM_ConsoleOpen(void);
++void SM_ConsoleRestore(void);
++/* fn called as the console is put back: at exit, or on a fatal signal,
++ * where it mustn't wait on a lock */
++void SM_AtRestore(void (*fn)(void));
++
++/* Keys since the last call, as Linux keycodes, each pressed or
++ * released; a held key's repeats come as presses */
++void SM_PollKeyboard(void (*key)(int code, int pressed));
++
++/* The first event device with X and Y movement and a left button */
++int SM_MouseOpen(void);
++/* Movement since the last call, the buttons held (bit 0 left, 1 right,
++ * 2 middle), and the wheel's clicks (up positive) */
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
++
++/* The event devices, /dev/input/event0 up, in number order */
++int SM_EventPaths(char paths[][32], int max);
++/* Whether bit is set in an EVIOCGBIT bitmap */
++int SM_HasBit(const unsigned long *bits, int bit);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/gpu_skinkmax.cpp b/src/gpu_skinkmax.cpp
+new file mode 100644
+index 0000000..3fbdc88
+--- /dev/null
++++ b/src/gpu_skinkmax.cpp
+@@ -0,0 +1,730 @@
++/*
++  xu4 on Skink Max: gpu.h's renderer drawn by the CPU into the
++  framebuffer (skinkmax/fb.c), in place of gpu_opengl.cpp. Skink Max has
++  no GPU: the 320x200 screen image is shown as it is, one pixel for one,
++  and the GUI's triangle lists (the game browser, a module's borders) are
++  drawn as gpu_opengl.cpp's shaders draw them (msdf.glsl): solid colors
++  and gui.png's images blended, text from cfont.png's signed distance
++  field. A frame is drawn and shown only when it differs from the last
++  one. The work buffers and quads are gpu_opengl.cpp's code.
++
++  This file is part of XU4.
++
++  XU4 is free software: you can redistribute it and/or modify
++  it under the terms of the GNU General Public License as published by
++  the Free Software Foundation, either version 2 of the License, or
++  (at your option) any later version.
++
++  XU4 is distributed in the hope that it will be useful,
++  but WITHOUT ANY WARRANTY; without even the implied warranty of
++  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++  GNU General Public License for more details.
++
++  You should have received a copy of the GNU General Public License
++  along with XU4.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#include <assert.h>
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++#include "support/image32.h"
++#include "config.h"
++#include "gpu.h"
++#include "gpu_skinkmax.h"
++#include "image.h"
++#include "u4file.h"
++#include "xu4.h"
++
++#include "../skinkmax/fb.h"
++
++/*
++ * \param regionSizes   Number of float values in each region.
++ */
++WorkBuffer* gpu_allocWorkBuffer(const int* regionSizes, int regionCount)
++{
++    WorkBuffer* work;
++    size_t stSize = sizeof(WorkBuffer) +
++                    sizeof(WorkRegion) * (regionCount - 2);
++    size_t totalAttr;
++    int i;
++
++    assert(regionCount >= 2);
++    for (totalAttr = 0, i = 0; i < regionCount; ++i)
++        totalAttr += regionSizes[i];
++
++    work = (WorkBuffer*) malloc(stSize + sizeof(float) * totalAttr);
++    if (work) {
++        WorkRegion* reg = work->region;
++
++        work->attr = (float*) ((uint8_t*) work + stSize);
++        work->dirty = 0;
++        work->regionCount = regionCount;
++        for (totalAttr = 0, i = 0; i < regionCount; ++i) {
++            reg->start = totalAttr;
++            reg->avail = regionSizes[i];
++            totalAttr += regionSizes[i];
++            reg->used = 0;
++            ++reg;
++        }
++    }
++    return work;
++}
++
++void gpu_freeWorkBuffer(WorkBuffer* work)
++{
++    free(work);
++}
++
++float* gpu_beginRegion(WorkBuffer* work, int regionN)
++{
++    WorkRegion* reg = work->region + regionN;
++    reg->used = 0;
++    return work->attr + reg->start;
++}
++
++void gpu_endRegion(WorkBuffer* work, int regionN, float* attr)
++{
++    WorkRegion* reg = work->region + regionN;
++    reg->used = (attr - work->attr) - reg->start;
++    if (reg->used)
++        work->dirty |= 1 << regionN;
++}
++
++//----------------------------------------------------------------------------
++
++/*
++ * \param drawRect  Four values of (x, y, width, height).
++ */
++float* gpu_emitQuadPq(float* attr, const float* drawRect, const float* uvRect,
++                      float texP, float texQ)
++{
++    float w = drawRect[2];
++    float h = drawRect[3];
++    int i;
++
++#define EMIT_POS(x,y) \
++    *attr++ = x; \
++    *attr++ = y; \
++    *attr++ = 0.0f
++
++#define EMIT_UV(u,v) \
++    *attr++ = u; \
++    *attr++ = v; \
++    *attr++ = texP; \
++    *attr++ = texQ
++
++    // First vertex, lower-left corner
++    EMIT_POS(drawRect[0], drawRect[1]);
++    EMIT_UV(uvRect[0], uvRect[3]);
++
++    // Lower-right corner
++    EMIT_POS(drawRect[0] + w, drawRect[1]);
++    EMIT_UV(uvRect[2], uvRect[3]);
++
++    // Top-right corner
++    for (i = 0; i < 2; ++i) {
++        EMIT_POS(drawRect[0] + w, drawRect[1] + h);
++        EMIT_UV(uvRect[2], uvRect[1]);
++    }
++
++    // Top-left corner
++    EMIT_POS(drawRect[0], drawRect[1] + h);
++    EMIT_UV(uvRect[0], uvRect[1]);
++
++    // Repeat first vertex
++    EMIT_POS(drawRect[0], drawRect[1]);
++    EMIT_UV(uvRect[0], uvRect[3]);
++
++    return attr;
++}
++
++float* gpu_emitQuad(float* attr, const float* drawRect, const float* uvRect)
++{
++    return gpu_emitQuadPq(attr, drawRect, uvRect, 0.0f, 0.0f);
++}
++
++
++#define SG  ((SoftGpu*) res)
++#define TEX_SCREEN  1
++#define WIDGET_NONE -999.0f
++
++static SoftGpu* softGpu;
++
++extern Image* loadImage_png(U4FILE *file);
++
++/*
++ * Load a texture from the module files, as gpu_opengl.cpp's loadTexture.
++ */
++static int loadTexture(SoftTexture* tex, const char* file)
++{
++    const CDIEntry* ent = xu4.config->fileEntry(file);
++    if (ent) {
++        U4FILE* uf = u4fopen_stdio(xu4.config->modulePath(ent));
++        if (uf) {
++            u4fseek(uf, ent->offset, SEEK_SET);
++            Image* img = loadImage_png(uf);
++            u4fclose(uf);
++            if (img) {
++                size_t size = sizeof(uint32_t) * img->w * img->h;
++                tex->pixels = (uint32_t*) malloc(size);
++                if (tex->pixels) {
++                    memcpy(tex->pixels, img->pixels, size);
++                    tex->w = img->w;
++                    tex->h = img->h;
++                }
++                delete img;
++                return tex->pixels != NULL;
++            }
++        }
++    }
++    return 0;
++}
++
++const char* gpu_init(void* res, int w, int h, int scale, int filter)
++{
++    SoftGpu* sg = SG;
++    (void) scale;
++    (void) filter;
++
++    memset(sg, 0, sizeof(SoftGpu));
++    softGpu = sg;
++    sg->width  = w;
++    sg->height = h;
++    image32_allocPixels(&sg->screen, w, h);
++    memset(sg->screen.pixels, 0, sizeof(uint32_t) * w * h);
++    sg->overlay = (uint32_t*) malloc(sizeof(uint32_t) * w * h);
++    if (! sg->overlay)
++        return "overlay";
++    sg->screenDirty = 1;
++    sg->widgetFx = WIDGET_NONE;
++
++    if (! loadTexture(&sg->font, "cfont.png"))
++        return "cfont.png";
++    if (! loadTexture(&sg->gui, "gui.png"))
++        return "gui.png";
++    return NULL;
++}
++
++void gpu_free(void* res)
++{
++    SoftGpu* sg = SG;
++    int i;
++
++    image32_freePixels(&sg->screen);
++    for (i = 0; i < SOFT_DLIST_COUNT; ++i)
++        free(sg->dl[i].attr);
++    free(sg->overlay);
++    free(sg->font.pixels);
++    free(sg->gui.pixels);
++    memset(sg, 0, sizeof(SoftGpu));
++    softGpu = NULL;
++}
++
++void gpu_viewport(int x, int y, int w, int h)
++{
++    (void) x;
++    (void) y;
++    (void) w;
++    (void) h;
++}
++
++/*
++ * Only the screen texture is made; the GUI's are loaded by gpu_init.
++ */
++uint32_t gpu_makeTexture(const Image32* img)
++{
++    (void) img;
++    return 0;
++}
++
++void gpu_blitTexture(uint32_t tex, int x, int y, const Image32* img)
++{
++    SoftGpu* sg = softGpu;
++    if (tex == TEX_SCREEN && sg) {
++        image32_blit(&sg->screen, x, y, img, 0);
++        sg->screenDirty = 1;
++    }
++}
++
++void gpu_freeTexture(uint32_t tex)
++{
++    (void) tex;
++}
++
++uint32_t gpu_screenTexture(void* res)
++{
++    (void) res;
++    return TEX_SCREEN;
++}
++
++/*
++ * The screen is drawn by gpu_present, under the frame's draw lists.
++ */
++void gpu_drawTextureScaled(void* res, uint32_t tex)
++{
++    (void) res;
++    (void) tex;
++}
++
++void gpu_clear(void* res, const float* color)
++{
++    (void) color;
++    SG->screenDirty = 1;
++}
++
++void gpu_invertColors(void* res)
++{
++    (void) res;
++}
++
++void gpu_setScissor(int* box)
++{
++    SoftGpu* sg = softGpu;
++    if (! sg)
++        return;
++    sg->scissor = box ? 1 : 0;
++    if (box)
++        memcpy(sg->box, box, sizeof(sg->box));
++}
++
++void gpu_setTilesTexture(void* res, uint32_t tex, uint32_t mat, float vDim)
++{
++    (void) res;
++    (void) tex;
++    (void) mat;
++    (void) vDim;
++}
++
++//----------------------------------------------------------------------------
++// Draw lists.
++
++static SoftDrawList* drawList(SoftGpu* sg, int list, int floats)
++{
++    SoftDrawList* dl = sg->dl + list;
++    if (floats < SOFT_DLIST_FLOATS)
++        floats = SOFT_DLIST_FLOATS;
++    if (dl->avail < floats) {
++        float* attr = (float*) realloc(dl->attr, sizeof(float) * floats);
++        if (! attr)
++            return NULL;
++        dl->attr  = attr;
++        dl->avail = floats;
++    }
++    return dl;
++}
++
++/*
++ * Copy the used regions of a work buffer to the list, as gpu_opengl.cpp
++ * transfers them to its vertex buffer: at the same offsets.
++ */
++void gpu_updateWorkBuffer(void* res, int list, WorkBuffer* work)
++{
++    SoftGpu* sg = SG;
++    SoftDrawList* dl;
++    WorkRegion* reg;
++    uint32_t mod;
++    int end = 0;
++
++    for (reg = work->region, mod = work->dirty; mod; ++reg, mod >>= 1) {
++        if ((mod & 1) && (int) (reg->start + reg->used) > end)
++            end = reg->start + reg->used;
++    }
++    dl = drawList(sg, list, end);
++    if (dl) {
++        for (reg = work->region, mod = work->dirty; mod; ++reg, mod >>= 1) {
++            if (mod & 1)
++                memcpy(dl->attr + reg->start, work->attr + reg->start,
++                       sizeof(float) * reg->used);
++        }
++        ++dl->gen;
++    }
++    work->dirty = 0;
++}
++
++float* gpu_beginTris(void* res, int list)
++{
++    SoftDrawList* dl = drawList(SG, list, 0);
++    return dl ? dl->attr : NULL;
++}
++
++void gpu_endTris(void* res, int list, float* attr)
++{
++    SoftDrawList* dl = SG->dl + list;
++    dl->count = attr - dl->attr;
++    ++dl->gen;
++    assert(dl->count <= dl->avail);
++}
++
++void gpu_clearTris(void* res, int list)
++{
++    SoftDrawList* dl = SG->dl + list;
++    dl->count = 0;
++    ++dl->gen;
++}
++
++static void addCmd(SoftGpu* sg, int list, int start, int count)
++{
++    SoftCmd* cmd;
++
++    if (count <= 0 || sg->cmdCount == SOFT_CMD_MAX)
++        return;
++    cmd = sg->cmd + sg->cmdCount++;
++    memset(cmd, 0, sizeof(SoftCmd));
++    cmd->list      = list;
++    cmd->start     = start;
++    cmd->count     = count;
++    cmd->origin[0] = sg->origin[0];
++    cmd->origin[1] = sg->origin[1];
++    cmd->widgetFx  = sg->widgetFx;
++    cmd->mode      = sg->mode;
++    cmd->scissor   = sg->scissor;
++    if (sg->scissor)
++        memcpy(cmd->box, sg->box, sizeof(cmd->box));
++}
++
++void gpu_drawTris(void* res, int list)
++{
++    SoftGpu* sg = SG;
++    addCmd(sg, list, 0, sg->dl[list].count);
++}
++
++void gpu_drawTrisRegion(void* res, int list, const WorkRegion* reg)
++{
++    addCmd(SG, list, reg->start, reg->used);
++}
++
++void gpu_enableGui(void* res, int wid, int mode)
++{
++    SoftGpu* sg = SG;
++    sg->widgetFx = (wid < 0) ? WIDGET_NONE : -1.0f - wid;
++    sg->mode = mode;
++}
++
++void gpu_drawGui(void* res, int list, int wid, int mode)
++{
++    gpu_enableGui(res, wid, mode);
++    gpu_drawTris(res, list);
++}
++
++void gpu_guiClutUV(void* res, float* uv, float colorIndex)
++{
++    SoftGpu* sg = SG;
++    uv[0] = uv[2] = (colorIndex + 0.5f) / (float) sg->gui.w;
++    uv[1] = uv[3] = 0.5f / (float) sg->gui.h;
++}
++
++void gpu_guiSetOrigin(void* res, float x, float y)
++{
++    SoftGpu* sg = SG;
++    sg->origin[0] = x;
++    sg->origin[1] = y;
++}
++
++//----------------------------------------------------------------------------
++// The rasteriser.
++
++struct Rgba {
++    float r, g, b, a;
++};
++
++static inline int wrapCoord(int i, int n)
++{
++    i %= n;
++    return (i < 0) ? i + n : i;
++}
++
++static inline Rgba texel(const SoftTexture* tex, int x, int y)
++{
++    uint32_t p = tex->pixels[y * tex->w + x];
++    Rgba c;
++    c.r = (float) (p & 0xff);
++    c.g = (float) ((p >> 8) & 0xff);
++    c.b = (float) ((p >> 16) & 0xff);
++    c.a = (float) (p >> 24);
++    return c;
++}
++
++/*
++ * GL_LINEAR sampling with GL_REPEAT, as the GL textures are defined.
++ * Channels are 0 to 255.
++ */
++static Rgba sampleLinear(const SoftTexture* tex, float s, float t)
++{
++    float fx = s * tex->w - 0.5f;
++    float fy = t * tex->h - 0.5f;
++    float x0f = floorf(fx);
++    float y0f = floorf(fy);
++    float ax = fx - x0f;
++    float ay = fy - y0f;
++    int x0 = wrapCoord((int) x0f, tex->w);
++    int y0 = wrapCoord((int) y0f, tex->h);
++    int x1 = (x0 + 1 == tex->w) ? 0 : x0 + 1;
++    int y1 = (y0 + 1 == tex->h) ? 0 : y0 + 1;
++    Rgba c00 = texel(tex, x0, y0);
++    Rgba c10 = texel(tex, x1, y0);
++    Rgba c01 = texel(tex, x0, y1);
++    Rgba c11 = texel(tex, x1, y1);
++    Rgba c;
++
++#define LERP2(ch) \
++    c.ch = (c00.ch + (c10.ch - c00.ch) * ax) * (1.0f - ay) + \
++           (c01.ch + (c11.ch - c01.ch) * ax) * ay
++    LERP2(r);
++    LERP2(g);
++    LERP2(b);
++    LERP2(a);
++#undef LERP2
++    return c;
++}
++
++/*
++ * Blend a color into an overlay pixel, as glBlendFunc(GL_SRC_ALPHA,
++ * GL_ONE_MINUS_SRC_ALPHA) blends it into the pixel under it. The blends
++ * of a frame's draws make each pixel C + K * screen: the overlay keeps C
++ * in its RGB bytes and K in its top byte, so the screen under it can
++ * change without the draws being made again. Channels and alpha are 0 to
++ * 255.
++ */
++static inline void blendPixel(uint32_t* dst, float r, float g, float b,
++                              float a)
++{
++    uint32_t d = *dst;
++    if (a <= 0.0f)
++        return;
++    if (a >= 255.0f) {
++        *dst = ((uint32_t) (r + 0.5f) << 16) | ((uint32_t) (g + 0.5f) << 8) |
++               (uint32_t) (b + 0.5f);
++        return;
++    }
++    float k = a * (1.0f / 255.0f);
++    float dr = (float) ((d >> 16) & 0xff);
++    float dg = (float) ((d >> 8) & 0xff);
++    float db = (float) (d & 0xff);
++    float dk = (float) (d >> 24);
++    dr += (r - dr) * k;
++    dg += (g - dg) * k;
++    db += (b - db) * k;
++    dk -= dk * k;
++    *dst = ((uint32_t) (dk + 0.5f) << 24) |
++           ((uint32_t) (dr + 0.5f) << 16) | ((uint32_t) (dg + 0.5f) << 8) |
++           (uint32_t) (db + 0.5f);
++}
++
++static inline float median3(float r, float g, float b)
++{
++    return fmaxf(fminf(r, g), fminf(fmaxf(r, g), b));
++}
++
++/*
++ * Draw a quad of gpu_emitQuadPq's or txf_genText's six vertices: two
++ * triangles making an axis-aligned rectangle, vertex 0 and vertex 2 its
++ * opposite corners, s following x and t following y.
++ */
++static void drawQuad(SoftGpu* sg, const SoftCmd* cmd, const float* v,
++                     uint32_t* frame, int clip[4])
++{
++    const float* v2 = v + 2 * 7;
++    float x0 = v[0] + cmd->origin[0];
++    float y0 = v[1] + cmd->origin[1];
++    float x2 = v2[0] + cmd->origin[0];
++    float y2 = v2[1] + cmd->origin[1];
++    float s0 = v[3], t0 = v[4];
++    float s2 = v2[3], t2 = v2[4];
++    float p = v[5];
++    float q = v[6];
++    float xmin = fminf(x0, x2), xmax = fmaxf(x0, x2);
++    float ymin = fminf(y0, y2), ymax = fmaxf(y0, y2);
++    int px0, px1, py0, py1, x, y;
++    float ds, dt;
++
++    if (xmax <= xmin || ymax <= ymin)
++        return;
++
++    // Pixels whose centers are inside, in GL's window coordinates (y up).
++    px0 = (int) ceilf(xmin - 0.5f);
++    px1 = (int) ceilf(xmax - 0.5f);
++    py0 = (int) ceilf(ymin - 0.5f);
++    py1 = (int) ceilf(ymax - 0.5f);
++    if (px0 < clip[0]) px0 = clip[0];
++    if (py0 < clip[1]) py0 = clip[1];
++    if (px1 > clip[2]) px1 = clip[2];
++    if (py1 > clip[3]) py1 = clip[3];
++    if (px0 >= px1 || py0 >= py1)
++        return;
++
++    ds = (s2 - s0) / (x2 - x0);
++    dt = (t2 - t0) / (y2 - y0);
++
++    if (p < 0.001f) {
++        // Solid color, or an image of gui.png's.
++        int pressed = (p == cmd->widgetFx && cmd->mode > 0);
++        int flat = (s0 == s2 && t0 == t2);
++        Rgba c;
++        if (flat)
++            c = sampleLinear(&sg->gui, s0, t0);
++        for (y = py0; y < py1; ++y) {
++            uint32_t* row = frame + (sg->height - 1 - y) * sg->width;
++            float t = t0 + ((float) y + 0.5f - y0) * dt;
++            for (x = px0; x < px1; ++x) {
++                if (! flat)
++                    c = sampleLinear(&sg->gui, s0 + ((float) x + 0.5f - x0) * ds,
++                                     t);
++                if (pressed)
++                    blendPixel(row + x, c.r * 0.8f, c.g * 0.8f, c.b * 0.8f,
++                               c.a);
++                else
++                    blendPixel(row + x, c.r, c.g, c.b, c.a);
++            }
++        }
++    } else {
++        // A glyph: p is its screen pixel range, q its color index.
++        Rgba fg;
++        if (q > 0.0f)
++            fg = texel(&sg->gui, (int) q, 0);
++        else
++            fg.r = fg.g = fg.b = fg.a = 255.0f;
++        for (y = py0; y < py1; ++y) {
++            uint32_t* row = frame + (sg->height - 1 - y) * sg->width;
++            float t = t0 + ((float) y + 0.5f - y0) * dt;
++            for (x = px0; x < px1; ++x) {
++                Rgba msd = sampleLinear(&sg->font,
++                                    s0 + ((float) x + 0.5f - x0) * ds, t);
++                float sd = median3(msd.r, msd.g, msd.b) * (1.0f / 255.0f);
++                float opacity = p * (sd - 0.5f) + 0.5f;
++                if (opacity <= 0.0f)
++                    continue;
++                if (opacity > 1.0f)
++                    opacity = 1.0f;
++                blendPixel(row + x, fg.r, fg.g, fg.b, opacity * 255.0f);
++            }
++        }
++    }
++}
++
++static void drawCmd(SoftGpu* sg, const SoftCmd* cmd, uint32_t* frame)
++{
++    const SoftDrawList* dl = sg->dl + cmd->list;
++    const float* v;
++    const float* end;
++    int clip[4];
++
++    clip[0] = 0;
++    clip[1] = 0;
++    clip[2] = sg->width;
++    clip[3] = sg->height;
++    if (cmd->scissor) {
++        if (cmd->box[0] > clip[0]) clip[0] = cmd->box[0];
++        if (cmd->box[1] > clip[1]) clip[1] = cmd->box[1];
++        if (cmd->box[0] + cmd->box[2] < clip[2])
++            clip[2] = cmd->box[0] + cmd->box[2];
++        if (cmd->box[1] + cmd->box[3] < clip[3])
++            clip[3] = cmd->box[1] + cmd->box[3];
++    }
++    if (! dl->attr || cmd->start + cmd->count > dl->avail)
++        return;
++    v = dl->attr + cmd->start;
++    end = v + cmd->count;
++    for (; v + 6 * 7 <= end; v += 6 * 7)
++        drawQuad(sg, cmd, v, frame, clip);
++}
++
++/*
++ * A signature of the frame's draws: the same draws of the same lists
++ * draw the same pixels.
++ */
++static uint32_t frameSignature(const SoftGpu* sg)
++{
++    uint32_t h = 2166136261u;
++    const uint8_t* it;
++    const uint8_t* end;
++    int i;
++
++#define HASH(ptr, len) \
++    for (it = (const uint8_t*) (ptr), end = it + (len); it != end; ++it) \
++        h = (h ^ *it) * 16777619u
++
++    HASH(&sg->cmdCount, sizeof(int));
++    for (i = 0; i < sg->cmdCount; ++i) {
++        const SoftCmd* cmd = sg->cmd + i;
++        HASH(cmd, sizeof(SoftCmd));
++        HASH(&sg->dl[cmd->list].gen, sizeof(uint32_t));
++    }
++#undef HASH
++    return h;
++}
++
++/*
++ * Show the frame: the screen with the frame's draws over it, drawn into
++ * the page not shown, if anything differs from the frame last shown. The
++ * draws are made into the overlay only when they differ from the last.
++ */
++void gpu_present(void* res)
++{
++    SoftGpu* sg = SG;
++    uint32_t sig = frameSignature(sg);
++    uint32_t* frame;
++    const uint32_t* src;
++    const uint32_t* ov;
++    int pitch, x, y, i;
++    int newDraws = (sig != sg->shownSig);
++
++    if (! sg->screenDirty && ! newDraws) {
++        sg->cmdCount = 0;
++        return;
++    }
++    frame = SM_FbBackPage(&pitch);
++    if (! frame) {
++        sg->cmdCount = 0;
++        return;
++    }
++
++    if (newDraws) {
++        size_t n = (size_t) sg->width * sg->height;
++        uint32_t* it = sg->overlay;
++        for (size_t j = 0; j < n; ++j)
++            it[j] = 0xff000000;     // C 0, K 1: the screen as it is.
++        for (i = 0; i < sg->cmdCount; ++i)
++            drawCmd(sg, sg->cmd + i, sg->overlay);
++        sg->overlayUsed = (sg->cmdCount > 0);
++    }
++
++    // The screen image is RGBA in memory (R the low byte of a 32-bit
++    // word); the framebuffer's XRGB8888 has R in bits 23-16.
++    src = sg->screen.pixels;
++    ov = sg->overlay;
++    for (y = 0; y < sg->height; ++y) {
++        uint32_t* row = frame + (size_t) y * pitch;
++        if (! sg->overlayUsed) {
++            for (x = 0; x < sg->width; ++x) {
++                uint32_t p = src[x];
++                row[x] = ((p & 0xff) << 16) | (p & 0xff00) |
++                         ((p >> 16) & 0xff);
++            }
++        } else {
++            for (x = 0; x < sg->width; ++x) {
++                uint32_t o = ov[x];
++                uint32_t k = o >> 24;
++                if (k == 0) {
++                    row[x] = o;
++                    continue;
++                }
++                uint32_t p = src[x];
++                uint32_t r = (p & 0xff) * k / 255 + ((o >> 16) & 0xff);
++                uint32_t g = ((p >> 8) & 0xff) * k / 255 + ((o >> 8) & 0xff);
++                uint32_t b = ((p >> 16) & 0xff) * k / 255 + (o & 0xff);
++                if (r > 255) r = 255;
++                if (g > 255) g = 255;
++                if (b > 255) b = 255;
++                row[x] = (r << 16) | (g << 8) | b;
++            }
++            ov += sg->width;
++        }
++        src += sg->width;
++    }
++
++    SM_FbFlip();
++    sg->screenDirty = 0;
++    sg->shownSig = sig;
++    sg->cmdCount = 0;
++}
+diff --git a/src/gpu_skinkmax.h b/src/gpu_skinkmax.h
+new file mode 100644
+index 0000000..b266865
+--- /dev/null
++++ b/src/gpu_skinkmax.h
+@@ -0,0 +1,62 @@
++/*
++  xu4 on Skink Max: the CPU renderer's state. See gpu_skinkmax.cpp.
++*/
++
++#ifndef GPU_SKINKMAX_H
++#define GPU_SKINKMAX_H
++
++#include <stdint.h>
++#include "support/image32.h"
++
++#define SOFT_DLIST_COUNT    4
++#define SOFT_DLIST_FLOATS   (7 * 6 * 2048)
++#define SOFT_CMD_MAX        32
++
++struct SoftDrawList {
++    float*   attr;
++    int      count;     // Number of floats.
++    int      avail;
++    uint32_t gen;       // Changed whenever attr's contents change.
++};
++
++// A texture the GUI draws from, RGBA as the module's PNG has it.
++struct SoftTexture {
++    uint32_t* pixels;
++    int       w, h;
++};
++
++// One draw of a list's triangles, kept until the frame is shown.
++struct SoftCmd {
++    int      list;
++    int      start, count;  // In floats.
++    float    origin[2];
++    float    widgetFx;      // The pressed widget's shader id, -999 if none.
++    int      mode;
++    int      scissor;
++    int      box[4];
++};
++
++struct SoftGpu {
++    Image32   screen;       // The screen texture, RGBA.
++    int       width, height;
++    int       screenDirty;
++    SoftDrawList dl[SOFT_DLIST_COUNT];
++    SoftTexture font;       // cfont.png, the MSDF glyphs.
++    SoftTexture gui;        // gui.png: the color table row, widget images.
++    uint32_t* overlay;      // The draws, as blendPixel keeps them.
++    int       overlayUsed;
++    // The state the next draw takes.
++    float     origin[2];
++    float     widgetFx;
++    int       mode;
++    int       scissor;
++    int       box[4];
++    // This frame's draws, and the signature of the frame last shown.
++    SoftCmd   cmd[SOFT_CMD_MAX];
++    int       cmdCount;
++    uint32_t  shownSig;
++};
++
++void gpu_present(void* res);
++
++#endif
+diff --git a/src/screen_skinkmax.cpp b/src/screen_skinkmax.cpp
+new file mode 100644
+index 0000000..cfc0536
+--- /dev/null
++++ b/src/screen_skinkmax.cpp
+@@ -0,0 +1,374 @@
++/*
++ * screen_skinkmax.cpp
++ *
++ * xu4 on Skink Max: the screen and input, in place of screen_glv.cpp.
++ * The 320x200 screen in the framebuffer's 320x200 mode, doubled by the
++ * hardware (skinkmax/fb.c, drawn by gpu_skinkmax.cpp); the keyboard of the
++ * virtual terminal the game runs on, read raw (skinkmax/sys.c) and turned
++ * into xu4's keys as a US keyboard types them; and pads from their event
++ * devices: the D-pad and left stick as the arrow keys, A Enter, B Escape,
++ * X Space.
++ *
++ * This file is part of XU4.
++ *
++ * XU4 is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 2 of the License, or
++ * (at your option) any later version.
++ */
++
++#include <fcntl.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/input.h>
++
++#include "config.h"
++#include "context.h"
++#include "error.h"
++#include "event.h"
++#include "gpu_skinkmax.h"
++#include "gpu.h"
++#include "settings.h"
++#include "screen.h"
++#include "u4.h"
++#include "xu4.h"
++
++#include "../skinkmax/fb.h"
++#include "../skinkmax/sys.h"
++
++#define PAD_LIMIT   4
++#define PAD_REPEAT_DELAY    400     // msec
++#define PAD_REPEAT_INTERVAL 150
++
++struct Pad {
++    int fd;
++    struct input_absinfo x, y;
++    int dirHeld;                    // U4 key of the direction held, or 0.
++    uint32_t repeatAt;
++};
++
++struct ScreenSkinkMax {
++    Controller* waitCon;
++    updateScreenCallback update;
++    SoftGpu gpu;
++    int shift, ctrl, alt;
++    Pad pad[PAD_LIMIT];
++    int padCount;
++};
++
++#define SA  ((ScreenSkinkMax*) xu4.screenSys)
++
++extern uint32_t getTicks();
++extern void msecSleep(uint32_t);
++extern void soundTick();
++
++//----------------------------------------------------------------------------
++// The keyboard: Linux keycodes as a US keyboard types them.
++
++static const char keyPlain[KEY_SLASH + 1] = {
++    0, 27, '1','2','3','4','5','6','7','8','9','0','-','=', 8, 9,
++    'q','w','e','r','t','y','u','i','o','p','[',']', 13, 0, 'a','s',
++    'd','f','g','h','j','k','l',';','\'','`', 0,'\\','z','x','c','v',
++    'b','n','m',',','.','/'
++};
++
++static const char keyShifted[KEY_SLASH + 1] = {
++    0, 27, '!','@','#','$','%','^','&','*','(',')','_','+', 8, 9,
++    'Q','W','E','R','T','Y','U','I','O','P','{','}', 13, 0, 'A','S',
++    'D','F','G','H','J','K','L',':','"','~', 0,'|','Z','X','C','V',
++    'B','N','M','<','>','?'
++};
++
++static void deliverKey(int key)
++{
++    ScreenSkinkMax* sa = SA;
++    Controller* controller = sa->waitCon;
++    if (! controller)
++        controller = xu4.eventHandler->getController();
++    if (xu4.verbose)
++        printf("key event: translated = %d\n", key);
++    if (controller->notifyKeyPressed(key) && sa->update)
++        (*sa->update)();
++}
++
++static void keyEvent(int code, int pressed)
++{
++    ScreenSkinkMax* sa = SA;
++    int key;
++
++    switch (code) {
++        case KEY_LEFTSHIFT:
++        case KEY_RIGHTSHIFT:
++            sa->shift = pressed;
++            return;
++        case KEY_LEFTCTRL:
++        case KEY_RIGHTCTRL:
++            sa->ctrl = pressed;
++            return;
++        case KEY_LEFTALT:
++        case KEY_RIGHTALT:
++            sa->alt = pressed;
++            return;
++    }
++    if (! pressed)
++        return;
++
++    switch (code) {
++        case KEY_UP:        key = U4_UP;            break;
++        case KEY_DOWN:      key = U4_DOWN;          break;
++        case KEY_LEFT:      key = U4_LEFT;          break;
++        case KEY_RIGHT:     key = U4_RIGHT;         break;
++        case KEY_BACKSPACE:
++        case KEY_DELETE:    key = U4_BACKSPACE;     break;
++        case KEY_PAUSE:     key = U4_PAUSE;         break;
++        case KEY_KPENTER:   key = U4_KEYPAD_ENTER;  break;
++        case KEY_SPACE:     key = U4_SPACE;         break;
++        default:
++            if (code >= KEY_F1 && code <= KEY_F10)
++                key = U4_FKEY + (code - KEY_F1);
++            else if (code == KEY_F11 || code == KEY_F12)
++                key = U4_FKEY + 10 + (code - KEY_F11);
++            else if (code <= KEY_SLASH) {
++                key = (sa->shift ? keyShifted : keyPlain)[code];
++                if (! key)
++                    return;
++                // Ctrl with a letter: its control character, as X gives.
++                if (sa->ctrl && key >= 'a' && key <= 'z')
++                    key -= 'a' - 1;
++                else if (sa->ctrl && key >= 'A' && key <= 'Z')
++                    key -= 'A' - 1;
++            } else
++                return;
++
++            if (sa->alt)
++                key += U4_ALT;
++            break;
++    }
++    deliverKey(key);
++}
++
++//----------------------------------------------------------------------------
++// Pads.
++
++#define BITS(n)  (((n) + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long)))
++
++static int isPad(int fd)
++{
++    unsigned long abs[BITS(ABS_MAX)] = {0}, key[BITS(KEY_MAX)] = {0};
++
++    if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs) < 0 ||
++        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0 ||
++        ! SM_HasBit(abs, ABS_X) || ! SM_HasBit(abs, ABS_Y))
++        return 0;
++    for (int code = BTN_JOYSTICK; code < BTN_DIGI; code++)
++        if (SM_HasBit(key, code))
++            return 1;
++    return 0;
++}
++
++static void padsOpen(ScreenSkinkMax* sa)
++{
++    char paths[32][32];
++    int n = SM_EventPaths(paths, 32);
++
++    for (int i = 0; i < n && sa->padCount < PAD_LIMIT; i++) {
++        int fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        if (! isPad(fd)) {
++            close(fd);
++            continue;
++        }
++        Pad* p = sa->pad + sa->padCount++;
++        memset(p, 0, sizeof(*p));
++        p->fd = fd;
++        ioctl(fd, EVIOCGABS(ABS_X), &p->x);
++        ioctl(fd, EVIOCGABS(ABS_Y), &p->y);
++    }
++}
++
++// -1, 0 or 1: the axis past a third of its travel from the middle.
++static int axisDir(const struct input_absinfo* a, int v)
++{
++    int mid = (a->minimum + a->maximum) / 2;
++    int third = (a->maximum - a->minimum) / 6;
++    if (v < mid - third)
++        return -1;
++    if (v > mid + third)
++        return 1;
++    return 0;
++}
++
++static void padDirection(Pad* p, int key)
++{
++    if (key == p->dirHeld)
++        return;
++    p->dirHeld = key;
++    if (key) {
++        p->repeatAt = getTicks() + PAD_REPEAT_DELAY;
++        deliverKey(key);
++    }
++}
++
++static void padsRead(ScreenSkinkMax* sa)
++{
++    struct input_event ev[32];
++    ssize_t n;
++
++    for (int i = 0; i < sa->padCount; i++) {
++        Pad* p = sa->pad + i;
++        while ((n = read(p->fd, ev, sizeof(ev))) > 0) {
++            for (ssize_t j = 0; j < n / (ssize_t) sizeof(ev[0]); j++) {
++                const struct input_event* e = ev + j;
++                if (e->type == EV_ABS) {
++                    int d;
++                    switch (e->code) {
++                        case ABS_X:
++                            d = axisDir(&p->x, e->value);
++                            goto horiz;
++                        case ABS_HAT0X:
++                            d = e->value;
++                        horiz:
++                            padDirection(p, d < 0 ? U4_LEFT :
++                                            d > 0 ? U4_RIGHT :
++                                            (p->dirHeld == U4_LEFT ||
++                                             p->dirHeld == U4_RIGHT) ? 0 :
++                                            p->dirHeld);
++                            break;
++                        case ABS_Y:
++                            d = axisDir(&p->y, e->value);
++                            goto vert;
++                        case ABS_HAT0Y:
++                            d = e->value;
++                        vert:
++                            padDirection(p, d < 0 ? U4_UP :
++                                            d > 0 ? U4_DOWN :
++                                            (p->dirHeld == U4_UP ||
++                                             p->dirHeld == U4_DOWN) ? 0 :
++                                            p->dirHeld);
++                            break;
++                    }
++                } else if (e->type == EV_KEY && e->value == 1) {
++                    switch (e->code) {
++                        case BTN_SOUTH: deliverKey(U4_ENTER); break;
++                        case BTN_EAST:  deliverKey(U4_ESC);   break;
++                        case BTN_WEST:  deliverKey(U4_SPACE); break;
++                        case BTN_DPAD_UP:    deliverKey(U4_UP);    break;
++                        case BTN_DPAD_DOWN:  deliverKey(U4_DOWN);  break;
++                        case BTN_DPAD_LEFT:  deliverKey(U4_LEFT);  break;
++                        case BTN_DPAD_RIGHT: deliverKey(U4_RIGHT); break;
++                    }
++                }
++            }
++        }
++        if (p->dirHeld && (int32_t) (getTicks() - p->repeatAt) >= 0) {
++            p->repeatAt += PAD_REPEAT_INTERVAL;
++            deliverKey(p->dirHeld);
++        }
++    }
++}
++
++//----------------------------------------------------------------------------
++
++extern int screenInitState(ScreenState*, const Settings*, int dw, int dh);
++
++void screenInit_sys(const Settings* settings, ScreenState* state, int reset) {
++    ScreenSkinkMax* sa;
++    const char* gpuError;
++
++    if (reset) {
++        sa = SA;
++        gpu_free(&sa->gpu);
++    } else {
++        xu4.screenSys = sa = new ScreenSkinkMax;
++        memset(sa, 0, sizeof(ScreenSkinkMax));
++        xu4.gpu = &sa->gpu;
++
++        if (SM_FbSetMode(U4_SCREEN_W, U4_SCREEN_H) != 0)
++            errorFatal("Unable to set the framebuffer's %dx%d mode",
++                       U4_SCREEN_W, U4_SCREEN_H);
++        padsOpen(sa);
++    }
++
++    // One pixel for one: the hardware doubles them.
++    Settings one = *settings;
++    one.scale = 1;
++    one.fullscreen = 0;
++    one.filter = FILTER_POINT;
++    screenInitState(state, &one, U4_SCREEN_W, U4_SCREEN_H);
++
++    gpuError = gpu_init(&sa->gpu, state->aspectW, state->aspectH, 1,
++                        FILTER_POINT);
++    if (gpuError)
++        errorFatal("Unable to start the renderer (%s)", gpuError);
++}
++
++void screenDelete_sys() {
++    ScreenSkinkMax* sa = SA;
++
++    gpu_free(&sa->gpu);
++    for (int i = 0; i < sa->padCount; i++)
++        close(sa->pad[i].fd);
++    // The console stays until the game exits (sys.c puts it back then):
++    // switching modules deletes the screen and makes it again.
++
++    delete sa;
++    xu4.screenSys = NULL;
++}
++
++void screenIconify() {
++}
++
++extern void screenRender();
++
++void screenSwapBuffers() {
++    screenRender();
++    gpu_present(&SA->gpu);
++    soundTick();
++}
++
++void screenWait(int numberOfAnimationFrames) {
++    screenUploadToGPU();
++    screenSwapBuffers();
++    msecSleep((1000 * numberOfAnimationFrames) /
++              xu4.settings->screenAnimationFramesPerSecond);
++}
++
++void screenSetMouseCursor(MouseCursor cursor) {
++    (void) cursor;
++}
++
++void screenShowMouseCursor(bool visible) {
++    (void) visible;
++}
++
++/*
++ * \param waitCon  Input events are passed to this controller if not NULL.
++ *                 Otherwise EventHandler::getController() (the currently
++ *                 active one) will be used.
++ */
++void EventHandler::handleInputEvents(Controller* waitCon,
++                                     updateScreenCallback update) {
++    ScreenSkinkMax* sa = SA;
++    Controller* prevCon = sa->waitCon;
++    updateScreenCallback prevUpdate = sa->update;
++
++    sa->waitCon = waitCon;
++    sa->update  = update;
++
++    SM_PollKeyboard(keyEvent);
++    padsRead(sa);
++
++    sa->waitCon = prevCon;
++    sa->update  = prevUpdate;
++}
++
++/**
++ * Sets the key-repeat characteristics of the keyboard: the console's own.
++ */
++int EventHandler::setKeyRepeat(int delay, int interval) {
++    (void) delay;
++    (void) interval;
++    return 0;
++}
+diff --git a/src/sound_skinkmax.cpp b/src/sound_skinkmax.cpp
+new file mode 100644
+index 0000000..d372f27
+--- /dev/null
++++ b/src/sound_skinkmax.cpp
+@@ -0,0 +1,408 @@
++/*
++ * sound_skinkmax.cpp
++ *
++ * xu4 on Skink Max: sound effects and music through jfaudiolib, in place
++ * of sound_faun.cpp, as Duke Nukem 3D and Rise of the Triad have them
++ * there (skinkmax-cports user/duke3d, user/rott): the effects mixed and
++ * played through ALSA at 48 kHz, the music on the OPL3 (/dev/opl3) by
++ * Apogee's AL_MIDI. The module's effects are WAV files and its music
++ * Markus Brenner's MIDI files of the Apple II score, as the package
++ * builds it. The voices of the U4-Recreated module aren't played.
++ *
++ * This file is part of XU4.
++ *
++ * XU4 is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 2 of the License, or
++ * (at your option) any later version.
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdint.h>
++#include <string.h>
++#include "sound.h"
++
++#include "config.h"
++#include "context.h"
++#include "debug.h"
++#include "error.h"
++#include "event.h"
++#include "settings.h"
++#include "xu4.h"
++
++extern "C" {
++#include "fx_man.h"
++#include "music.h"
++#include "sndcards.h"
++}
++
++extern uint32_t getTicks();
++
++#define FX_VOICES   8
++
++struct SoundBuffer {
++    char*    data;      // The WAV file.
++    uint32_t bytes;
++    uint16_t ms;        // Duration; 1 if it failed to load.
++    uint16_t resGroup;
++};
++
++static SoundBuffer buffers[SOUND_MAX];
++static char* musicData[MUSIC_MAX];
++static uint32_t musicBytes[MUSIC_MAX];
++static int fxStarted;
++static int musicStarted;
++static int musicEnabled;
++static int currentTrack;
++static int soundVolume;         // 0-255
++static int musicVolume;         // 0-255
++static int limitHandle;         // Playing for limitTime, if not 0.
++static uint32_t limitTime;
++
++#define MS_FAILED   1
++
++/*
++ * The bytes of a module entry.
++ */
++static char* loadEntry(const CDIEntry* ent, uint32_t* bytes)
++{
++    FILE* fp;
++    char* data;
++
++    if (! ent)
++        return NULL;
++    fp = fopen(xu4.config->modulePath(ent), "rb");
++    if (! fp)
++        return NULL;
++    data = (char*) malloc(ent->bytes);
++    if (data && (fseek(fp, ent->offset, SEEK_SET) != 0 ||
++                 fread(data, 1, ent->bytes, fp) != ent->bytes)) {
++        free(data);
++        data = NULL;
++    }
++    fclose(fp);
++    *bytes = ent->bytes;
++    return data;
++}
++
++static uint32_t le32(const uint8_t* p)
++{
++    return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t) p[3] << 24);
++}
++
++/*
++ * A WAV file's duration in milliseconds, or 0.
++ */
++static int wavMs(const char* data, uint32_t bytes)
++{
++    const uint8_t* p = (const uint8_t*) data;
++    const uint8_t* end = p + bytes;
++    uint32_t rate = 0, frameBytes = 0;
++
++    if (bytes < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4))
++        return 0;
++    for (p += 12; p + 8 <= end; ) {
++        uint32_t len = le32(p + 4);
++        if (! memcmp(p, "fmt ", 4) && len >= 16) {
++            rate = le32(p + 12);
++            frameBytes = p[20] | (p[21] << 8);
++        } else if (! memcmp(p, "data", 4)) {
++            if (! rate || ! frameBytes)
++                return 0;
++            return (int) ((uint64_t) len * 1000 / ((uint64_t) rate * frameBytes));
++        }
++        p += 8 + len + (len & 1);
++    }
++    return 0;
++}
++
++static int loadSoundBuffer(int sound)
++{
++    SoundBuffer* buf = buffers + sound;
++    int ms = 0;
++
++    buf->data = loadEntry(xu4.config->soundFile(sound), &buf->bytes);
++    if (buf->data)
++        ms = wavMs(buf->data, buf->bytes);
++    if (ms <= 0) {
++        free(buf->data);
++        buf->data = NULL;
++        ms = MS_FAILED;
++    }
++    buf->ms = (ms > 0xffff) ? 0xffff : ms;
++    buf->resGroup = xu4.resGroup;
++    return buf->ms;
++}
++
++/*
++ * Initialize sound & music service.
++ */
++int soundInit()
++{
++    int channels = 2, bits = 16, rate = 48000;
++    int status;
++
++    memset(buffers, 0, sizeof(buffers));
++    memset(musicData, 0, sizeof(musicData));
++    currentTrack = MUSIC_NONE;
++    limitHandle = 0;
++
++    status = FX_Init(ASS_ALSA, FX_VOICES, &channels, &bits, &rate, NULL);
++    if (status == FX_Ok)
++        fxStarted = 1;
++    else
++        errorWarning("Unable to start the sound: %s",
++                     FX_ErrorString(FX_Error));
++
++    status = MUSIC_Init(ASS_OPL3, NULL);
++    if (status == MUSIC_Ok)
++        musicStarted = 1;
++    else
++        errorWarning("Unable to start the music: %s",
++                     MUSIC_ErrorString(MUSIC_ErrorCode));
++
++    musicEnabled = 1;
++    musicSetVolume(xu4.settings->musicVol);
++    soundSetVolume(xu4.settings->soundVol);
++    return fxStarted || musicStarted;
++}
++
++void soundDelete()
++{
++    int i;
++
++    if (musicStarted) {
++        MUSIC_StopSong();
++        MUSIC_Shutdown();
++        musicStarted = 0;
++    }
++    if (fxStarted) {
++        FX_StopAllSounds();
++        FX_Shutdown();
++        fxStarted = 0;
++    }
++    for (i = 0; i < SOUND_MAX; ++i)
++        free(buffers[i].data);
++    for (i = 0; i < MUSIC_MAX; ++i)
++        free(musicData[i]);
++    memset(buffers, 0, sizeof(buffers));
++    memset(musicData, 0, sizeof(musicData));
++}
++
++void soundSuspend(int halt)
++{
++    if (musicStarted) {
++        if (halt)
++            MUSIC_Pause();
++        else
++            MUSIC_Continue();
++    }
++    if (fxStarted && halt)
++        FX_StopAllSounds();
++}
++
++void soundFreeResourceGroup(uint16_t group)
++{
++    int i;
++    for (i = 0; i < SOUND_MAX; ++i) {
++        SoundBuffer* buf = buffers + i;
++        if (buf->ms > MS_FAILED && buf->resGroup == group) {
++            if (fxStarted)
++                FX_StopAllSounds();
++            free(buf->data);
++            memset(buf, 0, sizeof(*buf));
++        }
++    }
++}
++
++void soundPlay(Sound sound, int limitMSec)
++{
++    SoundBuffer* buf;
++    int handle;
++
++    ASSERT(sound < SOUND_MAX, "Invalid soundPlay() id");
++
++    // Do nothing if muted or soundInit failed.
++    if (! fxStarted || soundVolume <= 0)
++        return;
++
++    buf = buffers + sound;
++    if (buf->ms == 0)
++        loadSoundBuffer(sound);
++    if (! buf->data)
++        return;
++
++    handle = FX_PlayWAV(buf->data, buf->bytes, 0, soundVolume, soundVolume,
++                        soundVolume, 1, sound);
++    if (handle > FX_Ok && limitMSec > 0) {
++        if (limitHandle)
++            FX_StopSound(limitHandle);
++        limitHandle = handle;
++        limitTime = getTicks() + limitMSec;
++    }
++}
++
++/*
++ * Stop a sound played for a limited time once its time is up; called
++ * each frame.
++ */
++void soundTick()
++{
++    if (limitHandle && (int32_t) (getTicks() - limitTime) >= 0) {
++        FX_StopSound(limitHandle);
++        limitHandle = 0;
++    }
++}
++
++/*
++ * Play a line of spoken dialogue: not done.
++ */
++void soundSpeakLine(int streamId, int line, bool wait) {
++    (void) streamId;
++    (void) line;
++    (void) wait;
++}
++
++/*
++ * Return duration in milliseconds.
++ */
++int soundDuration(Sound sound)
++{
++    int ms = buffers[sound].ms;
++    if (ms == 0)
++        ms = loadSoundBuffer(sound);
++    if (ms == MS_FAILED)
++        return 0;
++    return ms;
++}
++
++/*
++ * Stop all sound effects.  Use musicStop() to halt music playback.
++ */
++void soundStop() {
++    if (fxStarted)
++        FX_StopAllSounds();
++    limitHandle = 0;
++}
++
++/*
++ * Start playing a music track.
++ *
++ * Return true if the song begins playing from the start.  If the song
++ * is already playing or it cannot be loaded then false is returned.
++ */
++static bool music_start(int music) {
++    ASSERT(music < MUSIC_MAX, "Invalid music_start() track id");
++
++    // Track already loaded
++    if (music == currentTrack)
++        return false;
++
++    MUSIC_StopSong();
++    currentTrack = music;
++    if (music == MUSIC_NONE)
++        return false;
++
++    if (! musicData[music])
++        musicData[music] = loadEntry(xu4.config->musicFile(music),
++                                     &musicBytes[music]);
++    if (! musicData[music])
++        return false;
++
++    MUSIC_SetVolume(musicVolume);
++    return MUSIC_PlaySong(musicData[music], musicBytes[music],
++                          MUSIC_LoopSong) == MUSIC_Ok;
++}
++
++void musicPlay(int track)
++{
++    if (musicStarted && musicEnabled && musicVolume > 0)
++        music_start(track);
++}
++
++void musicPlayLocale()
++{
++    musicPlay(c->location->map->music);
++}
++
++void musicStop()
++{
++    currentTrack = MUSIC_NONE;
++    if (musicStarted)
++        MUSIC_StopSong();
++}
++
++void musicFadeOut(int msec)
++{
++    (void) msec;
++    if (currentTrack != MUSIC_NONE)
++        musicStop();
++}
++
++void musicFadeIn(int msec, bool loadFromMap)
++{
++    (void) msec;
++    if (loadFromMap || currentTrack == MUSIC_NONE)
++        musicPlay(c->location->map->music);
++}
++
++void musicUpdate() {}
++
++void musicSetVolume(int volume)
++{
++    musicVolume = volume * 255 / MAX_VOLUME;
++    if (musicStarted)
++        MUSIC_SetVolume(musicVolume);
++    if (musicVolume <= 0)
++        musicStop();
++}
++
++int musicVolumeDec()
++{
++    if (xu4.settings->musicVol > 0)
++        musicSetVolume(--xu4.settings->musicVol);
++    return (xu4.settings->musicVol * 100 / MAX_VOLUME);  // percentage
++}
++
++int musicVolumeInc()
++{
++    if (xu4.settings->musicVol < MAX_VOLUME)
++        musicSetVolume(++xu4.settings->musicVol);
++    return (xu4.settings->musicVol * 100 / MAX_VOLUME);  // percentage
++}
++
++/**
++ * Toggle the music on/off.
++ */
++bool musicToggle()
++{
++    musicEnabled = ! musicEnabled;
++    if (musicEnabled)
++        musicFadeIn(1000, true);
++    else
++        musicFadeOut(1000);
++
++    return musicEnabled;
++}
++
++/*
++ * Set volume for sound effects.
++ */
++void soundSetVolume(int volume) {
++    soundVolume = volume * 255 / MAX_VOLUME;
++}
++
++int soundVolumeDec()
++{
++    if (xu4.settings->soundVol > 0)
++        soundSetVolume(--xu4.settings->soundVol);
++    return (xu4.settings->soundVol * 100 / MAX_VOLUME);  // percentage
++}
++
++int soundVolumeInc()
++{
++    if (xu4.settings->soundVol < MAX_VOLUME)
++        soundSetVolume(++xu4.settings->soundVol);
++    return (xu4.settings->soundVol * 100 / MAX_VOLUME);  // percentage
++}
+diff --git a/tools/pack-xu4.b b/tools/pack-xu4.b
+index 79649cc..0480e8a 100755
+--- a/tools/pack-xu4.b
++++ b/tools/pack-xu4.b
+@@ -614,6 +614,7 @@ emit-audio: func [app_id fname] [
+ 		".ogg"  0x2008
+ 		".flac" 0x2011
+ 		".rfx"  0x2030
++		".mid"  0x2040
+ 	] ext: file-ext fname
+ 	ifn fmt [fatal config ["Unknown audio file extension" ext]]
+ 

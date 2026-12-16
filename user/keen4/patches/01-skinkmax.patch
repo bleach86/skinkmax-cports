@@ -2605,27 +2605,32 @@ index 0000000..fa8788c
 +#endif /* __LIBGUS_H__ */
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..7e75a41
+index 0000000..4bdb17a
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,57 @@
-+# Omnispeak for Skink Max, Keen 4 only, in place of CMake and SDL: the
-+# game's sources, as C, with the default options, less the OPL emulators;
-+# the Skink Max backends (src/id_vl_skinkmax.c, id_in_skinkmax.c,
-+# id_sd_skinkmax.c) and what they stand on (skinkmax/sys.c, fb.c); and
-+# gus/, MikMod's DOS GUS library on /dev/gus. Run from the tree's top:
-+#   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
+@@ -0,0 +1,62 @@
++# Omnispeak for Skink Max, one episode (EPISODE=4, 5 or 6, Keen 4
++# by default), in place of CMake and SDL: the game's sources, as C, with the
++# default options, less the OPL emulators; the Skink Max backends
++# (src/id_vl_skinkmax.c, id_in_skinkmax.c, id_sd_skinkmax.c) and what they
++# stand on (skinkmax/sys.c, fb.c); and gus/, MikMod's DOS GUS library on
++# /dev/gus. Run from the tree's top:
++#   make -f skinkmax/Makefile EPISODE=5 CC="..." CFLAGS="..." LDFLAGS="..."
 +
 +CC      ?= cc
 +CFLAGS  ?= -O2
 +LDFLAGS ?=
 +
++EPISODE ?= 4
++GAME := keen$(EPISODE)
++
 +BUILD := build-skinkmax
 +
-+KEENPATH := /usr/share/games/keen4
-+OMNIPATH := /usr/share/omnispeak/keen4
++KEENPATH := /usr/share/games/$(GAME)
++OMNIPATH := /usr/share/omnispeak/$(GAME)
 +
-+DEFS := -DWITH_KEEN4 -DSKINKMAX \
++DEFS := -DWITH_KEEN$(EPISODE) -DSKINKMAX \
++	-DSKINKMAX_GAME='"$(GAME)"' -DSKINKMAX_EXT='"CK$(EPISODE)"' \
 +	-DFS_DEFAULT_KEEN_PATH='"$(KEENPATH)"' \
 +	-DFS_DEFAULT_OMNI_PATH='"$(OMNIPATH)"'
 +CPPFLAGS := -I. -Isrc $(DEFS)
@@ -2636,14 +2641,14 @@ index 0000000..7e75a41
 +
 +ID := id_ca id_cfg id_fs id_in id_mm id_rf id_sd id_str id_ti id_us_1 \
 +	id_us_2 id_us_textscreen id_vh id_vl
-+CK4 := ck4_map ck4_misc ck4_obj1 ck4_obj2 ck4_obj3
++EP := $(addprefix ck$(EPISODE)_,map misc obj1 obj2 obj3)
 +# (ck_us_2.c is id_us_2.c's, included)
 +CK := ck_act ck_cross ck_game ck_inter ck_keen ck_main ck_map ck_misc \
 +	ck_obj ck_phys ck_play ck_quit ck_text icon
 +BACKENDS := id_in_skinkmax id_sd_skinkmax id_vl_skinkmax
 +PORT := sys fb
 +
-+OBJS := $(addprefix $(BUILD)/src/,$(addsuffix .o,$(ID) $(CK4) $(CK) $(BACKENDS))) \
++OBJS := $(addprefix $(BUILD)/src/,$(addsuffix .o,$(ID) $(EP) $(CK) $(BACKENDS))) \
 +	$(addprefix $(BUILD)/skinkmax/,$(addsuffix .o,$(PORT))) \
 +	$(BUILD)/gus/gus.o
 +
@@ -2889,7 +2894,7 @@ index 0000000..6b4bef0
 +#endif
 diff --git a/skinkmax/sys.c b/skinkmax/sys.c
 new file mode 100644
-index 0000000..3468bff
+index 0000000..456cc5a
 --- /dev/null
 +++ b/skinkmax/sys.c
 @@ -0,0 +1,432 @@
@@ -3130,7 +3135,7 @@ index 0000000..3468bff
 +		if (vt_fd < 0)
 +		{
 +			fprintf(stderr,
-+					"keen4: not on a console, and no virtual terminal to "
++					SKINKMAX_GAME ": not on a console, and no virtual terminal to "
 +					"use: %s\n",
 +					vt_errno ? strerror(vt_errno) : "none free");
 +			return -1;
@@ -3142,7 +3147,7 @@ index 0000000..3468bff
 +		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
 +			ioctl(con, VT_GETSTATE, &vts) != 0)
 +		{
-+			fprintf(stderr, "keen4: %s isn't a virtual terminal\n", name);
++			fprintf(stderr, SKINKMAX_GAME ": %s isn't a virtual terminal\n", name);
 +			close(con);
 +			con = -1;
 +			return -1;
@@ -3151,7 +3156,7 @@ index 0000000..3468bff
 +	}
 +	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
 +	{
-+		fprintf(stderr, "keen4: %s: %s\n", name, strerror(errno));
++		fprintf(stderr, SKINKMAX_GAME ": %s: %s\n", name, strerror(errno));
 +		if (con >= 0)
 +			close(con);
 +		con = -1;
@@ -3160,14 +3165,14 @@ index 0000000..3468bff
 +	if (vt > 0 &&
 +		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
 +	{
-+		fprintf(stderr, "keen4: can't switch to %s: %s\n", name,
++		fprintf(stderr, SKINKMAX_GAME ": can't switch to %s: %s\n", name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
 +	}
 +	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
 +	{
-+		fprintf(stderr, "keen4: can't put %s in graphics mode: %s\n", name,
++		fprintf(stderr, SKINKMAX_GAME ": can't put %s in graphics mode: %s\n", name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
@@ -3183,7 +3188,7 @@ index 0000000..3468bff
 +	tcsetattr(con, TCSAFLUSH, &t);
 +	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
 +	{
-+		fprintf(stderr, "keen4: can't read %s's keyboard raw: %s\n", name,
++		fprintf(stderr, SKINKMAX_GAME ": can't read %s's keyboard raw: %s\n", name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
@@ -3281,7 +3286,7 @@ index 0000000..3468bff
 +			SM_HasBit(key, BTN_LEFT))
 +		{
 +			mouse_fd = fd;
-+			printf("keen4: mouse on %s\n", paths[i]);
++			printf(SKINKMAX_GAME ": mouse on %s\n", paths[i]);
 +		}
 +		else
 +		{
@@ -3289,7 +3294,7 @@ index 0000000..3468bff
 +		}
 +	}
 +	if (mouse_fd < 0)
-+		printf("keen4: no mouse (none, or no access to /dev/input)\n");
++		printf(SKINKMAX_GAME ": no mouse (none, or no access to /dev/input)\n");
 +	return mouse_fd < 0 ? -1 : 0;
 +}
 +
@@ -3371,17 +3376,19 @@ index 0000000..80231c6
 +
 +#endif
 diff --git a/src/id_fs.c b/src/id_fs.c
-index 5f0af0a..cb12aa0 100644
+index 5f0af0a..82f6c81 100644
 --- a/src/id_fs.c
 +++ b/src/id_fs.c
-@@ -353,6 +353,57 @@ bool FSL_IsGoodUserPath()
+@@ -353,6 +353,59 @@ bool FSL_IsGoodUserPath()
  
  static const char *fs_parmStrings[] = {"GAMEPATH", "USERPATH", NULL};
  
 +#ifdef SKINKMAX
-+// Skink Max: the game's files in ~/.local/share/games/keen4 if they're
-+// there, else the shareware's, in /usr/share/games/keen4; Omnispeak's own
-+// in /usr/share/omnispeak/keen4; the saved games and the configuration in
++// Skink Max, for the episode built (SKINKMAX_GAME, keen4, keen5 or keen6; its
++// files' extension SKINKMAX_EXT): the game's files in
++// ~/.local/share/games/<game> if they're there, else in
++// /usr/share/games/<game> (Keen 4's shareware); Omnispeak's own in
++// /usr/share/omnispeak/<game>; the saved games and the configuration in
 +// ~/.local/share/omnispeak (or $XDG_DATA_HOME's), made if need be
 +#include <stdlib.h>
 +#include <sys/stat.h>
@@ -3415,8 +3422,8 @@ index 5f0af0a..cb12aa0 100644
 +	else
 +		return;
 +
-+	snprintf(fs_skinkmaxKeenPath, sizeof(fs_skinkmaxKeenPath), "%s/games/keen4", base);
-+	FS_File file = FSL_OpenFileInDirCaseInsensitive(fs_skinkmaxKeenPath, "GAMEMAPS.CK4", false);
++	snprintf(fs_skinkmaxKeenPath, sizeof(fs_skinkmaxKeenPath), "%s/games/" SKINKMAX_GAME, base);
++	FS_File file = FSL_OpenFileInDirCaseInsensitive(fs_skinkmaxKeenPath, "GAMEMAPS." SKINKMAX_EXT, false);
 +	if (FS_IsFileValid(file))
 +	{
 +		FS_CloseFile(file);
@@ -3432,7 +3439,7 @@ index 5f0af0a..cb12aa0 100644
  void FS_Startup()
  {
  	// For now, all of the paths will be the current directory.
-@@ -361,6 +412,10 @@ void FS_Startup()
+@@ -361,6 +414,10 @@ void FS_Startup()
  	fs_omniPath = FS_DEFAULT_OMNI_PATH;
  	fs_userPath = FS_DEFAULT_USER_PATH;
  
@@ -3443,6 +3450,34 @@ index 5f0af0a..cb12aa0 100644
  #ifdef FS_USER_PATH_PREFER_XDG
  #ifdef WITH_SDL
  #if SDL_VERSION_ATLEAST(2, 0, 1)
+@@ -422,6 +479,27 @@ void FS_Startup()
+ 		}
+ 	}
+ 
++#if defined(SKINKMAX) && defined(WITH_KEEN6)
++	// Skink Max: Keen 6's two versions take different tables of
++	// Omnispeak's, its data/keen6e14 and keen6e15, installed as
++	// <omnispeak path>e14 and e15; the game's EGAGRAPH.CK6 tells them
++	// apart, 464662 bytes in v1.5, 464726 in v1.4 (v1.4's tables for
++	// anything else, Omnispeak's default)
++	{
++		static char omniPath[4096];
++		const char *version = "e14";
++		FS_File graph = FSL_OpenFileInDirCaseInsensitive(fs_keenPath, "EGAGRAPH.CK6", false);
++		if (FS_IsFileValid(graph))
++		{
++			if (FS_GetFileSize(graph) == 464662)
++				version = "e15";
++			FS_CloseFile(graph);
++		}
++		snprintf(omniPath, sizeof(omniPath), "%s%s", fs_omniPath, version);
++		fs_omniPath = omniPath;
++	}
++#endif
++
+ 	// Check if the paths are good, and warn if not.
+ 	if (!FSL_IsGoodUserPath())
+ 	{
 diff --git a/src/id_in_skinkmax.c b/src/id_in_skinkmax.c
 new file mode 100644
 index 0000000..56b0efd

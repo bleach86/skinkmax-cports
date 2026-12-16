@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 6 (Omnispeak)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Goodbye, Galaxy!: Aliens Ate My Baby Sitter!
+Icon=keen6
+TryExec=keen6
+Exec=keen6
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;goodbye galaxy;aliens ate my baby sitter;omnispeak;

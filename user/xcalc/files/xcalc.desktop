@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xcalc
+GenericName=Calculator
+Comment=A scientific calculator
+Icon=accessories-calculator
+TryExec=xcalc
+Exec=xcalc
+Terminal=false
+Categories=Utility;Calculator;

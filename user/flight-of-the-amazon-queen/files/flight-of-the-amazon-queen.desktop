@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Flight of the Amazon Queen
+GenericName=Adventure
+Comment=Flight of the Amazon Queen, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/flight-of-the-amazon-queen queen
+Terminal=false
+Categories=Game;AdventureGame;

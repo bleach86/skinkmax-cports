@@ -1,0 +1,76 @@
+diff --git a/include/unixconf.h b/include/unixconf.h
+index e7ee915..8ca245f 100644
+--- a/include/unixconf.h
++++ b/include/unixconf.h
+@@ -85,6 +85,13 @@
+  */
+ /* #define VAR_PLAYGROUND "/var/lib/games/nethack" */
+ 
++/* Skink Max: each player's variable parts (scores, saves, bones, locks)
++ * in their own $XDG_DATA_HOME/nethack, else ~/.local/share/nethack,
++ * made on first use; the static parts stay in HACKDIR.
++ */
++extern const char *skinkmax_playground(void);
++#define VAR_PLAYGROUND skinkmax_playground()
++
+ /*
+  * Define DEF_PAGER as your default pager, e.g. "/bin/cat" or "/usr/ucb/more"
+  * If defined, it can be overridden by the environment variable PAGER.
+diff --git a/sys/unix/unixmain.c b/sys/unix/unixmain.c
+index eca90d4..fba3898 100644
+--- a/sys/unix/unixmain.c
++++ b/sys/unix/unixmain.c
+@@ -485,6 +485,53 @@ process_options(int argc, char *argv[])
+     return;
+ }
+ 
++#ifdef VAR_PLAYGROUND
++/* Skink Max: the player's own playground for the variable files, made
++ * with its save directory and the empty lock file the game expects.
++ */
++static void
++skinkmax_mkdirs(char *path)
++{
++    char *p;
++
++    for (p = path + 1; *p; p++) {
++        if (*p == '/') {
++            *p = '\0';
++            (void) mkdir(path, 0755);
++            *p = '/';
++        }
++    }
++    (void) mkdir(path, 0755);
++}
++
++const char *
++skinkmax_playground(void)
++{
++    static char path[FQN_MAX_FILENAME];
++    const char *base = getenv("XDG_DATA_HOME");
++    char file[FQN_MAX_FILENAME + 8];
++    mode_t mask;
++    int fd;
++
++    if (*path)
++        return path;
++    /* the game's umask has no search bits */
++    mask = umask(022);
++    if (base && *base == '/')
++        Snprintf(path, sizeof path, "%s/nethack", base);
++    else
++        Snprintf(path, sizeof path, "%s/.local/share/nethack",
++                 (base = getenv("HOME")) != 0 ? base : "");
++    Snprintf(file, sizeof file, "%s/save", path);
++    skinkmax_mkdirs(file);
++    Snprintf(file, sizeof file, "%s/perm", path);
++    if ((fd = open(file, O_WRONLY | O_CREAT, 0644)) >= 0)
++        (void) close(fd);
++    (void) umask(mask);
++    return path;
++}
++#endif
++
+ #ifdef CHDIR
+ void
+ chdirx(const char *dir, boolean wr)

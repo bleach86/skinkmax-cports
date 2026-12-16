@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NetHack
+GenericName=Roguelike Game
+Comment=Explore the Mazes of Menace and bring back the Amulet of Yendor
+Icon=nethack
+TryExec=nethack
+Exec=nethack
+Terminal=true
+Categories=Game;RolePlaying;
+Keywords=roguelike;dungeon;rpg;

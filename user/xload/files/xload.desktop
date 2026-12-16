@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xload
+GenericName=System Load
+Comment=A graph of the system's load average
+Icon=xload
+TryExec=xload
+Exec=xload
+Terminal=false
+Categories=System;Monitor;

@@ -1,0 +1,15 @@
+Sfinx is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Sfinx/sfinx-en-v1.1.zip
+  (SHA-256 f516b30a046526f78cbc923d8f907d267ab964ccd9b770afc72350e8d467ec4d)
+
+from ScummVM's freeware release (English), and unpacks it into
+/usr/share/games/sfinx.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/sfinx sfinx
+
+If the download failed, try again with:  apk fix sfinx
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/sfinx

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sfinx
+GenericName=Adventure
+Comment=Sfinx, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/sfinx sfinx
+Terminal=false
+Categories=Game;AdventureGame;

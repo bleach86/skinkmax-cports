@@ -1,0 +1,15 @@
+Nippon Safes, Inc. is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Nippon%20Safes/nippon-1.0.zip
+  (SHA-256 53e7e2c60065e4aed193169bbcdcfd1113fa68d3efe1c8240ba073c0e20d613f)
+
+from ScummVM's freeware release (DOS version), and unpacks it into
+/usr/share/games/nippon-safes.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/nippon-safes nippon
+
+If the download failed, try again with:  apk fix nippon-safes
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/nippon-safes

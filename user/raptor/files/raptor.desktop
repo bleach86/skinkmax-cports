@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Raptor: Call of the Shadows
+GenericName=Shoot 'em up
+Comment=Cygnus Studios' vertical shooter, released by Apogee
+Icon=raptor
+TryExec=raptor
+Exec=raptor
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=shooter;shmup;shoot 'em up;raptor;call of the shadows;apogee;cygnus;

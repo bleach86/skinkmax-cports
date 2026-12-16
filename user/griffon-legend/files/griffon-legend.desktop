@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=The Griffon Legend
+GenericName=Role-Playing Game
+Comment=The Griffon Legend, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/griffon-legend griffon
+Terminal=false
+Categories=Game;RolePlaying;

@@ -1,0 +1,15 @@
+The Griffon Legend is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Griffon%20Legend/griffon-1.0.zip
+  (SHA-256 0aad5fb10f51afb5c121cf04cc86539a6f0d89db85809f9e1767dfdc8d3191a4)
+
+from ScummVM's freeware release, and unpacks it into
+/usr/share/games/griffon-legend.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/griffon-legend griffon
+
+If the download failed, try again with:  apk fix griffon-legend
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/griffon-legend

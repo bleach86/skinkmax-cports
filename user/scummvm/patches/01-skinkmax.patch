@@ -1,0 +1,2582 @@
+diff --git a/audio/fmopl.cpp b/audio/fmopl.cpp
+index 39ba839..57c3378 100644
+--- a/audio/fmopl.cpp
++++ b/audio/fmopl.cpp
+@@ -53,6 +53,12 @@ OPL *create(Config::OplType type);
+ } // End of namespace OPL2LPT
+ #endif // ENABLE_OPL2LPT
+ 
++#ifdef SKINKMAX
++namespace SkinkMax {
++OPL *create(Config::OplType type);
++} // End of namespace SkinkMax
++#endif // SKINKMAX
++
+ #ifdef USE_RETROWAVE
+ namespace RetroWaveOPL3 {
+ OPL *create(Config::OplType type);
+@@ -70,7 +76,8 @@ enum OplEmulator {
+ 	kNuked = 5,
+ 	kOPL2LPT = 6,
+ 	kOPL3LPT = 7,
+-	kRWOPL3 = 8
++	kRWOPL3 = 8,
++	kSkinkMax = 17
+ #ifdef USE_NFM
+ 	,kNfmNokturnFM2 = 9,
+ 	kNfmNokturnFM3 = 10,
+@@ -96,6 +103,9 @@ OPL::OPL() {
+ const Config::EmulatorDescription Config::_drivers[] = {
+ 	{ "auto", "<default>", kAuto, kFlagOpl2 | kFlagDualOpl2 | kFlagOpl3 },
+ 	{ "null", _s("None"), kNull, kFlagOpl2 | kFlagDualOpl2 | kFlagOpl3 },
++#ifdef SKINKMAX
++	{ "skinkmax", _s("Skink Max OPL3"), kSkinkMax, kFlagOpl2 | kFlagDualOpl2 | kFlagOpl3 },
++#endif
+ #ifndef DISABLE_MAME_OPL
+ 	{ "mame", _s("MAME OPL emulator"), kMame, kFlagOpl2 },
+ #endif
+@@ -264,6 +274,11 @@ OPL *Config::create(DriverId driver, OplType type) {
+ 		return OPL2LPT::create(type);
+ #endif
+ 
++#ifdef SKINKMAX
++	case kSkinkMax:
++		return SkinkMax::create(type);
++#endif
++
+ #ifdef USE_RETROWAVE
+ 	case kRWOPL3:
+ 		return RetroWaveOPL3::create(type);
+diff --git a/backends/module.mk b/backends/module.mk
+index 02a21d2..720b5d1 100644
+--- a/backends/module.mk
++++ b/backends/module.mk
+@@ -489,6 +489,11 @@ MODULE_OBJS += \
+ 	fs/n64/romfsstream.o
+ endif
+ 
++ifeq ($(BACKEND),skinkmax)
++MODULE_OBJS += \
++	mutex/pthread/pthread-mutex.o
++endif
++
+ ifeq ($(BACKEND),null)
+ MODULE_OBJS += \
+ 	mixer/null/null-mixer.o
+diff --git a/backends/platform/skinkmax/fb.c b/backends/platform/skinkmax/fb.c
+new file mode 100644
+index 0000000..f8c6da4
+--- /dev/null
++++ b/backends/platform/skinkmax/fb.c
+@@ -0,0 +1,139 @@
++/*
++ * ScummVM on Skink Max: the framebuffer, as Omnispeak's Skink Max port has
++ * it (skinkmax-cports user/keen4, skinkmax/fb.c), in the 32-bit format:
++ * a mode two pages high, each frame drawn into the page not shown and
++ * then shown. The mode the console had is put back as the game exits,
++ * or on a fatal signal (sys.c's SM_AtRestore).
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <linux/fb.h>
++
++#include "fb.h"
++#include "sys.h"
++
++static int fd_fb = -1;
++static struct fb_var_screeninfo fb, fb_orig;
++static int fb_mode_set;
++static uint8_t *fb_mem;
++static size_t fb_mem_len;
++static unsigned int fb_line_length;
++static int fb_height, fb_page;
++
++static void restore(void)
++{
++	if (fb_mode_set)
++	{
++		ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb_orig);
++		fb_mode_set = 0;
++	}
++}
++
++int SM_FbSetMode(int width, int height)
++{
++	struct fb_fix_screeninfo fix;
++
++	/* The console first: in graphics mode, it leaves the screen alone */
++	if (SM_ConsoleOpen() != 0)
++		return -1;
++
++	if (fd_fb < 0)
++	{
++		fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++		if (fd_fb < 0)
++		{
++			fprintf(stderr, "/dev/fb0: %s\n", strerror(errno));
++			return -1;
++		}
++		if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb_orig) < 0)
++		{
++			fprintf(stderr, "FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++			return -1;
++		}
++		SM_AtRestore(restore);
++	}
++
++	if (fb_mem)
++	{
++		munmap(fb_mem, fb_mem_len);
++		fb_mem = NULL;
++	}
++
++	fb = fb_orig;
++	fb.xres = fb.xres_virtual = width;
++	fb.yres = height;
++	fb.yres_virtual = height * 2;
++	fb.xoffset = fb.yoffset = 0;
++	fb.bits_per_pixel = 32;
++	fb.grayscale = 0;
++	fb.activate = FB_ACTIVATE_NOW;
++
++	if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
++	{
++		fprintf(stderr, "%dx%d, 32 bits: %s\n", width, height, strerror(errno));
++		return -1;
++	}
++	fb_mode_set = 1;
++
++	if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0 ||
++		ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0 ||
++		(int)fb.xres != width || (int)fb.yres != height ||
++		fb.bits_per_pixel != 32 || (int)fb.yres_virtual < height * 2 ||
++		fix.visual != FB_VISUAL_TRUECOLOR || fb.red.offset != 16 ||
++		fb.green.offset != 8 || fb.blue.offset != 0)
++	{
++		fprintf(stderr, "the framebuffer has no %dx%d XRGB8888 mode\n", width,
++				height);
++		return -1;
++	}
++
++	fb_line_length = fix.line_length;
++	fb_mem_len = (size_t)fb_line_length * height * 2;
++	fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb,
++				  0);
++	if (fb_mem == MAP_FAILED)
++	{
++		fb_mem = NULL;
++		fprintf(stderr, "mmap /dev/fb0: %s\n", strerror(errno));
++		return -1;
++	}
++	memset(fb_mem, 0, fb_mem_len);
++	fb_height = height;
++	fb_page = 1;
++	return 0;
++}
++
++uint32_t *SM_FbBackPage(int *pitch)
++{
++	if (!fb_mem)
++		return NULL;
++	*pitch = (int)(fb_line_length / 4);
++	return (uint32_t *)(void *)(fb_mem +
++								(size_t)fb_page * fb_height * fb_line_length);
++}
++
++void SM_FbFlip(void)
++{
++	if (!fb_mem)
++		return;
++	fb.yoffset = fb_page * fb_height;
++	ioctl(fd_fb, FBIOPAN_DISPLAY, &fb);
++	fb_page ^= 1;
++}
+diff --git a/backends/platform/skinkmax/fb.h b/backends/platform/skinkmax/fb.h
+new file mode 100644
+index 0000000..24416cb
+--- /dev/null
++++ b/backends/platform/skinkmax/fb.h
+@@ -0,0 +1,26 @@
++/*
++ * ScummVM on Skink Max: the framebuffer. See fb.c.
++ */
++
++#ifndef SKINKMAX_FB_H
++#define SKINKMAX_FB_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A width x height mode, 32 bits a pixel (XRGB8888), on the console the
++   game runs on; 0, or -1 with the reason printed */
++int SM_FbSetMode(int width, int height);
++/* The page not shown, pitch the returned value's: draw a frame into it,
++   then show it with SM_FbFlip */
++uint32_t *SM_FbBackPage(int *pitch);
++void SM_FbFlip(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/backends/platform/skinkmax/module.mk b/backends/platform/skinkmax/module.mk
+new file mode 100644
+index 0000000..b15ef36
+--- /dev/null
++++ b/backends/platform/skinkmax/module.mk
+@@ -0,0 +1,14 @@
++MODULE := backends/platform/skinkmax
++
++MODULE_OBJS := \
++	fb.o \
++	skinkmax.o \
++	skinkmax-graphics.o \
++	skinkmax-mixer.o \
++	skinkmax-opl.o \
++	sys.o
++
++# We don't use rules.mk but rather manually update OBJS and MODULE_DIRS.
++MODULE_OBJS := $(addprefix $(MODULE)/, $(MODULE_OBJS))
++OBJS := $(MODULE_OBJS) $(OBJS)
++MODULE_DIRS += $(sort $(dir $(MODULE_OBJS)))
+diff --git a/backends/platform/skinkmax/skinkmax-graphics.cpp b/backends/platform/skinkmax/skinkmax-graphics.cpp
+new file mode 100644
+index 0000000..134d22a
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax-graphics.cpp
+@@ -0,0 +1,569 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
++#include "common/scummsys.h"
++
++#include "backends/platform/skinkmax/skinkmax-graphics.h"
++#include "backends/platform/skinkmax/fb.h"
++#include "common/textconsole.h"
++
++#include <string.h>
++
++namespace {
++
++const Graphics::PixelFormat kRGB565(2, 5, 6, 5, 0, 11, 5, 0, 0);
++const Graphics::PixelFormat kRGB555(2, 5, 5, 5, 0, 10, 5, 0, 0);
++const Graphics::PixelFormat kARGB8888(4, 8, 8, 8, 8, 16, 8, 0, 24);
++const Graphics::PixelFormat kXRGB8888(4, 8, 8, 8, 0, 16, 8, 0, 0);
++const Graphics::PixelFormat kRGBA8888(4, 8, 8, 8, 8, 24, 16, 8, 0);
++
++// The smallest rectangle holding both, either maybe empty
++Common::Rect unite(const Common::Rect &a, const Common::Rect &b) {
++	if (a.isEmpty())
++		return b;
++	if (b.isEmpty())
++		return a;
++	Common::Rect r(a);
++	r.extend(b);
++	return r;
++}
++
++bool is32(const Graphics::PixelFormat &f) {
++	return f == kARGB8888 || f == kXRGB8888;
++}
++
++} // End of anonymous namespace
++
++SkinkMaxGraphicsManager::SkinkMaxGraphicsManager() :
++	_cursorPaletteEnabled(false), _inTransaction(false), _newWidth(0), _newHeight(0),
++	_screenChangeID(0), _overlayVisible(false), _overlayInGUI(false), _shakeX(0), _shakeY(0),
++	_redrawAll(true), _shown(nullptr), _fullFrames(2), _cursorMask(nullptr), _hotX(0),
++	_hotY(0), _keyColor(0), _cursorVisible(false), _cursorChanged(false), _mouseX(0),
++	_mouseY(0), _mouseW(1), _mouseH(1) {
++	_mode.w = _mode.h = 0;
++	memset(_palette, 0, sizeof(_palette));
++	memset(_paletteRGB, 0, sizeof(_paletteRGB));
++	memset(_cursorPalette, 0, sizeof(_cursorPalette));
++	buildTables();
++	_newFormat = Graphics::PixelFormat::createFormatCLUT8();
++	_gameScreen.create(320, 200, _newFormat);
++	_overlay.create(640, 400, kRGB565);
++	setMouseArea(_gameScreen.w, _gameScreen.h);
++}
++
++SkinkMaxGraphicsManager::~SkinkMaxGraphicsManager() {
++	_gameScreen.free();
++	_overlay.free();
++	_cursor.free();
++	delete[] _cursorMask;
++}
++
++void SkinkMaxGraphicsManager::buildTables() {
++	for (int i = 0; i < 256; i++) {
++		// RGB565: the low byte holds blue and green's low three bits, the
++		// high byte green's high three bits and red; each widened to 8
++		// bits by repeating its top bits below
++		int b = i & 31, gLo = i >> 5;
++		int gHi = i & 7, r = i >> 3;
++		_rgb565Lo[i] = (uint32)((b << 3) | (b >> 2)) | (uint32)(gLo << 2) << 8;
++		_rgb565Hi[i] = (uint32)((gHi << 5) | (gHi >> 1)) << 8 | (uint32)((r << 3) | (r >> 2)) << 16;
++
++		// RGB555: the low byte blue and green's low three bits, the high
++		// byte green's high two bits and red
++		int g2 = (i & 3), r5 = (i >> 2) & 31;
++		_rgb555Lo[i] = (uint32)((b << 3) | (b >> 2)) | (uint32)(gLo << 3) << 8;
++		_rgb555Hi[i] = (uint32)((g2 << 6) | (g2 << 1)) << 8 | (uint32)((r5 << 3) | (r5 >> 2)) << 16;
++	}
++}
++
++// ---------------------------------------------------------------- features
++
++bool SkinkMaxGraphicsManager::hasFeature(OSystem::Feature f) const {
++	return f == OSystem::kFeatureCursorPalette;
++}
++
++void SkinkMaxGraphicsManager::setFeatureState(OSystem::Feature f, bool enable) {
++	if (f == OSystem::kFeatureCursorPalette) {
++		_cursorPaletteEnabled = enable;
++		_cursorChanged = true;
++	}
++}
++
++bool SkinkMaxGraphicsManager::getFeatureState(OSystem::Feature f) const {
++	return f == OSystem::kFeatureCursorPalette && _cursorPaletteEnabled;
++}
++
++#ifdef USE_RGB_COLOR
++Common::List<Graphics::PixelFormat> SkinkMaxGraphicsManager::getSupportedFormats() const {
++	Common::List<Graphics::PixelFormat> list;
++	list.push_back(kRGB565);
++	list.push_back(kXRGB8888);
++	list.push_back(kARGB8888);
++	list.push_back(kRGBA8888);
++	list.push_back(kRGB555);
++	list.push_back(Graphics::PixelFormat::createFormatCLUT8());
++	return list;
++}
++#endif
++
++// ------------------------------------------------------------ the game's screen
++
++SkinkMaxGraphicsManager::Mode SkinkMaxGraphicsManager::modeFor(int w, int h) {
++	Mode m;
++	if (w <= 320 && h <= 240) {
++		m.w = 320;
++		m.h = h <= 200 ? 200 : 240;
++	} else {
++		m.w = 640;
++		m.h = h <= 400 ? 400 : 480;
++	}
++	return m;
++}
++
++void SkinkMaxGraphicsManager::beginGFXTransaction() {
++	_inTransaction = true;
++	_newWidth = _gameScreen.w;
++	_newHeight = _gameScreen.h;
++	_newFormat = _gameScreen.format;
++}
++
++void SkinkMaxGraphicsManager::initSize(uint width, uint height, const Graphics::PixelFormat *format) {
++	bool inTransaction = _inTransaction;
++	if (!inTransaction)
++		beginGFXTransaction();
++	_newWidth = width;
++	_newHeight = height;
++	_newFormat = format ? *format : Graphics::PixelFormat::createFormatCLUT8();
++	if (!inTransaction)
++		endGFXTransaction();
++}
++
++OSystem::TransactionError SkinkMaxGraphicsManager::endGFXTransaction() {
++	_inTransaction = false;
++	int errors = OSystem::kTransactionSuccess;
++
++	if (_newWidth > 640 || _newHeight > 480 || _newWidth == 0 || _newHeight == 0) {
++		warning("%ux%u is larger than the screen, 640x480", _newWidth, _newHeight);
++		errors |= OSystem::kTransactionSizeChangeFailed;
++		_newWidth = _gameScreen.w;
++		_newHeight = _gameScreen.h;
++	}
++	// Any 16 or 32-bit format: those not listed drawn the slow way
++	bool formatOK = _newFormat.isCLUT8();
++#ifdef USE_RGB_COLOR
++	formatOK = formatOK || _newFormat.bytesPerPixel == 2 || _newFormat.bytesPerPixel == 4;
++#endif
++	if (!formatOK) {
++		errors |= OSystem::kTransactionFormatNotSupported;
++		_newFormat = _gameScreen.format;
++	}
++
++	if (_newWidth != (uint)_gameScreen.w || _newHeight != (uint)_gameScreen.h ||
++	    _newFormat != _gameScreen.format) {
++		_gameScreen.create(_newWidth, _newHeight, _newFormat);
++		memset(_gameScreen.getPixels(), 0, _gameScreen.pitch * _gameScreen.h);
++		_redrawAll = true;
++		_screenChangeID++;
++		resizeOverlay();
++		if (!_overlayInGUI)
++			setMouseArea(_gameScreen.w, _gameScreen.h);
++	}
++	return (OSystem::TransactionError)errors;
++}
++
++void SkinkMaxGraphicsManager::setPalette(const byte *colors, uint start, uint num) {
++	for (uint i = 0; i < num; i++, colors += 3) {
++		memcpy(&_paletteRGB[(start + i) * 3], colors, 3);
++		_palette[start + i] = (uint32)colors[0] << 16 | (uint32)colors[1] << 8 | colors[2];
++	}
++	if (_gameScreen.format.isCLUT8())
++		_redrawAll = true;
++	if (!_cursorPaletteEnabled)
++		_cursorChanged = true;
++}
++
++void SkinkMaxGraphicsManager::grabPalette(byte *colors, uint start, uint num) const {
++	memcpy(colors, &_paletteRGB[start * 3], num * 3);
++}
++
++void SkinkMaxGraphicsManager::dirtyGame(const Common::Rect &r) {
++	_gameDirty = unite(_gameDirty, r);
++}
++
++void SkinkMaxGraphicsManager::dirtyOverlay(const Common::Rect &r) {
++	_overlayDirty = unite(_overlayDirty, r);
++}
++
++void SkinkMaxGraphicsManager::copyRectToScreen(const void *buf, int pitch, int x, int y, int w, int h) {
++	_gameScreen.copyRectToSurface(buf, pitch, x, y, w, h);
++	dirtyGame(Common::Rect(x, y, x + w, y + h));
++}
++
++Graphics::Surface *SkinkMaxGraphicsManager::lockScreen() {
++	return &_gameScreen;
++}
++
++void SkinkMaxGraphicsManager::unlockScreen() {
++	dirtyGame(Common::Rect(_gameScreen.w, _gameScreen.h));
++}
++
++void SkinkMaxGraphicsManager::fillScreen(uint32 col) {
++	fillScreen(Common::Rect(_gameScreen.w, _gameScreen.h), col);
++}
++
++void SkinkMaxGraphicsManager::fillScreen(const Common::Rect &r, uint32 col) {
++	Common::Rect c = r.findIntersectingRect(Common::Rect(_gameScreen.w, _gameScreen.h));
++	if (c.isEmpty())
++		return;
++	_gameScreen.fillRect(c, col);
++	dirtyGame(c);
++}
++
++void SkinkMaxGraphicsManager::setShakePos(int shakeXOffset, int shakeYOffset) {
++	if (shakeXOffset != _shakeX || shakeYOffset != _shakeY) {
++		_shakeX = shakeXOffset;
++		_shakeY = shakeYOffset;
++		if (!_overlayVisible)
++			_redrawAll = true;
++	}
++}
++
++// ------------------------------------------------------------- the overlay
++
++// 640x400, or 640x480 under a game taller than 400
++void SkinkMaxGraphicsManager::resizeOverlay() {
++	int h = _gameScreen.h > 400 ? 480 : 400;
++	if (_overlay.h == h)
++		return;
++	_overlay.create(640, h, kRGB565);
++	memset(_overlay.getPixels(), 0, _overlay.pitch * _overlay.h);
++	if (_overlayInGUI)
++		setMouseArea(_overlay.w, _overlay.h);
++	if (_overlayVisible)
++		_redrawAll = true;
++}
++
++void SkinkMaxGraphicsManager::showOverlay(bool inGUI) {
++	if (inGUI != _overlayInGUI) {
++		_overlayInGUI = inGUI;
++		const Graphics::Surface &s = activeSurface();
++		setMouseArea(s.w, s.h);
++	}
++	if (!_overlayVisible) {
++		_overlayVisible = true;
++		_redrawAll = true;
++	}
++}
++
++void SkinkMaxGraphicsManager::hideOverlay() {
++	if (!_overlayVisible)
++		return;
++	_overlayVisible = false;
++	if (_overlayInGUI) {
++		_overlayInGUI = false;
++		setMouseArea(_gameScreen.w, _gameScreen.h);
++	}
++	_redrawAll = true;
++}
++
++// The game's screen behind the GUI, scaled to the overlay, as SDL's
++// backend has it
++void SkinkMaxGraphicsManager::clearOverlay() {
++	const int ow = _overlay.w, oh = _overlay.h;
++	const int gw = _gameScreen.w, gh = _gameScreen.h;
++	const Graphics::PixelFormat &gf = _gameScreen.format;
++
++	for (int y = 0; y < oh; y++) {
++		uint16 *dst = (uint16 *)_overlay.getBasePtr(0, y);
++		const int sy = y * gh / oh;
++		const byte *src = (const byte *)_gameScreen.getBasePtr(0, sy);
++		for (int x = 0; x < ow; x++) {
++			const int sx = x * gw / ow;
++			uint32 c;
++			if (gf.bytesPerPixel == 1)
++				c = _palette[src[sx]];
++			else if (gf.bytesPerPixel == 2)
++				c = toXRGB(gf, ((const uint16 *)src)[sx]);
++			else
++				c = toXRGB(gf, ((const uint32 *)src)[sx]);
++			dst[x] = (uint16)(((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f));
++		}
++	}
++	dirtyOverlay(Common::Rect(ow, oh));
++}
++
++void SkinkMaxGraphicsManager::grabOverlay(Graphics::Surface &surface) const {
++	assert(surface.w >= _overlay.w && surface.h >= _overlay.h);
++	assert(surface.format == _overlay.format);
++	surface.copyRectToSurface(_overlay, 0, 0, Common::Rect(_overlay.w, _overlay.h));
++}
++
++void SkinkMaxGraphicsManager::copyRectToOverlay(const void *buf, int pitch, int x, int y, int w, int h) {
++	// Clipped, as the GUI asks for parts off the overlay
++	Common::Rect r = Common::Rect(x, y, x + w, y + h).findIntersectingRect(Common::Rect(_overlay.w, _overlay.h));
++	if (r.isEmpty())
++		return;
++	const byte *src = (const byte *)buf + (r.top - y) * pitch + (r.left - x) * 2;
++	_overlay.copyRectToSurface(src, pitch, r.left, r.top, r.width(), r.height());
++	dirtyOverlay(r);
++}
++
++// --------------------------------------------------------------- the mouse
++
++const Graphics::Surface &SkinkMaxGraphicsManager::activeSurface() const {
++	return _overlayInGUI ? _overlay : _gameScreen;
++}
++
++// Its place kept as the same fraction of the new area
++void SkinkMaxGraphicsManager::setMouseArea(int w, int h) {
++	if (w < 1 || h < 1)
++		return;
++	_mouseX = (int)((long long)_mouseX * w / _mouseW);
++	_mouseY = (int)((long long)_mouseY * h / _mouseH);
++	_mouseW = w;
++	_mouseH = h;
++}
++
++// A count a pixel across 640, so the same speed in a 320-wide area
++void SkinkMaxGraphicsManager::moveMouse(int dx, int dy) {
++	_mouseX = CLIP(_mouseX + dx * 256 * _mouseW / 640, 0, _mouseW * 256 - 1);
++	_mouseY = CLIP(_mouseY + dy * 256 * _mouseW / 640, 0, _mouseH * 256 - 1);
++}
++
++Common::Point SkinkMaxGraphicsManager::getMousePosition() const {
++	return Common::Point(_mouseX >> 8, _mouseY >> 8);
++}
++
++void SkinkMaxGraphicsManager::warpMouse(int x, int y) {
++	_mouseX = CLIP(x, 0, _mouseW - 1) * 256 + 128;
++	_mouseY = CLIP(y, 0, _mouseH - 1) * 256 + 128;
++}
++
++bool SkinkMaxGraphicsManager::showMouse(bool visible) {
++	bool last = _cursorVisible;
++	_cursorVisible = visible;
++	return last;
++}
++
++void SkinkMaxGraphicsManager::setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY,
++                                             uint32 keycolor, const Graphics::PixelFormat *format,
++                                             const byte *mask, frac_t scaleX, frac_t scaleY) {
++	const Graphics::PixelFormat f = format ? *format : Graphics::PixelFormat::createFormatCLUT8();
++
++	delete[] _cursorMask;
++	_cursorMask = nullptr;
++	_cursor.free();
++	if (!buf || !w || !h) {
++		_cursorChanged = true;
++		return;
++	}
++	_cursor.create(w, h, f);
++	_cursor.copyRectToSurface(buf, w * f.bytesPerPixel, 0, 0, w, h);
++	if (mask) {
++		_cursorMask = new byte[w * h];
++		memcpy(_cursorMask, mask, w * h);
++	}
++	_hotX = hotspotX;
++	_hotY = hotspotY;
++	_keyColor = keycolor;
++	_cursorChanged = true;
++}
++
++void SkinkMaxGraphicsManager::setCursorPalette(const byte *colors, uint start, uint num) {
++	for (uint i = 0; i < num; i++, colors += 3)
++		_cursorPalette[start + i] = (uint32)colors[0] << 16 | (uint32)colors[1] << 8 | colors[2];
++	_cursorPaletteEnabled = true;
++	_cursorChanged = true;
++}
++
++// ----------------------------------------------------------------- drawing
++
++uint32 SkinkMaxGraphicsManager::toXRGB(const Graphics::PixelFormat &format, uint32 color) {
++	byte r, g, b;
++	format.colorToRGB(color, r, g, b);
++	return (uint32)r << 16 | (uint32)g << 8 | b;
++}
++
++// The cursor's place in the framebuffer, empty if not shown
++Common::Rect SkinkMaxGraphicsManager::cursorRect() const {
++	if (!_cursorVisible || !_cursor.w || !_shown)
++		return Common::Rect();
++	const Graphics::Surface &s = *_shown;
++	Common::Point p = getMousePosition();
++	// Shown over the overlay but pointing at the game: the game's place
++	// scaled to the overlay
++	if (&s != &activeSurface()) {
++		p.x = p.x * s.w / _mouseW;
++		p.y = p.y * s.h / _mouseH;
++	}
++	const int x = (_mode.w - s.w) / 2 + p.x - _hotX;
++	const int y = (_mode.h - s.h) / 2 + p.y - _hotY;
++	Common::Rect r(x, y, x + _cursor.w, y + _cursor.h);
++	return r.findIntersectingRect(Common::Rect(_mode.w, _mode.h));
++}
++
++// The part r of the framebuffer, from s placed at (ox, oy); black off it
++void SkinkMaxGraphicsManager::drawSurface(uint32 *page, int pitch, const Common::Rect &r,
++                                          const Graphics::Surface &s, int ox, int oy) {
++	const Graphics::PixelFormat &f = s.format;
++	const int x0 = MAX<int>(r.left, ox), x1 = MIN<int>(r.right, ox + s.w);
++
++	for (int y = r.top; y < r.bottom; y++) {
++		uint32 *dst = page + y * pitch;
++		const int sy = y - oy;
++		if (sy < 0 || sy >= s.h || x0 >= x1) {
++			memset(dst + r.left, 0, (r.right - r.left) * 4);
++			continue;
++		}
++		if (x0 > r.left)
++			memset(dst + r.left, 0, (x0 - r.left) * 4);
++		if (x1 < r.right)
++			memset(dst + x1, 0, (r.right - x1) * 4);
++
++		const byte *src = (const byte *)s.getBasePtr(x0 - ox, sy);
++		uint32 *d = dst + x0;
++		const int n = x1 - x0;
++		if (f.bytesPerPixel == 1) {
++			for (int i = 0; i < n; i++)
++				d[i] = _palette[src[i]];
++		} else if (f == kRGB565) {
++			for (int i = 0; i < n; i++)
++				d[i] = _rgb565Lo[src[2 * i]] | _rgb565Hi[src[2 * i + 1]];
++		} else if (f == kRGB555) {
++			for (int i = 0; i < n; i++)
++				d[i] = _rgb555Lo[src[2 * i]] | _rgb555Hi[src[2 * i + 1]];
++		} else if (is32(f)) {
++			memcpy(d, src, n * 4);
++		} else if (f == kRGBA8888) {
++			for (int i = 0; i < n; i++)
++				d[i] = ((const uint32 *)src)[i] >> 8;
++		} else if (f.bytesPerPixel == 2) {
++			for (int i = 0; i < n; i++)
++				d[i] = toXRGB(f, ((const uint16 *)src)[i]);
++		} else {
++			for (int i = 0; i < n; i++)
++				d[i] = toXRGB(f, ((const uint32 *)src)[i]);
++		}
++	}
++}
++
++// The cursor, the part of it in r
++void SkinkMaxGraphicsManager::drawCursor(uint32 *page, int pitch, const Common::Rect &r) {
++	Common::Rect c = cursorRect().findIntersectingRect(r);
++	if (c.isEmpty())
++		return;
++
++	// The cursor's top left in the framebuffer
++	const Graphics::Surface &s = *_shown;
++	Common::Point p = getMousePosition();
++	if (&s != &activeSurface()) {
++		p.x = p.x * s.w / _mouseW;
++		p.y = p.y * s.h / _mouseH;
++	}
++	const int cx = (_mode.w - s.w) / 2 + p.x - _hotX;
++	const int cy = (_mode.h - s.h) / 2 + p.y - _hotY;
++
++	const Graphics::PixelFormat &f = _cursor.format;
++	const uint32 *pal = _cursorPaletteEnabled ? _cursorPalette : _palette;
++	for (int y = c.top; y < c.bottom; y++) {
++		const int sy = y - cy;
++		const byte *src = (const byte *)_cursor.getBasePtr(0, sy);
++		const byte *mask = _cursorMask ? _cursorMask + sy * _cursor.w : nullptr;
++		uint32 *dst = page + y * pitch;
++		for (int x = c.left; x < c.right; x++) {
++			const int sx = x - cx;
++			uint32 v;
++			if (f.bytesPerPixel == 1)
++				v = src[sx];
++			else if (f.bytesPerPixel == 2)
++				v = ((const uint16 *)src)[sx];
++			else
++				v = ((const uint32 *)src)[sx];
++			if (mask ? mask[sx] != kCursorMaskOpaque : v == _keyColor)
++				continue;
++			dst[x] = f.bytesPerPixel == 1 ? pal[v] : toXRGB(f, v);
++		}
++	}
++}
++
++void SkinkMaxGraphicsManager::updateScreen() {
++	const Graphics::Surface *s = _overlayVisible ? &_overlay : &_gameScreen;
++	const Mode m = modeFor(s->w, s->h);
++
++	if (m.w != _mode.w || m.h != _mode.h) {
++		if (SM_FbSetMode(m.w, m.h) != 0)
++			error("Can't set the framebuffer to %dx%d", m.w, m.h);
++		_mode = m;
++		_fullFrames = 2;
++	}
++	if (s != _shown) {
++		_shown = s;
++		_fullFrames = 2;
++	}
++
++	// What changed in this frame, in the framebuffer's coordinates
++	const int ox = (_mode.w - s->w) / 2 + (_overlayVisible ? 0 : _shakeX);
++	const int oy = (_mode.h - s->h) / 2 + (_overlayVisible ? 0 : _shakeY);
++	Common::Rect dirty;
++	if (_redrawAll) {
++		_fullFrames = 2;
++	} else {
++		Common::Rect d = _overlayVisible ? _overlayDirty : _gameDirty;
++		if (!d.isEmpty()) {
++			d.translate(ox, oy);
++			dirty = d.findIntersectingRect(Common::Rect(_mode.w, _mode.h));
++		}
++	}
++	_redrawAll = false;
++	_gameDirty = Common::Rect();
++	_overlayDirty = Common::Rect();
++
++	const Common::Rect cursor = cursorRect();
++	if (_cursorChanged || cursor != _lastCursor) {
++		dirty = unite(dirty, cursor);
++		dirty = unite(dirty, _lastCursor);
++	}
++	_cursorChanged = false;
++
++	// The page drawn into last showed the frame before the last: it needs
++	// this frame's changes and the last frame's
++	Common::Rect r = unite(dirty, _lastDirty);
++	_lastDirty = dirty;
++	if (_fullFrames > 0) {
++		_fullFrames--;
++		r = Common::Rect(_mode.w, _mode.h);
++		_lastDirty = r;
++	}
++	// _lastCursor is where the cursor was drawn in the last frame; with
++	// the redraw above taking it out of both pages in turn
++	_lastCursor = cursor;
++	if (r.isEmpty())
++		return;
++
++	int pitch;
++	uint32 *page = SM_FbBackPage(&pitch);
++	if (!page)
++		return;
++	drawSurface(page, pitch, r, *s, ox, oy);
++	drawCursor(page, pitch, r);
++	SM_FbFlip();
++}
+diff --git a/backends/platform/skinkmax/skinkmax-graphics.h b/backends/platform/skinkmax/skinkmax-graphics.h
+new file mode 100644
+index 0000000..f1a2e54
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax-graphics.h
+@@ -0,0 +1,160 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#ifndef BACKENDS_PLATFORM_SKINKMAX_GRAPHICS_H
++#define BACKENDS_PLATFORM_SKINKMAX_GRAPHICS_H
++
++#include "backends/graphics/graphics.h"
++#include "common/rect.h"
++#include "graphics/surface.h"
++
++/*
++ * The screen, drawn by the CPU into Skink Max's framebuffer. Whatever is
++ * shown, the game's screen or the overlay (the launcher, the menus), is
++ * shown at its own size, unscaled, in the framebuffer mode that fits it:
++ * up to 320x240 in a 320-wide mode the hardware doubles, up to 640x480 in
++ * a 640-wide one, centred. Each frame only what changed is drawn: the
++ * framebuffer has two pages, each frame drawn into the one not shown,
++ * so the parts changed in this frame and the one before.
++ *
++ * The overlay is 640x400, or 640x480 under a game taller than 400. The
++ * mouse is kept in the coordinates of what it points at: the overlay's
++ * when the GUI is up, else the game's.
++ */
++class SkinkMaxGraphicsManager : public GraphicsManager {
++public:
++	SkinkMaxGraphicsManager();
++	~SkinkMaxGraphicsManager() override;
++
++	bool hasFeature(OSystem::Feature f) const override;
++	void setFeatureState(OSystem::Feature f, bool enable) override;
++	bool getFeatureState(OSystem::Feature f) const override;
++
++#ifdef USE_RGB_COLOR
++	Graphics::PixelFormat getScreenFormat() const override { return _gameScreen.format; }
++	Common::List<Graphics::PixelFormat> getSupportedFormats() const override;
++#endif
++	void initSize(uint width, uint height, const Graphics::PixelFormat *format = nullptr) override;
++	int getScreenChangeID() const override { return _screenChangeID; }
++
++	void beginGFXTransaction() override;
++	OSystem::TransactionError endGFXTransaction() override;
++
++	int16 getHeight() const override { return _gameScreen.h; }
++	int16 getWidth() const override { return _gameScreen.w; }
++	void setPalette(const byte *colors, uint start, uint num) override;
++	void grabPalette(byte *colors, uint start, uint num) const override;
++	void copyRectToScreen(const void *buf, int pitch, int x, int y, int w, int h) override;
++	Graphics::Surface *lockScreen() override;
++	void unlockScreen() override;
++	void fillScreen(uint32 col) override;
++	void fillScreen(const Common::Rect &r, uint32 col) override;
++	void updateScreen() override;
++	void setShakePos(int shakeXOffset, int shakeYOffset) override;
++	void setFocusRectangle(const Common::Rect &rect) override {}
++	void clearFocusRectangle() override {}
++
++	void showOverlay(bool inGUI) override;
++	void hideOverlay() override;
++	bool isOverlayVisible() const override { return _overlayVisible; }
++	Graphics::PixelFormat getOverlayFormat() const override { return _overlay.format; }
++	void clearOverlay() override;
++	void grabOverlay(Graphics::Surface &surface) const override;
++	void copyRectToOverlay(const void *buf, int pitch, int x, int y, int w, int h) override;
++	int16 getOverlayHeight() const override { return _overlay.h; }
++	int16 getOverlayWidth() const override { return _overlay.w; }
++
++	bool showMouse(bool visible) override;
++	void warpMouse(int x, int y) override;
++	void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, uint32 keycolor,
++	                    const Graphics::PixelFormat *format, const byte *mask, frac_t scaleX, frac_t scaleY) override;
++	void setCursorPalette(const byte *colors, uint start, uint num) override;
++
++	// For the system's events: the mouse moved by the mouse's own counts,
++	// and where it is now, in the coordinates of what it points at
++	void moveMouse(int dx, int dy);
++	Common::Point getMousePosition() const;
++
++private:
++	struct Mode {
++		int w, h;
++	};
++
++	// The surface it points at, and its size
++	const Graphics::Surface &activeSurface() const;
++	void setMouseArea(int w, int h);
++	void resizeOverlay();
++
++	static Mode modeFor(int w, int h);
++	static uint32 toXRGB(const Graphics::PixelFormat &format, uint32 color);
++	void buildTables();
++	void dirtyGame(const Common::Rect &r);
++	void dirtyOverlay(const Common::Rect &r);
++	Common::Rect cursorRect() const;
++	void drawSurface(uint32 *page, int pitch, const Common::Rect &r, const Graphics::Surface &s, int ox, int oy);
++	void drawCursor(uint32 *page, int pitch, const Common::Rect &r);
++
++	Graphics::Surface _gameScreen;
++	Graphics::Surface _overlay;
++	uint32 _palette[256];
++	byte _paletteRGB[256 * 3];
++	uint32 _cursorPalette[256];
++	bool _cursorPaletteEnabled;
++
++	// RGB565 and RGB555 to XRGB8888, the low byte's part and the high's
++	uint32 _rgb565Lo[256], _rgb565Hi[256];
++	uint32 _rgb555Lo[256], _rgb555Hi[256];
++
++	bool _inTransaction;
++	uint _newWidth, _newHeight;
++	Graphics::PixelFormat _newFormat;
++	int _screenChangeID;
++
++	bool _overlayVisible;
++	bool _overlayInGUI;
++	int _shakeX, _shakeY;
++
++	// Changed since the last frame, in the surface's coordinates
++	Common::Rect _gameDirty, _overlayDirty;
++	bool _redrawAll;
++
++	// The framebuffer: its mode, what it last showed, the parts redrawn
++	// in the last frame and the cursor's place in it
++	Mode _mode;
++	const Graphics::Surface *_shown;
++	Common::Rect _lastDirty;
++	Common::Rect _lastCursor;
++	int _fullFrames;
++
++	// The cursor
++	Graphics::Surface _cursor;
++	byte *_cursorMask;
++	int _hotX, _hotY;
++	uint32 _keyColor;
++	bool _cursorVisible;
++	bool _cursorChanged;
++
++	// The mouse: 1/256ths of a pixel, in an area mouseW x mouseH
++	int _mouseX, _mouseY;
++	int _mouseW, _mouseH;
++};
++
++#endif
+diff --git a/backends/platform/skinkmax/skinkmax-mixer.cpp b/backends/platform/skinkmax/skinkmax-mixer.cpp
+new file mode 100644
+index 0000000..60f8992
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax-mixer.cpp
+@@ -0,0 +1,121 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
++#include "common/scummsys.h"
++
++#include "backends/platform/skinkmax/skinkmax-mixer.h"
++#include "audio/mixer_intern.h"
++#include "common/textconsole.h"
++
++#include <alsa/asoundlib.h>
++#include <string.h>
++#include <unistd.h>
++
++enum {
++	kRate = 48000,
++	kChannels = 2,
++	kPeriod = 512,
++	kPeriods = 4
++};
++
++SkinkMaxMixerManager::SkinkMaxMixerManager() :
++	_pcm(nullptr), _threadRunning(false), _stop(false) {
++}
++
++SkinkMaxMixerManager::~SkinkMaxMixerManager() {
++	_stop = true;
++	if (_threadRunning)
++		pthread_join(_thread, nullptr);
++	if (_pcm) {
++		snd_pcm_drop((snd_pcm_t *)_pcm);
++		snd_pcm_close((snd_pcm_t *)_pcm);
++	}
++}
++
++void SkinkMaxMixerManager::init() {
++	snd_pcm_t *pcm;
++	int err = snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
++	if (err >= 0) {
++		err = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16, SND_PCM_ACCESS_RW_INTERLEAVED,
++		                         kChannels, kRate, 1,
++		                         (unsigned)((long long)kPeriod * kPeriods * 1000000 / kRate));
++		if (err < 0)
++			snd_pcm_close(pcm);
++	}
++
++	// Without sound, a mixer all the same, its sounds never played
++	_mixer = new Audio::MixerImpl(kRate, true, kPeriod);
++	if (err < 0) {
++		warning("ALSA: %s; no sound", snd_strerror(err));
++		return;
++	}
++	_pcm = pcm;
++	_mixer->setReady(true);
++	_threadRunning = pthread_create(&_thread, nullptr, thread, this) == 0;
++	if (!_threadRunning)
++		warning("ALSA: no mixing thread; no sound");
++}
++
++void SkinkMaxMixerManager::suspendAudio() {
++	_audioSuspended = true;
++}
++
++int SkinkMaxMixerManager::resumeAudio() {
++	if (!_audioSuspended)
++		return -2;
++	_audioSuspended = false;
++	return 0;
++}
++
++void *SkinkMaxMixerManager::thread(void *self) {
++	((SkinkMaxMixerManager *)self)->run();
++	return nullptr;
++}
++
++// A period at a time: mixed (silence while suspended), then written,
++// the write waiting while ALSA's buffer is full
++void SkinkMaxMixerManager::run() {
++	snd_pcm_t *pcm = (snd_pcm_t *)_pcm;
++	int16 buf[kPeriod * kChannels];
++
++	while (!_stop) {
++		if (_audioSuspended)
++			memset(buf, 0, sizeof(buf));
++		else
++			_mixer->mixCallback((byte *)buf, sizeof(buf));
++
++		const int16 *p = buf;
++		snd_pcm_sframes_t left = kPeriod;
++		while (left > 0 && !_stop) {
++			snd_pcm_sframes_t n = snd_pcm_writei(pcm, p, left);
++			if (n < 0) {
++				if (snd_pcm_recover(pcm, (int)n, 1) < 0) {
++					warning("ALSA: %s; sound stopped", snd_strerror((int)n));
++					return;
++				}
++				continue;
++			}
++			p += n * kChannels;
++			left -= n;
++		}
++	}
++}
+diff --git a/backends/platform/skinkmax/skinkmax-mixer.h b/backends/platform/skinkmax/skinkmax-mixer.h
+new file mode 100644
+index 0000000..9226ef2
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax-mixer.h
+@@ -0,0 +1,53 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#ifndef BACKENDS_PLATFORM_SKINKMAX_MIXER_H
++#define BACKENDS_PLATFORM_SKINKMAX_MIXER_H
++
++#include "backends/mixer/mixer.h"
++
++#include <pthread.h>
++
++/*
++ * Sound through ALSA's default device, as the Build engine ports have it
++ * (jfaudiolib's ALSA driver): 16-bit stereo at 48 kHz in periods of 512
++ * frames, mixed and written by a thread of its own.
++ */
++class SkinkMaxMixerManager : public MixerManager {
++public:
++	SkinkMaxMixerManager();
++	~SkinkMaxMixerManager() override;
++
++	void init() override;
++	void suspendAudio() override;
++	int resumeAudio() override;
++
++private:
++	static void *thread(void *self);
++	void run();
++
++	void *_pcm;
++	pthread_t _thread;
++	bool _threadRunning;
++	volatile bool _stop;
++};
++
++#endif
+diff --git a/backends/platform/skinkmax/skinkmax-opl.cpp b/backends/platform/skinkmax/skinkmax-opl.cpp
+new file mode 100644
+index 0000000..8b0136d
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax-opl.cpp
+@@ -0,0 +1,221 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++/*
++ * Skink Max's OPL3: the chip itself, its four ports mapped from
++ * /dev/opl3 as bytes 0 to 3, laid out as an ISA card's at 0x388 (0 the
++ * index, 1 the data, 2 the second bank's index, 3 its data). The core
++ * holds a write until the chip has taken it, so no delays.
++ *
++ * The callbacks run on a thread of their own at the rate asked for,
++ * not through the timer manager, which RealChip limits to 100 a second
++ * (several calls bunched into each).
++ */
++
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
++#include "common/scummsys.h"
++
++#include "common/textconsole.h"
++#include "audio/fmopl.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/mman.h>
++
++namespace OPL {
++namespace SkinkMax {
++
++class OPL : public ::OPL::OPL {
++public:
++	explicit OPL(Config::OplType type);
++	~OPL() override;
++
++	bool init() override;
++	void reset() override;
++
++	void write(int a, int v) override;
++	void writeReg(int r, int v) override;
++
++	void setCallbackFrequency(int timerFrequency) override;
++
++protected:
++	void startCallbacks(int timerFrequency) override;
++	void stopCallbacks() override;
++
++private:
++	static void *callbackThread(void *self);
++	void out(int r, int v);
++
++	Config::OplType _type;
++	int _fd;
++	volatile uint8 *_ports;
++	int _index;
++
++	pthread_t _thread;
++	bool _threadRunning;
++	volatile bool _threadStop;
++	int _freq;
++};
++
++OPL::OPL(Config::OplType type) :
++	_type(type), _fd(-1), _ports(nullptr), _index(0), _threadRunning(false),
++	_threadStop(false), _freq(0) {
++}
++
++OPL::~OPL() {
++	stop();
++	if (_ports) {
++		reset();
++		munmap((void *)_ports, 4096);
++		close(_fd);
++	}
++}
++
++bool OPL::init() {
++	_fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
++	if (_fd < 0) {
++		warning("/dev/opl3: %s", strerror(errno));
++		return false;
++	}
++	void *ports = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0);
++	if (ports == MAP_FAILED) {
++		warning("mmap /dev/opl3: %s", strerror(errno));
++		close(_fd);
++		_fd = -1;
++		return false;
++	}
++	_ports = (volatile uint8 *)ports;
++	reset();
++	return true;
++}
++
++// The chip as at power on, whatever the last program left: OPL3 mode to
++// reach the second bank, every register of both banks zeroed, OPL2 mode
++// again. Then, for two OPL2s, OPL3 mode and their panning.
++void OPL::reset() {
++	out(0x105, 1);
++	out(0x104, 0);
++	for (int r = 0x1b0; r <= 0x1b8; r++)
++		out(r, 0);
++	for (int r = 0x120; r <= 0x1f5; r++)
++		out(r, 0);
++	out(0x105, 0);
++	for (int r = 0xb0; r <= 0xb8; r++)
++		out(r, 0);
++	for (int r = 0x01; r <= 0xf5; r++)
++		out(r, 0);
++	_index = 0;
++	_rhythmMode = false;
++	initDualOpl2OnOpl3(_type);
++}
++
++void OPL::write(int port, int val) {
++	if (port & 1) {
++		writeReg(_index, val);
++	} else if (_type == Config::kOpl2) {
++		_index = val & 0xff;
++	} else {
++		_index = (val & 0xff) | ((port << 7) & 0x100);
++	}
++}
++
++void OPL::writeReg(int r, int v) {
++	r &= _type == Config::kOpl2 ? 0xff : 0x1ff;
++	v &= 0xff;
++
++	if (!emulateDualOpl2OnOpl3(r, v, _type))
++		return;
++	out(r, v);
++}
++
++void OPL::out(int r, int v) {
++	if (!_ports)
++		return;
++	const int bank = (r >> 7) & 2;
++	_ports[bank] = r & 0xff;
++	_ports[bank + 1] = v;
++}
++
++void OPL::setCallbackFrequency(int timerFrequency) {
++	stopCallbacks();
++	startCallbacks(timerFrequency);
++}
++
++void OPL::startCallbacks(int timerFrequency) {
++	_freq = timerFrequency;
++	_threadStop = false;
++	_threadRunning = pthread_create(&_thread, nullptr, callbackThread, this) == 0;
++	if (!_threadRunning)
++		warning("OPL: no callback thread: %s", strerror(errno));
++}
++
++void OPL::stopCallbacks() {
++	if (!_threadRunning)
++		return;
++	_threadStop = true;
++	// Called from a callback (a driver stopping itself), it can't wait
++	// on its own thread
++	if (pthread_equal(pthread_self(), _thread))
++		pthread_detach(_thread);
++	else
++		pthread_join(_thread, nullptr);
++	_threadRunning = false;
++}
++
++// The callback _freq times a second, against CLOCK_MONOTONIC so the rate
++// doesn't drift; after a stall of more than a tenth of a second the
++// time is caught up rather than the missed calls made at once
++void *OPL::callbackThread(void *self) {
++	OPL *opl = (OPL *)self;
++	const long long period = 1000000000LL / opl->_freq;
++	struct timespec next;
++
++	clock_gettime(CLOCK_MONOTONIC, &next);
++	while (!opl->_threadStop) {
++		long long ns = next.tv_nsec + period;
++		next.tv_sec += ns / 1000000000LL;
++		next.tv_nsec = ns % 1000000000LL;
++		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, nullptr) == EINTR) {
++		}
++		if (opl->_threadStop)
++			break;
++		if (opl->_callback && opl->_callback->isValid())
++			(*opl->_callback)();
++
++		struct timespec now;
++		clock_gettime(CLOCK_MONOTONIC, &now);
++		long long behind = (now.tv_sec - next.tv_sec) * 1000000000LL + (now.tv_nsec - next.tv_nsec);
++		if (behind > 100000000LL)
++			next = now;
++	}
++	return nullptr;
++}
++
++::OPL::OPL *create(Config::OplType type) {
++	return new OPL(type);
++}
++
++} // End of namespace SkinkMax
++} // End of namespace OPL
+diff --git a/backends/platform/skinkmax/skinkmax.cpp b/backends/platform/skinkmax/skinkmax.cpp
+new file mode 100644
+index 0000000..832d6b4
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax.cpp
+@@ -0,0 +1,546 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++/*
++ * ScummVM on Skink Max, without SDL: the framebuffer (skinkmax-graphics),
++ * ALSA (skinkmax-mixer), the OPL3 (skinkmax-opl), and the console's
++ * keyboard and the first mouse, read as the other Skink Max ports read
++ * them (sys.c). Files, saves, settings and plugins as on any POSIX
++ * system, where SDL's POSIX backend keeps them.
++ */
++
++#define FORBIDDEN_SYMBOL_ALLOW_ALL
++#include "common/scummsys.h"
++
++#include "backends/platform/skinkmax/skinkmax.h"
++#include "backends/platform/skinkmax/skinkmax-graphics.h"
++#include "backends/platform/skinkmax/skinkmax-mixer.h"
++#include "backends/platform/skinkmax/sys.h"
++
++#include "backends/events/default/default-events.h"
++#include "backends/fs/posix/posix-fs.h"
++#include "backends/fs/posix/posix-fs-factory.h"
++#include "backends/log/log.h"
++#include "backends/mutex/pthread/pthread-mutex.h"
++#include "backends/saves/posix/posix-saves.h"
++#include "backends/timer/default/default-timer.h"
++#ifdef DYNAMIC_MODULES
++#include "backends/plugins/posix/posix-provider.h"
++#endif
++#include "base/main.h"
++#include "common/config-manager.h"
++#include "common/debug.h"
++#include "engines/metaengine.h"
++#include "common/fs.h"
++
++#include <errno.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <time.h>
++
++OSystem_SkinkMax::OSystem_SkinkMax() :
++	_logger(nullptr), _timerRunning(false), _timerStop(false), _mods(Common::KBD_NUM) {
++	memset(_keysDown, 0, sizeof(_keysDown));
++	_mouseButtons = 0;
++	_fsFactory = new POSIXFilesystemFactory();
++}
++
++OSystem_SkinkMax::~OSystem_SkinkMax() {
++	// The threads stopped before what they call is gone
++	delete _mixerManager;
++	_mixerManager = nullptr;
++	_timerStop = true;
++	if (_timerRunning)
++		pthread_join(_timerThread, nullptr);
++	delete _logger;
++	_logger = nullptr;
++}
++
++void OSystem_SkinkMax::initBackend() {
++	SM_Micros();
++
++	_logger = new Backends::Log::Log(this);
++	Common::WriteStream *logFile = createLogFile();
++	if (logFile)
++		_logger->open(logFile);
++
++	if (SM_ConsoleOpen() != 0)
++		exit(1);
++	SM_MouseOpen();
++
++	_savefileManager = new POSIXSaveFileManager();
++	_timerManager = new DefaultTimerManager();
++	_eventManager = new DefaultEventManager(this);
++	_graphicsManager = new SkinkMaxGraphicsManager();
++	_mixerManager = new SkinkMaxMixerManager();
++	_mixerManager->init();
++
++	_timerRunning = pthread_create(&_timerThread, nullptr, timerThread, this) == 0;
++	if (!_timerRunning)
++		error("No timer thread: %s", strerror(errno));
++
++	BaseBackend::initBackend();
++
++	addInstalledGames();
++}
++
++// The games installed as packages, each a link in /usr/share/games/scummvm
++// to its directory: those not in the settings yet detected and added, as
++// the launcher's Add Game does, and those whose package is gone taken out.
++// Run as the backend starts, the engines' detection loaded by then
++void OSystem_SkinkMax::addInstalledGames() {
++	static const char kGames[] = "/usr/share/games/scummvm";
++	const Common::String prefix = Common::String(kGames) + "/";
++	bool changed = false;
++
++	// The games' directories already in the settings; those gone, removed
++	Common::StringArray known, gone;
++	for (const auto &d : ConfMan.getGameDomains()) {
++		const Common::String path = ConfMan.getPath("path", d._key).toString('/');
++		if (!path.hasPrefix(prefix))
++			continue;
++		if (Common::FSNode(Common::Path(path, '/')).isDirectory())
++			known.push_back(path);
++		else
++			gone.push_back(d._key);
++	}
++	for (const auto &target : gone) {
++		ConfMan.removeGameDomain(target);
++		changed = true;
++	}
++
++	Common::FSNode root(Common::Path(kGames, '/'));
++	Common::FSList dirs;
++	if (root.isDirectory() && root.getChildren(dirs, Common::FSNode::kListDirectoriesOnly)) {
++		for (const auto &dir : dirs) {
++			const Common::String path = dir.getPath().toString('/');
++			bool isKnown = false;
++			for (const auto &k : known)
++				isKnown = isKnown || k == path;
++			if (isKnown)
++				continue;
++
++			Common::FSList files;
++			if (!dir.getChildren(files, Common::FSNode::kListAll))
++				continue;
++			DetectedGames games = EngineMan.detectGames(files).listRecognizedGames();
++			for (const auto &game : games) {
++				Common::String target = EngineMan.createTargetForGame(game);
++				// The link's path, not its target's, to see it go
++				ConfMan.setPath("path", dir.getPath(), target);
++				debug("Added %s from %s", target.c_str(), path.c_str());
++				changed = true;
++			}
++		}
++	}
++
++	if (changed)
++		ConfMan.flushToDisk();
++}
++
++bool OSystem_SkinkMax::hasFeature(Feature f) {
++	if (f == kFeatureDisplayLogFile)
++		return true;
++	return ModularGraphicsBackend::hasFeature(f);
++}
++
++// The timer manager's callbacks, checked every 5 ms (SDL's backend: 10);
++// every millisecond took a tenth of the CPU
++void *OSystem_SkinkMax::timerThread(void *self) {
++	OSystem_SkinkMax *sys = (OSystem_SkinkMax *)self;
++	struct timespec ts = {0, 5000000};
++
++	while (!sys->_timerStop) {
++		nanosleep(&ts, nullptr);
++		((DefaultTimerManager *)sys->_timerManager)->handler();
++	}
++	return nullptr;
++}
++
++Common::MutexInternal *OSystem_SkinkMax::createMutex() {
++	return createPthreadMutexInternal();
++}
++
++uint32 OSystem_SkinkMax::getMillis(bool skipRecord) {
++	return (uint32)(SM_Micros() / 1000);
++}
++
++void OSystem_SkinkMax::delayMillis(uint msecs) {
++	SM_Sleep(msecs);
++}
++
++void OSystem_SkinkMax::getTimeAndDate(TimeDate &td, bool skipRecord) const {
++	time_t curTime = time(nullptr);
++	struct tm t;
++	localtime_r(&curTime, &t);
++	td.tm_sec = t.tm_sec;
++	td.tm_min = t.tm_min;
++	td.tm_hour = t.tm_hour;
++	td.tm_mday = t.tm_mday;
++	td.tm_mon = t.tm_mon;
++	td.tm_year = t.tm_year;
++	td.tm_wday = t.tm_wday;
++}
++
++void OSystem_SkinkMax::quit() {
++	destroy();
++	exit(0);
++}
++
++void OSystem_SkinkMax::logMessage(LogMessageType::Type type, const char *message) {
++	FILE *output = type == LogMessageType::kInfo || type == LogMessageType::kDebug ? stdout : stderr;
++	fputs(message, output);
++	fflush(output);
++	if (_logger)
++		_logger->print(message);
++}
++
++// --------------------------------------------------------------- the files
++
++void OSystem_SkinkMax::addSysArchivesToSearchSet(Common::SearchSet &s, int priority) {
++#ifdef DATA_PATH
++	Common::FSNode dataNode(DATA_PATH);
++	if (dataNode.exists() && dataNode.isDirectory())
++		s.add(DATA_PATH, new Common::FSDirectory(dataNode, 4), priority);
++#endif
++	s.addDirectory(".", ".", priority - 1);
++}
++
++// ~/.scummvmrc if there is one, else scummvm.ini in XDG_CONFIG_HOME's
++// scummvm, ~/.config/scummvm without it
++Common::Path OSystem_SkinkMax::getDefaultConfigFileName() {
++	const char *home = getenv("HOME");
++	if (home && *home) {
++		Common::String old = Common::String(home) + "/.scummvmrc";
++		struct stat sb;
++		if (stat(old.c_str(), &sb) == 0)
++			return Common::Path(old, '/');
++	}
++
++	Common::String prefix;
++	const char *xdg = getenv("XDG_CONFIG_HOME");
++	if (xdg && *xdg) {
++		prefix = xdg;
++	} else if (home && *home && Posix::assureDirectoryExists(".config", home)) {
++		prefix = Common::String(home) + "/.config";
++	}
++	if (!prefix.empty() && Posix::assureDirectoryExists("scummvm", prefix.c_str()))
++		return Common::Path(prefix + "/scummvm/scummvm.ini", '/');
++	return Common::Path("scummvm.ini");
++}
++
++// scummvm.log in XDG_CACHE_HOME's scummvm/logs, ~/.cache's without it
++Common::Path OSystem_SkinkMax::getDefaultLogFileName() {
++	Common::String logDir;
++	const char *prefix = getenv("XDG_CACHE_HOME");
++	if (!prefix || !*prefix) {
++		prefix = getenv("HOME");
++		if (!prefix)
++			return Common::Path();
++		logDir = ".cache/";
++	}
++	logDir += "scummvm/logs";
++	if (!Posix::assureDirectoryExists(logDir, prefix))
++		return Common::Path();
++
++	Common::Path logPath(prefix);
++	logPath.joinInPlace(logDir);
++	logPath.joinInPlace("scummvm.log");
++	return logPath;
++}
++
++Common::WriteStream *OSystem_SkinkMax::createLogFile() {
++	Common::Path logFile = ConfMan.hasKey("logfile") ? ConfMan.getPath("logfile") : getDefaultLogFileName();
++	if (logFile.empty())
++		return nullptr;
++	Common::FSNode file(logFile);
++	return file.createWriteStream(false);
++}
++
++// -------------------------------------------------------------- the events
++
++namespace {
++
++struct KeyMap {
++	Common::KeyCode code;
++	char plain, shifted;
++};
++
++// Linux keycodes (linux/input-event-codes.h) to ScummVM's, and the
++// characters of a US keyboard
++const KeyMap kKeys[128] = {
++	/* 0 */ {Common::KEYCODE_INVALID, 0, 0},
++	/* 1 */ {Common::KEYCODE_ESCAPE, 27, 27},
++	/* 2 */ {Common::KEYCODE_1, '1', '!'},
++	/* 3 */ {Common::KEYCODE_2, '2', '@'},
++	/* 4 */ {Common::KEYCODE_3, '3', '#'},
++	/* 5 */ {Common::KEYCODE_4, '4', '$'},
++	/* 6 */ {Common::KEYCODE_5, '5', '%'},
++	/* 7 */ {Common::KEYCODE_6, '6', '^'},
++	/* 8 */ {Common::KEYCODE_7, '7', '&'},
++	/* 9 */ {Common::KEYCODE_8, '8', '*'},
++	/* 10 */ {Common::KEYCODE_9, '9', '('},
++	/* 11 */ {Common::KEYCODE_0, '0', ')'},
++	/* 12 */ {Common::KEYCODE_MINUS, '-', '_'},
++	/* 13 */ {Common::KEYCODE_EQUALS, '=', '+'},
++	/* 14 */ {Common::KEYCODE_BACKSPACE, 8, 8},
++	/* 15 */ {Common::KEYCODE_TAB, 9, 9},
++	/* 16 */ {Common::KEYCODE_q, 'q', 'Q'},
++	/* 17 */ {Common::KEYCODE_w, 'w', 'W'},
++	/* 18 */ {Common::KEYCODE_e, 'e', 'E'},
++	/* 19 */ {Common::KEYCODE_r, 'r', 'R'},
++	/* 20 */ {Common::KEYCODE_t, 't', 'T'},
++	/* 21 */ {Common::KEYCODE_y, 'y', 'Y'},
++	/* 22 */ {Common::KEYCODE_u, 'u', 'U'},
++	/* 23 */ {Common::KEYCODE_i, 'i', 'I'},
++	/* 24 */ {Common::KEYCODE_o, 'o', 'O'},
++	/* 25 */ {Common::KEYCODE_p, 'p', 'P'},
++	/* 26 */ {Common::KEYCODE_LEFTBRACKET, '[', '{'},
++	/* 27 */ {Common::KEYCODE_RIGHTBRACKET, ']', '}'},
++	/* 28 */ {Common::KEYCODE_RETURN, 13, 13},
++	/* 29 */ {Common::KEYCODE_LCTRL, 0, 0},
++	/* 30 */ {Common::KEYCODE_a, 'a', 'A'},
++	/* 31 */ {Common::KEYCODE_s, 's', 'S'},
++	/* 32 */ {Common::KEYCODE_d, 'd', 'D'},
++	/* 33 */ {Common::KEYCODE_f, 'f', 'F'},
++	/* 34 */ {Common::KEYCODE_g, 'g', 'G'},
++	/* 35 */ {Common::KEYCODE_h, 'h', 'H'},
++	/* 36 */ {Common::KEYCODE_j, 'j', 'J'},
++	/* 37 */ {Common::KEYCODE_k, 'k', 'K'},
++	/* 38 */ {Common::KEYCODE_l, 'l', 'L'},
++	/* 39 */ {Common::KEYCODE_SEMICOLON, ';', ':'},
++	/* 40 */ {Common::KEYCODE_QUOTE, '\'', '"'},
++	/* 41 */ {Common::KEYCODE_BACKQUOTE, '`', '~'},
++	/* 42 */ {Common::KEYCODE_LSHIFT, 0, 0},
++	/* 43 */ {Common::KEYCODE_BACKSLASH, '\\', '|'},
++	/* 44 */ {Common::KEYCODE_z, 'z', 'Z'},
++	/* 45 */ {Common::KEYCODE_x, 'x', 'X'},
++	/* 46 */ {Common::KEYCODE_c, 'c', 'C'},
++	/* 47 */ {Common::KEYCODE_v, 'v', 'V'},
++	/* 48 */ {Common::KEYCODE_b, 'b', 'B'},
++	/* 49 */ {Common::KEYCODE_n, 'n', 'N'},
++	/* 50 */ {Common::KEYCODE_m, 'm', 'M'},
++	/* 51 */ {Common::KEYCODE_COMMA, ',', '<'},
++	/* 52 */ {Common::KEYCODE_PERIOD, '.', '>'},
++	/* 53 */ {Common::KEYCODE_SLASH, '/', '?'},
++	/* 54 */ {Common::KEYCODE_RSHIFT, 0, 0},
++	/* 55 */ {Common::KEYCODE_KP_MULTIPLY, '*', '*'},
++	/* 56 */ {Common::KEYCODE_LALT, 0, 0},
++	/* 57 */ {Common::KEYCODE_SPACE, ' ', ' '},
++	/* 58 */ {Common::KEYCODE_CAPSLOCK, 0, 0},
++	/* 59 */ {Common::KEYCODE_F1, 0, 0},
++	/* 60 */ {Common::KEYCODE_F2, 0, 0},
++	/* 61 */ {Common::KEYCODE_F3, 0, 0},
++	/* 62 */ {Common::KEYCODE_F4, 0, 0},
++	/* 63 */ {Common::KEYCODE_F5, 0, 0},
++	/* 64 */ {Common::KEYCODE_F6, 0, 0},
++	/* 65 */ {Common::KEYCODE_F7, 0, 0},
++	/* 66 */ {Common::KEYCODE_F8, 0, 0},
++	/* 67 */ {Common::KEYCODE_F9, 0, 0},
++	/* 68 */ {Common::KEYCODE_F10, 0, 0},
++	/* 69 */ {Common::KEYCODE_NUMLOCK, 0, 0},
++	/* 70 */ {Common::KEYCODE_SCROLLOCK, 0, 0},
++	/* 71 */ {Common::KEYCODE_KP7, '7', 0},
++	/* 72 */ {Common::KEYCODE_KP8, '8', 0},
++	/* 73 */ {Common::KEYCODE_KP9, '9', 0},
++	/* 74 */ {Common::KEYCODE_KP_MINUS, '-', '-'},
++	/* 75 */ {Common::KEYCODE_KP4, '4', 0},
++	/* 76 */ {Common::KEYCODE_KP5, '5', 0},
++	/* 77 */ {Common::KEYCODE_KP6, '6', 0},
++	/* 78 */ {Common::KEYCODE_KP_PLUS, '+', '+'},
++	/* 79 */ {Common::KEYCODE_KP1, '1', 0},
++	/* 80 */ {Common::KEYCODE_KP2, '2', 0},
++	/* 81 */ {Common::KEYCODE_KP3, '3', 0},
++	/* 82 */ {Common::KEYCODE_KP0, '0', 0},
++	/* 83 */ {Common::KEYCODE_KP_PERIOD, '.', 0},
++	/* 84 */ {Common::KEYCODE_INVALID, 0, 0},
++	/* 85 */ {Common::KEYCODE_INVALID, 0, 0},
++	/* 86 */ {Common::KEYCODE_LESS, '<', '>'},
++	/* 87 */ {Common::KEYCODE_F11, 0, 0},
++	/* 88 */ {Common::KEYCODE_F12, 0, 0},
++	/* 89-95 */ {Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0},
++	/* 96 */ {Common::KEYCODE_KP_ENTER, 13, 13},
++	/* 97 */ {Common::KEYCODE_RCTRL, 0, 0},
++	/* 98 */ {Common::KEYCODE_KP_DIVIDE, '/', '/'},
++	/* 99 */ {Common::KEYCODE_SYSREQ, 0, 0},
++	/* 100 */ {Common::KEYCODE_RALT, 0, 0},
++	/* 101 */ {Common::KEYCODE_INVALID, 0, 0},
++	/* 102 */ {Common::KEYCODE_HOME, 0, 0},
++	/* 103 */ {Common::KEYCODE_UP, 0, 0},
++	/* 104 */ {Common::KEYCODE_PAGEUP, 0, 0},
++	/* 105 */ {Common::KEYCODE_LEFT, 0, 0},
++	/* 106 */ {Common::KEYCODE_RIGHT, 0, 0},
++	/* 107 */ {Common::KEYCODE_END, 0, 0},
++	/* 108 */ {Common::KEYCODE_DOWN, 0, 0},
++	/* 109 */ {Common::KEYCODE_PAGEDOWN, 0, 0},
++	/* 110 */ {Common::KEYCODE_INSERT, 0, 0},
++	/* 111 */ {Common::KEYCODE_DELETE, 127, 127},
++	/* 112-116 */ {Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0},
++	/* 117 */ {Common::KEYCODE_KP_EQUALS, '=', '='},
++	/* 118 */ {Common::KEYCODE_INVALID, 0, 0},
++	/* 119 */ {Common::KEYCODE_PAUSE, 0, 0},
++	/* 120-124 */ {Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0}, {Common::KEYCODE_INVALID, 0, 0},
++	{Common::KEYCODE_INVALID, 0, 0},
++	/* 125 */ {Common::KEYCODE_LSUPER, 0, 0},
++	/* 126 */ {Common::KEYCODE_RSUPER, 0, 0},
++	/* 127 */ {Common::KEYCODE_MENU, 0, 0},
++};
++
++OSystem_SkinkMax *g_skinkmax;
++
++} // End of anonymous namespace
++
++void OSystem_SkinkMax::keyCallback(int code, int pressed) {
++	g_skinkmax->key(code, pressed != 0);
++}
++
++// The ascii as SDL's backend gives it: F1 to F9 their codes, the keypad's
++// digits only with Num Lock on, the arrows and the like their keycodes,
++// Ctrl and Alt the unshifted letter, else the US keyboard's character
++void OSystem_SkinkMax::key(int code, bool pressed) {
++	if (code <= 0 || code >= 128 || kKeys[code].code == Common::KEYCODE_INVALID)
++		return;
++	const KeyMap &k = kKeys[code];
++
++	const bool repeat = pressed && _keysDown[code];
++	_keysDown[code] = pressed;
++
++	// The modifiers: held (either of a pair), or toggled by a press
++	byte held = 0;
++	if (_keysDown[42] || _keysDown[54])
++		held |= Common::KBD_SHIFT;
++	if (_keysDown[29] || _keysDown[97])
++		held |= Common::KBD_CTRL;
++	if (_keysDown[56] || _keysDown[100])
++		held |= Common::KBD_ALT;
++	if (_keysDown[125] || _keysDown[126])
++		held |= Common::KBD_META;
++	_mods = (_mods & Common::KBD_STICKY) | held;
++	if (pressed && !repeat) {
++		if (k.code == Common::KEYCODE_CAPSLOCK)
++			_mods ^= Common::KBD_CAPS;
++		else if (k.code == Common::KEYCODE_NUMLOCK)
++			_mods ^= Common::KBD_NUM;
++		else if (k.code == Common::KEYCODE_SCROLLOCK)
++			_mods ^= Common::KBD_SCRL;
++	}
++
++	const bool shift = (_mods & Common::KBD_SHIFT) != 0;
++	uint16 ascii;
++	if (k.code >= Common::KEYCODE_F1 && k.code <= Common::KEYCODE_F9) {
++		ascii = k.code - Common::KEYCODE_F1 + Common::ASCII_F1;
++	} else if (k.code >= Common::KEYCODE_KP0 && k.code <= Common::KEYCODE_KP_PERIOD) {
++		ascii = (_mods & Common::KBD_NUM) ? k.plain : 0;
++	} else if (k.code >= Common::KEYCODE_UP && k.code <= Common::KEYCODE_PAGEDOWN) {
++		ascii = k.code;
++	} else if (_mods & (Common::KBD_CTRL | Common::KBD_ALT)) {
++		ascii = k.plain >= 'a' && k.plain <= 'z' && shift ? k.shifted : (k.plain ? k.plain : 0);
++	} else if (k.plain) {
++		bool upper = shift;
++		if (k.plain >= 'a' && k.plain <= 'z' && (_mods & Common::KBD_CAPS))
++			upper = !upper;
++		ascii = upper ? k.shifted : k.plain;
++	} else if (k.code >= Common::KEYCODE_NUMLOCK && k.code < Common::KEYCODE_LAST) {
++		ascii = 0;
++	} else {
++		ascii = k.code;
++	}
++
++	Common::Event e;
++	e.type = pressed ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
++	e.kbdRepeat = repeat;
++	e.kbd = Common::KeyState(k.code, ascii, _mods);
++	_events.push(e);
++}
++
++void OSystem_SkinkMax::pollInput() {
++	g_skinkmax = this;
++	SM_PollKeyboard(keyCallback);
++
++	SkinkMaxGraphicsManager *gfx = (SkinkMaxGraphicsManager *)_graphicsManager;
++	int dx, dy, wheel;
++	unsigned buttons;
++	SM_PollMouse(&dx, &dy, &buttons, &wheel);
++
++	Common::Event e;
++	if (dx || dy) {
++		Common::Point before = gfx->getMousePosition();
++		gfx->moveMouse(dx, dy);
++		e.mouse = gfx->getMousePosition();
++		if (e.mouse != before) {
++			e.type = Common::EVENT_MOUSEMOVE;
++			e.relMouse = Common::Point(dx, dy);
++			_events.push(e);
++		}
++	}
++	e.mouse = gfx->getMousePosition();
++	e.relMouse = Common::Point();
++
++	static const Common::EventType down[3] = {Common::EVENT_LBUTTONDOWN, Common::EVENT_RBUTTONDOWN, Common::EVENT_MBUTTONDOWN};
++	static const Common::EventType up[3] = {Common::EVENT_LBUTTONUP, Common::EVENT_RBUTTONUP, Common::EVENT_MBUTTONUP};
++	for (int i = 0; i < 3; i++) {
++		const unsigned bit = 1u << i;
++		if ((buttons ^ _mouseButtons) & bit) {
++			e.type = (buttons & bit) ? down[i] : up[i];
++			_events.push(e);
++		}
++	}
++	_mouseButtons = buttons;
++
++	for (; wheel > 0; wheel--) {
++		e.type = Common::EVENT_WHEELUP;
++		_events.push(e);
++	}
++	for (; wheel < 0; wheel++) {
++		e.type = Common::EVENT_WHEELDOWN;
++		_events.push(e);
++	}
++}
++
++bool OSystem_SkinkMax::pollEvent(Common::Event &event) {
++	if (_events.empty())
++		pollInput();
++	if (_events.empty())
++		return false;
++	event = _events.pop();
++	return true;
++}
++
++// ----------------------------------------------------------------- main
++
++int main(int argc, char *argv[]) {
++	g_system = new OSystem_SkinkMax();
++
++#ifdef DYNAMIC_MODULES
++	PluginManager::instance().addPluginProvider(new POSIXPluginProvider());
++#endif
++
++	int res = scummvm_main(argc, argv);
++	g_system->destroy();
++	return res;
++}
+diff --git a/backends/platform/skinkmax/skinkmax.h b/backends/platform/skinkmax/skinkmax.h
+new file mode 100644
+index 0000000..182688a
+--- /dev/null
++++ b/backends/platform/skinkmax/skinkmax.h
+@@ -0,0 +1,83 @@
++/* ScummVM - Graphic Adventure Engine
++ *
++ * ScummVM is the legal property of its developers, whose names
++ * are too numerous to list here. Please refer to the COPYRIGHT
++ * file distributed with this source distribution.
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ */
++
++#ifndef BACKENDS_PLATFORM_SKINKMAX_H
++#define BACKENDS_PLATFORM_SKINKMAX_H
++
++#include "backends/modular-backend.h"
++#include "common/events.h"
++#include "common/queue.h"
++
++#include <pthread.h>
++
++namespace Backends {
++namespace Log {
++class Log;
++}
++}
++
++class OSystem_SkinkMax : public ModularMixerBackend, public ModularGraphicsBackend, Common::EventSource {
++public:
++	OSystem_SkinkMax();
++	~OSystem_SkinkMax() override;
++
++	void initBackend() override;
++	bool hasFeature(Feature f) override;
++
++	bool pollEvent(Common::Event &event) override;
++
++	Common::MutexInternal *createMutex() override;
++	uint32 getMillis(bool skipRecord = false) override;
++	void delayMillis(uint msecs) override;
++	void getTimeAndDate(TimeDate &td, bool skipRecord = false) const override;
++
++	void quit() override;
++
++	void logMessage(LogMessageType::Type type, const char *message) override;
++
++	void addSysArchivesToSearchSet(Common::SearchSet &s, int priority) override;
++
++protected:
++	Common::Path getDefaultConfigFileName() override;
++	Common::Path getDefaultLogFileName() override;
++
++private:
++	Common::WriteStream *createLogFile();
++	void addInstalledGames();
++
++	static void *timerThread(void *self);
++	static void keyCallback(int code, int pressed);
++	void key(int code, bool pressed);
++	void pollInput();
++
++	Backends::Log::Log *_logger;
++
++	pthread_t _timerThread;
++	bool _timerRunning;
++	volatile bool _timerStop;
++
++	Common::Queue<Common::Event> _events;
++	bool _keysDown[128];
++	byte _mods;
++	unsigned _mouseButtons;
++};
++
++#endif
+diff --git a/backends/platform/skinkmax/sys.c b/backends/platform/skinkmax/sys.c
+new file mode 100644
+index 0000000..92dc274
+--- /dev/null
++++ b/backends/platform/skinkmax/sys.c
+@@ -0,0 +1,433 @@
++/*
++ * ScummVM on Skink Max: the system underneath its backend
++ * (skinkmax.cpp, skinkmax-graphics.cpp). Omnispeak's Skink Max code (skinkmax-cports
++ * user/keen4), which is Cave Story's (user/cavestory), Rise of the
++ * Triad's (user/rott) and Duke Nukem 3D's, which began from czduke's
++ * czlayer.c:
++ *
++ *   console  : the one the game is started from, or, started from
++ *              elsewhere (an X terminal, SSH), the first free one, in
++ *              graphics mode, its modes put back as the game exits
++ *   keyboard : that console's, read raw (K_MEDIUMRAW)
++ *   mouse    : the first event device with X and Y movement and a left
++ *              button
++ *   time     : CLOCK_MONOTONIC
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#define _GNU_SOURCE
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "sys.h"
++
++/* ------------------------------------------------------------------ time */
++
++uint64_t SM_Micros(void)
++{
++	static uint64_t base;
++	struct timespec ts;
++	uint64_t t;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++	if (!base)
++		base = t;
++	return t - base;
++}
++
++void SM_Sleep(int ms)
++{
++	struct timespec ts;
++
++	if (ms <= 0)
++		return;
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
++	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++	{
++	}
++}
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;		/* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1; /* the console that was showing, if switched */
++static struct termios con_old_term;
++
++static void (*restore_hooks[4])(void);
++static int restore_hook_count;
++
++void SM_AtRestore(void (*fn)(void))
++{
++	if (restore_hook_count < 4)
++		restore_hooks[restore_hook_count++] = fn;
++}
++
++void SM_ConsoleRestore(void)
++{
++	int i;
++
++	for (i = 0; i < restore_hook_count; i++)
++		restore_hooks[i]();
++	restore_hook_count = 0;
++	if (con < 0)
++		return;
++	ioctl(con, KDSKBMODE, con_old_kbmode);
++	ioctl(con, KDSETMODE, KD_TEXT);
++	tcsetattr(con, TCSANOW, &con_old_term);
++	if (con_old_vt > 0)
++	{
++		ioctl(con, VT_ACTIVATE, con_old_vt);
++		ioctl(con, VT_WAITACTIVE, con_old_vt);
++	}
++	close(con);
++	con = -1;
++}
++
++static void fatal_signal(int sig)
++{
++	SM_ConsoleRestore();
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++
++/* Started from elsewhere, the game needs a virtual terminal as its
++ * controlling terminal: the kernel lets only that process, or root,
++ * switch to it and set its modes. So, before main, the game moves to a
++ * child in a session of its own, which opens the first free one; the
++ * process started waits for it, passes on the signals meant for it (the
++ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
++ * are found through /dev/tty0 as root, or else through the first one the
++ * user may open: their own console, or 7 to 63, which base-skinkmax gives
++ * the video group */
++static int vt_fd = -1, vt_num = -1, vt_errno;
++static pid_t vt_child;
++
++static void vt_pass_signal(int sig)
++{
++	if (vt_child > 0)
++		kill(vt_child, sig);
++}
++
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++	int mode;
++
++	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
++static int vt_free(void)
++{
++	char name[16];
++	int fd, n, vt = -1;
++
++	fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++	for (n = 1; fd < 0 && n < 64; n++)
++	{
++		snprintf(name, sizeof(name), "/dev/tty%d", n);
++		fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++	}
++	if (fd < 0)
++		return -1;
++	if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
++		vt = -1;
++	close(fd);
++	return vt;
++}
++
++__attribute__((constructor)) static void vt_detach(void)
++{
++	static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
++	char name[16];
++	int kbmode, status;
++	size_t i;
++	pid_t pid;
++
++	if (on_console(&kbmode))
++		return; /* on a console */
++	vt_num = vt_free();
++	if (vt_num < 1)
++	{
++		vt_errno = errno;
++		return;
++	}
++	pid = fork();
++	if (pid < 0)
++	{
++		vt_errno = errno;
++		return;
++	}
++	if (pid > 0)
++	{
++		vt_child = pid;
++		for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
++			signal(passed[i], vt_pass_signal);
++		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
++		{
++		}
++		if (WIFSIGNALED(status))
++		{
++			signal(WTERMSIG(status), SIG_DFL);
++			raise(WTERMSIG(status));
++		}
++		_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
++	}
++	setsid();
++	snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
++	vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
++	if (vt_fd < 0)
++		vt_errno = errno;
++}
++
++int SM_ConsoleOpen(void)
++{
++	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
++								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
++	struct termios t;
++	struct vt_stat vts;
++	struct stat st;
++	char name[16];
++	int vt = -1;
++	size_t i;
++
++	if (con >= 0)
++		return 0;
++
++	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
++	{
++		/* Started from a console: that one, already showing */
++		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++	}
++	else
++	{
++		/* Started from elsewhere: the virtual terminal vt_detach opened */
++		if (vt_fd < 0)
++		{
++			fprintf(stderr,
++					"scummvm: not on a console, and no virtual terminal to "
++					"use: %s\n",
++					vt_errno ? strerror(vt_errno) : "none free");
++			return -1;
++		}
++		vt = vt_num;
++		snprintf(name, sizeof(name), "/dev/tty%d", vt);
++		con = vt_fd;
++		vt_fd = -1;
++		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
++			ioctl(con, VT_GETSTATE, &vts) != 0)
++		{
++			fprintf(stderr, "scummvm: %s isn't a virtual terminal\n", name);
++			close(con);
++			con = -1;
++			return -1;
++		}
++		con_old_vt = vts.v_active;
++	}
++	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
++	{
++		fprintf(stderr, "scummvm: %s: %s\n", name, strerror(errno));
++		if (con >= 0)
++			close(con);
++		con = -1;
++		return -1;
++	}
++	if (vt > 0 &&
++		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
++	{
++		fprintf(stderr, "scummvm: can't switch to %s: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
++	{
++		fprintf(stderr, "scummvm: can't put %s in graphics mode: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	/* No echo, signals or line buffering; reads that return at once
++	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++	 * shares); and the keyboard's keycodes, with presses and releases */
++	t = con_old_term;
++	cfmakeraw(&t);
++	t.c_cc[VMIN] = 0;
++	t.c_cc[VTIME] = 0;
++	tcsetattr(con, TCSAFLUSH, &t);
++	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
++	{
++		fprintf(stderr, "scummvm: can't read %s's keyboard raw: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	atexit(SM_ConsoleRestore);
++	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
++		signal(fatal[i], fatal_signal);
++	return 0;
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++void SM_PollKeyboard(void (*key)(int code, int pressed))
++{
++	static unsigned char seq[3];
++	static int seq_len;
++	unsigned char buf[64];
++	ssize_t n, i;
++
++	if (con < 0)
++		return;
++	while ((n = read(con, buf, sizeof(buf))) > 0)
++	{
++		for (i = 0; i < n; i++)
++		{
++			if (seq_len > 0)
++			{
++				seq[seq_len++] = buf[i];
++				if (seq_len == 3)
++				{
++					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
++						!(seq[0] & 0x80));
++					seq_len = 0;
++				}
++			}
++			else if ((buf[i] & 0x7f) == 0)
++			{
++				seq[0] = buf[i];
++				seq_len = 1;
++			}
++			else
++			{
++				key(buf[i] & 0x7f, !(buf[i] & 0x80));
++			}
++		}
++	}
++}
++
++/* ---------------------------------------------------------- event devices */
++
++int SM_HasBit(const unsigned long *bits, int bit)
++{
++	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++/* The event devices in /dev/input order (event0, event1, ... event10) */
++int SM_EventPaths(char paths[][32], int max)
++{
++	int found = 0, i;
++
++	for (i = 0; i < 64 && found < max; i++)
++	{
++		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
++		if (access(paths[found], F_OK) == 0)
++			found++;
++	}
++	return found;
++}
++
++static int mouse_fd = -1;
++static unsigned mouse_buttons;
++
++int SM_MouseOpen(void)
++{
++	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
++	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
++	char paths[64][32];
++	int n, i, fd;
++
++	if (mouse_fd >= 0)
++		return 0;
++	n = SM_EventPaths(paths, 64);
++	for (i = 0; i < n && mouse_fd < 0; i++)
++	{
++		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0)
++			continue;
++		memset(rel, 0, sizeof(rel));
++		memset(key, 0, sizeof(key));
++		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
++			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
++			SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
++			SM_HasBit(key, BTN_LEFT))
++		{
++			mouse_fd = fd;
++			printf("scummvm: mouse on %s\n", paths[i]);
++		}
++		else
++		{
++			close(fd);
++		}
++	}
++	if (mouse_fd < 0)
++		printf("scummvm: no mouse (none, or no access to /dev/input)\n");
++	return mouse_fd < 0 ? -1 : 0;
++}
++
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
++{
++	struct input_event ie[32];
++	ssize_t n, i;
++
++	*dx = *dy = *wheel = 0;
++	if (mouse_fd >= 0)
++	{
++		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
++		{
++			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
++			{
++				if (ie[i].type == EV_REL && ie[i].code == REL_X)
++					*dx += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
++					*dy += ie[i].value;
++				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
++					*wheel += ie[i].value;
++				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
++						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
++				{
++					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
++					if (ie[i].value)
++						mouse_buttons |= bit;
++					else
++						mouse_buttons &= ~bit;
++				}
++			}
++		}
++	}
++	*buttons = mouse_buttons;
++}
+diff --git a/backends/platform/skinkmax/sys.h b/backends/platform/skinkmax/sys.h
+new file mode 100644
+index 0000000..97155e3
+--- /dev/null
++++ b/backends/platform/skinkmax/sys.h
+@@ -0,0 +1,47 @@
++/*
++ * ScummVM on Skink Max: the system underneath its backends. See
++ * sys.c.
++ */
++
++#ifndef SKINKMAX_SYS_H
++#define SKINKMAX_SYS_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Microseconds since the first call, CLOCK_MONOTONIC's */
++uint64_t SM_Micros(void);
++void SM_Sleep(int ms);
++
++/* The console the game runs on: graphics mode, its keyboard read raw.
++ * Opened once (later calls return at once), put back as the game exits
++ * or on a fatal signal. */
++int SM_ConsoleOpen(void);
++void SM_ConsoleRestore(void);
++/* fn called as the console is put back: at exit, or on a fatal signal,
++ * where it mustn't wait on a lock */
++void SM_AtRestore(void (*fn)(void));
++
++/* Keys since the last call, as Linux keycodes, each pressed or
++ * released; a held key's repeats come as presses */
++void SM_PollKeyboard(void (*key)(int code, int pressed));
++
++/* The first event device with X and Y movement and a left button */
++int SM_MouseOpen(void);
++/* Movement since the last call, the buttons held (bit 0 left, 1 right,
++ * 2 middle), and the wheel's clicks (up positive) */
++void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
++
++/* The event devices, /dev/input/event0 up, in number order */
++int SM_EventPaths(char paths[][32], int max);
++/* Whether bit is set in an EVIOCGBIT bitmap */
++int SM_HasBit(const unsigned long *bits, int bit);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/configure b/configure
+index ff45575..7ae5f6f 100755
+--- a/configure
++++ b/configure
+@@ -269,7 +269,7 @@ _morphospath="PROGDIR:"
+ _staticlibpath=
+ _xcodetoolspath=
+ _sparklepath=
+-_pkgconfig=pkg-config
++_pkgconfig=${PKG_CONFIG:-pkg-config}
+ _sdlconfig=sdl2-config
+ _prefer_sdl3=no
+ _libcurlconfig=curl-config
+@@ -4369,6 +4369,10 @@ case $_backend in
+ 		append_var DEFINES "-DUSE_NULL_DRIVER"
+ 		_text_console=yes
+ 		;;
++	skinkmax)
++		append_var DEFINES "-DSKINKMAX"
++		append_var LIBS "-lasound -lpthread"
++		;;
+ 	opendingux | miyoo | miyoomini | sailfish)
+ 		_sdlconfig=sdl-config
+ 		_sdl=auto
+@@ -4864,7 +4868,7 @@ fi
+ # Enable 16bit support only for backends which support it
+ #
+ case $_backend in
+-	3ds | android | dc | ds | emscripten | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | switch | wii)
++	3ds | android | dc | ds | emscripten | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | skinkmax | switch | wii)
+ 		if test "$_16bit" = auto ; then
+ 			_16bit=yes
+ 		else

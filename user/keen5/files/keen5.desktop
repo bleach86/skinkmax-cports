@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 5 (Omnispeak)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Goodbye, Galaxy!: The Armageddon Machine
+Icon=keen5
+TryExec=keen5
+Exec=keen5
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;goodbye galaxy;armageddon machine;omnispeak;

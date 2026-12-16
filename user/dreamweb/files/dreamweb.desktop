@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DreamWeb
+GenericName=Adventure
+Comment=DreamWeb, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/dreamweb dreamweb
+Terminal=false
+Categories=Game;AdventureGame;

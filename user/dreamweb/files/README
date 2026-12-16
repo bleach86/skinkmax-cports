@@ -1,0 +1,15 @@
+DreamWeb is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Dreamweb/dreamweb-uk-1.1.zip
+  (SHA-256 0f98e5fbeedfff5f5b904220d3bd3288da5a272f9192da03f2160c5edb8cdfb3)
+
+from ScummVM's freeware release (floppy version, English (UK)), and
+unpacks it into /usr/share/games/dreamweb.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/dreamweb dreamweb
+
+If the download failed, try again with:  apk fix dreamweb
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/dreamweb

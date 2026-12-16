@@ -2548,7 +2548,7 @@ index 0000000..97155e3
 +
 +#endif
 diff --git a/configure b/configure
-index ff45575..7ae5f6f 100755
+index ff45575..236e1fd 100755
 --- a/configure
 +++ b/configure
 @@ -269,7 +269,7 @@ _morphospath="PROGDIR:"
@@ -2560,18 +2560,22 @@ index ff45575..7ae5f6f 100755
  _sdlconfig=sdl2-config
  _prefer_sdl3=no
  _libcurlconfig=curl-config
-@@ -4369,6 +4369,10 @@ case $_backend in
+@@ -4369,6 +4369,14 @@ case $_backend in
  		append_var DEFINES "-DUSE_NULL_DRIVER"
  		_text_console=yes
  		;;
 +	skinkmax)
-+		append_var DEFINES "-DSKINKMAX"
++		# the engine plugins loaded one at a time, as a game starts, not
++		# all of them as ScummVM does: loading them all took 12 seconds
++		# at 70 MHz before the launcher showed, and the detection is
++		# built into the executable
++		append_var DEFINES "-DSKINKMAX -DUNCACHED_PLUGINS"
 +		append_var LIBS "-lasound -lpthread"
 +		;;
  	opendingux | miyoo | miyoomini | sailfish)
  		_sdlconfig=sdl-config
  		_sdl=auto
-@@ -4864,7 +4868,7 @@ fi
+@@ -4864,7 +4872,7 @@ fi
  # Enable 16bit support only for backends which support it
  #
  case $_backend in

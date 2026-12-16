@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sołtys
+GenericName=Adventure
+Comment=Sołtys, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/soltys soltys
+Terminal=false
+Categories=Game;AdventureGame;

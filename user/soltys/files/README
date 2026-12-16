@@ -1,0 +1,15 @@
+Sołtys is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Soltys/soltys-en-v1.0.zip
+  (SHA-256 87b89e654b8a5b8ebe342cb4c5c6049ab9a43a5efb474d9c49bafb77dcce48f6)
+
+from ScummVM's freeware release (English), and unpacks it into
+/usr/share/games/soltys.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/soltys soltys
+
+If the download failed, try again with:  apk fix soltys
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/soltys

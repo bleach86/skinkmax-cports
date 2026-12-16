@@ -1,0 +1,15 @@
+Skink Max's Doom port, fbdoom, first among the ports the launcher tries:
+it's the one that draws on the framebuffer, from a console or the
+desktop's menu.
+
+--- a/dist/freedoom
++++ b/dist/freedoom
+@@ -6,7 +6,7 @@
+ 
+ # "doom" is Debian’s generic name for their alternatives system.
+ 
+-PORTS="doom odamex gzdoom crispy-doom chocolate-doom prboom-plus"
++PORTS="fbdoom doom odamex gzdoom crispy-doom chocolate-doom prboom-plus"
+ 
+ # Just a single argument starting the command is allowed, -p, in order
+ # to explicitly set a port on the command line. -- is also supported

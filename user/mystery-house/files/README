@@ -1,0 +1,15 @@
+Mystery House is not in this package: its trigger downloads
+
+  https://downloads.scummvm.org/frs/extras/Mystery%20House/MYSTHOUS.zip
+  (SHA-256 ada412228a149394489b28c6c7f9ebab0722b52e04732fd0aa22949673cfa3a0)
+
+from ScummVM's freeware release (Apple II, public domain), and unpacks
+it into /usr/share/games/mystery-house.
+
+It is in ScummVM's list of games, and in the desktop's Games menu;
+or start it with:
+  scummvm -p /usr/share/games/mystery-house hires1
+
+If the download failed, try again with:  apk fix mystery-house
+After removing the package, the game's files are still there;
+remove them with:  rm -r /usr/share/games/mystery-house

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mystery House
+GenericName=Adventure
+Comment=Mystery House, in ScummVM
+Icon=org.scummvm.scummvm
+TryExec=scummvm
+Exec=scummvm -p /usr/share/games/mystery-house hires1
+Terminal=false
+Categories=Game;AdventureGame;

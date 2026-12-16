@@ -3,7 +3,10 @@
 // the labels to match. A ~/.config/fastfetch/config.jsonc of your own is
 // read instead of this one. A config prints only the modules it lists:
 // these are fastfetch's default ones (DEFAULT_STRUCTURE in its
-// CMakeLists.txt); those that find nothing print nothing.
+// CMakeLists.txt); those that find nothing print nothing. All but the
+// GPU: Skink Max has none, and fastfetch, finding no PCI bus, asks
+// OpenGL, which starts Mesa's software renderer, llvmpipe: seconds,
+// for "llvmpipe".
 {
     "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
     "logo": {
@@ -46,7 +49,6 @@
         "terminal",
         "terminalfont",
         "cpu",
-        "gpu",
         "memory",
         "swap",
         "disk",

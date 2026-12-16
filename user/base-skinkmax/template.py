@@ -1,6 +1,6 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 14
+pkgrel = 16
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]

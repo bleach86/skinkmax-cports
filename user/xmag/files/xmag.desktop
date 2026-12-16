@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xmag
+GenericName=Magnifier
+Comment=Magnify a part of the screen
+Icon=zoom-in
+TryExec=xmag
+Exec=xmag
+Terminal=false
+Categories=Utility;Accessibility;

@@ -1,6 +1,6 @@
 pkgname = "tcc"
-_commit = "79ba990875c3c316f8cd06672896063e38f40887"
-pkgver = "0.9.28_rc_git20261128"
+_commit = "6b8bc7fc03fc49d4bbf85bf675b17a3eba4ff634"
+pkgver = "0.9.28_rc_git20261215"
 pkgrel = 0
 hostmakedepends = ["perl"]
 depends = ["musl-devel"]
@@ -8,7 +8,7 @@ pkgdesc = "Tiny C Compiler"
 license = "LGPL-2.1-or-later"
 url = "https://repo.or.cz/tinycc.git"
 source = f"https://github.com/TinyCC/tinycc/archive/{_commit}.tar.gz"
-sha256 = "2f79bd82c93b3c5f6423ccc8f5865ca3c9f5068b1b72c378245cbf23644d7313"
+sha256 = "0ab627ecd62b8e9a036f8d7b5d48a61c5bec305e99576beed08897290357a122"
 # tests run the tcc just built, which runs only on the target; its own
 # runtime library (usr/lib/tcc/libtcc1.a) belongs with it
 options = ["!check", "!lintstatic"]

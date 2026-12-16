@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install --no-install-recommends python3 ca-certificates openssl git curl
+          sudo apt-get install --no-install-recommends python3 ca-certificates openssl git curl bubblewrap
 
       - name: Set up cbuild configuration
         run: sh .ci/setup-cbuild.sh

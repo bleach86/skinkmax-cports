@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shadow Warrior (JFShadowWarrior)
+GenericName=First-Person Shooter
+Comment=3D Realms' Shadow Warrior
+Icon=sw
+TryExec=sw
+Exec=sw
+Terminal=false
+Categories=Game;ActionGame;

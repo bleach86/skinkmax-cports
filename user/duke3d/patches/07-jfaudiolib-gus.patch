@@ -12,10 +12,10 @@ index 60d6813..8b982a1 100644
  #define FX_MUSIC_PRIORITY	0x7fffffffl
 diff --git a/jfaudiolib/src/fx_gus.c b/jfaudiolib/src/fx_gus.c
 new file mode 100644
-index 0000000..6bf64ed
+index 0000000..f43eda7
 --- /dev/null
 +++ b/jfaudiolib/src/fx_gus.c
-@@ -0,0 +1,1601 @@
+@@ -0,0 +1,1652 @@
 +/*
 + * Sound effects on Skink Max's GUS (/dev/gus), in place of MultiVoc's
 + * mixing in software: each sound's samples in the card's memory, and a
@@ -33,14 +33,16 @@ index 0000000..6bf64ed
 + * its pan position. Pitch as MultiVoc's, through PITCH_GetScale.
 + *
 + * VOC files (8- and 16-bit blocks, the ones MultiVoc plays; silence,
-+ * markers, text and repeats skipped, as it skips them) and WAV files
-+ * (PCM), stereo ones mixed down, go into the card's memory as they're
-+ * first played, at their own rate. When one doesn't fit, the sounds
-+ * played longest ago, and not playing, make room. Sounds are known by the
-+ * pointer and length the game gives and bytes of their data, as the game's
-+ * cache can reuse a sound's memory for another. A looped sound loops as
-+ * MultiVoc loops it: in its first block, played to loopend, from loopstart
-+ * to loopend, which past the block's end is the block's end.
++ * markers and text skipped, as it skips them; repeats as it plays them, a
++ * section repeated for ever looping on the card, one repeated n times
++ * there n + 1 times) and WAV files (PCM), stereo ones mixed down, go into
++ * the card's memory as they're first played, at their own rate. When one
++ * doesn't fit, the sounds played longest ago, and not playing, make room.
++ * Sounds are known by the pointer and length the game gives and bytes of
++ * their data, as the game's cache can reuse a sound's memory for another.
++ * A looped sound loops as MultiVoc loops it: in its first block, played to
++ * loopend, from loopstart to loopend, which past the block's end is the
++ * block's end.
 + *
 + * Voices that end are found at the card's timer ticks, in the thread that
 + * takes its IRQ, which calls the game's callback for them, as MultiVoc's
@@ -483,6 +485,7 @@ index 0000000..6bf64ed
 +   {
 +   GUSSegment segment[ MAX_SEGMENTS ];
 +   int segments;
++   int loop_segment;           /* from it to the end for ever; -1: none */
 +   unsigned int rate;
 +   unsigned int bits;
 +   unsigned int channels;
@@ -505,8 +508,11 @@ index 0000000..6bf64ed
 +   const unsigned char *p;
 +   unsigned int blocktype, blocklength;
 +   unsigned int tc = 0, packtype = 0, voicemode = 0, lastblocktype = 0;
-+   unsigned int rate, bits, channels;
++   unsigned int rate, bits, channels, repeat_count = 0;
++   int repeat_from = -1, repeat_to, k, s;
 +   int done = FALSE;
++
++   samples->loop_segment = -1;
 +
 +   if ( length < 0x1a )
 +      {
@@ -607,13 +613,46 @@ index 0000000..6bf64ed
 +               }
 +            break;
 +
++         case 6 :
++            // Repeat begin: the blocks to the repeat end again, its count
++            // more times, 0xffff for ever; not in a looped sound, as
++            // MultiVoc has it
++            if ( !looped && blocklength >= 2 )
++               {
++               repeat_from  = samples->segments;
++               repeat_count = LE16( p );
++               }
++            break;
++
++         case 7 :
++            // Repeat end
++            repeat_to = samples->segments;
++            if ( repeat_from >= 0 && lastblocktype != 6 && repeat_to > repeat_from )
++               {
++               if ( repeat_count == 0xffff )
++                  {
++                  samples->loop_segment = repeat_from;
++                  done = TRUE;
++                  }
++               else
++                  {
++                  for( k = 0; k < ( int )repeat_count; k++ )
++                     {
++                     for( s = repeat_from; s < repeat_to &&
++                        samples->segments < MAX_SEGMENTS; s++ )
++                        {
++                        samples->segment[ samples->segments++ ] = samples->segment[ s ];
++                        }
++                     }
++                  }
++               }
++            repeat_from = -1;
++            break;
++
 +         case 3 :
 +         case 4 :
 +         case 5 :
-+         case 6 :
-+         case 7 :
-+            // Silence, marker, text, repeats: skipped, as MultiVoc skips
-+            // all but the repeats, which Duke's sounds haven't
++            // Silence, marker, text: skipped, as MultiVoc skips them
 +            break;
 +
 +         default :
@@ -757,6 +796,7 @@ index 0000000..6bf64ed
 +   else if ( length >= 12 && !memcmp( ptr, "RIFF", 4 ) && !memcmp( ptr + 8, "WAVE", 4 ) )
 +      {
 +      ok = GUSFX_ReadWAV( ( const unsigned char * )ptr, length, &samples );
++      samples.loop_segment = -1;
 +      }
 +   else
 +      {
@@ -792,7 +832,18 @@ index 0000000..6bf64ed
 +   frames = 0;
 +   for( i = 0; i < ( unsigned int )samples.segments; i++ )
 +      {
++      if ( ( int )i == samples.loop_segment )
++         {
++         loop_from = frames;
++         }
 +      frames += samples.segment[ i ].bytes / framebytes;
++      }
++
++   // A section repeated for ever: from it to the end, looped
++   if ( !looped && samples.loop_segment >= 0 && loop_from < frames )
++      {
++      looped = TRUE;
++      loop_to = frames;
 +      }
 +
 +   if ( frames == 0 )

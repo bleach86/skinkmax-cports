@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Red Alert (Vanilla Conquer)
+GenericName=Strategy Game
+Comment=Westwood's Command & Conquer: Red Alert
+Icon=vanillara
+TryExec=vanillara
+Exec=vanillara
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=command and conquer;c&c;red alert;vanilla conquer;real-time strategy;rts;

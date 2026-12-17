@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 0
+pkgrel = 1
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -30,10 +30,11 @@ sha256 = [
 ]
 # Duke Nukem 3D's Skink Max layer (patches/01-skinkmax.patch) in place of
 # SDL: the picture on the framebuffer, the keyboard from the virtual
-# terminal, the mouse from its event device, the sound effects through
-# ALSA, the music on the OPL3 by Apogee's own AL_MIDI; the renderer's
-# line loops rewritten for RV64 (02); jfaudiolib's ALSA and OPL3 drivers
-# (03, 04), all as duke3d's, built -O3 with LTO. The game's data where
+# terminal, the mouse from its event device, the sound effects on the
+# GUS, each a voice of the card's, the card mixing them, or through ALSA
+# without one, the music on the OPL3 by Apogee's own AL_MIDI; the
+# renderer's line loops rewritten for RV64 (02); jfaudiolib's ALSA, OPL3
+# and GUS drivers (03, 04, 05), all as duke3d's, built -O3 with LTO. The game's data where
 # upstream has it: each player's own in ~/.jfsw, with its configuration,
 # saves and log, then DATADIR, /usr/share/games/jfsw, the shareware
 # episode's

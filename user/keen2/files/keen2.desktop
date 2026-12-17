@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 2 (Chocolate Keen)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Invasion of the Vorticons: The Earth Explodes
+Icon=keen2
+TryExec=keen2
+Exec=keen2
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;invasion of the vorticons;the earth explodes;chocolate keen;

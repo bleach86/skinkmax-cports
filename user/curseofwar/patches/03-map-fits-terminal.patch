@@ -1,0 +1,31 @@
+diff --git a/main-common.c b/main-common.c
+index f1f2fb7..52d4811 100644
+--- a/main-common.c
++++ b/main-common.c
+@@ -20,6 +20,8 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
+ #include "common.h"
+ #include "state.h"
+ #include "main-common.h"
+@@ -142,6 +144,17 @@ int get_options(int argc, char *argv[], struct basic_options *op, struct multi_o
+   op->speed = sp_normal; // speed
+   op->w = 21; // width
+   op->h = 21; // height
++#ifdef TIOCGWINSZ
++  /* a smaller default map in a terminal too small for it: a map takes
++     4 columns a tile and 3 more, and 9 rows more than its height */
++  struct winsize ws;
++  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0) {
++    int w = (ws.ws_col - 3) / 4;
++    int h = ws.ws_row - 9;
++    if (w < op->w) op->w = w < 14 ? 14 : w;
++    if (h < op->h) op->h = h < 14 ? 14 : h;
++  }
++#endif
+   op->loc_num = 0;  // the number of starting locations
+   op->map_seed = rand();
+   op->conditions = 0;

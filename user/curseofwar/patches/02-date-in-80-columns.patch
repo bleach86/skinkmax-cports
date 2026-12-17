@@ -1,0 +1,19 @@
+diff --git a/output.c b/output.c
+index 4eb0d07..0f9aca3 100644
+--- a/output.c
++++ b/output.c
+@@ -245,12 +245,12 @@ void output_grid(struct state *st, struct ui *ui, int ktime) {
+   }
+   attrset(A_NORMAL | COLOR_PAIR(1));
+   
+-  mvaddstr(y, 65, "Date:");
++  mvaddstr(y, 63, "Date:");
+   attrset(key_style);
+   int year, month, day;
+   time_to_ymd(st->time, &year, &month, &day);
+   sprintf(buf, "%i-%02i-%02i ", year, month, day);
+-  mvaddstr(y, 72, buf);
++  mvaddstr(y, 69, buf);
+ 
+   refresh();
+ }

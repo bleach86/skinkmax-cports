@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Curse of War
+GenericName=Strategy Game
+Comment=Fast-paced real-time strategy in the terminal
+Icon=curseofwar
+TryExec=curseofwar
+Exec=curseofwar
+Terminal=true
+Categories=Game;StrategyGame;

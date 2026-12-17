@@ -1,0 +1,203 @@
+diff --git a/main.c b/main.c
+index 018cf11..76365d6 100644
+--- a/main.c
++++ b/main.c
+@@ -43,7 +43,45 @@
+ /*****************************************************************************/
+ 
+ volatile   sig_atomic_t   input_ready;
+-volatile   sig_atomic_t   time_to_redraw;
++/* timer ticks not yet run, counted by on_timer so that none is lost
++   while a slow redraw is under way */
++volatile   sig_atomic_t   timer_ticks;
++
++/* at most a second of ticks is caught up at once */
++#define MAX_CATCH_UP 100
++
++/* take the ticks counted since the last call */
++static int take_ticks(void) {
++  sigset_t alrm, old;
++  sigemptyset(&alrm);
++  sigaddset(&alrm, SIGALRM);
++  sigprocmask(SIG_BLOCK, &alrm, &old);
++  int n = timer_ticks;
++  timer_ticks = 0;
++  sigprocmask(SIG_SETMASK, &old, NULL);
++  return n < MAX_CATCH_UP ? n : MAX_CATCH_UP;
++}
++
++/* milliseconds since some fixed point */
++static long now_ms(void) {
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  return ts.tv_sec * 1000L + ts.tv_nsec / 1000000;
++}
++
++/* a catch-up stops after this long, and its other ticks are dropped,
++   so that the screen is still redrawn when the game is too slow */
++#define CATCH_UP_MS 200
++
++/* sleep until the next tick, unless one has come already */
++static void wait_tick(void) {
++  sigset_t alrm, old;
++  sigemptyset(&alrm);
++  sigaddset(&alrm, SIGALRM);
++  sigprocmask(SIG_BLOCK, &alrm, &old);
++  if (timer_ticks == 0) sigsuspend(&old);
++  sigprocmask(SIG_SETMASK, &old, NULL);
++}
+  
+ void on_timer(int signum);   /* handler for alarm     */
+ int  update_from_input( struct state *st, struct ui *ui );
+@@ -73,29 +111,37 @@ void run (struct state *st, struct ui *ui) {
+   int k = 0;
+   int finished = 0;
+   while( !finished ) {
+-    if (time_to_redraw) {
+-      k++;
+-      if (k>=1600) k=0;
+-      
+-      int slowdown = game_slowdown(st->speed);
+-      if (k % slowdown == 0 && st->speed != sp_pause) { 
+-        kings_move(st);
+-        simulate(st);
+-        if (st->show_timeline) {
+-          if (st->time%10 == 0)
+-            update_timeline(st);
++    int ticks = take_ticks();
++    if (ticks > 0) {
++      int message_due = 0;
++      int timeline_due = 0;
++      long start = now_ms();
++      for (; ticks > 0 && now_ms() - start < CATCH_UP_MS; --ticks) {
++        k++;
++        if (k>=1600) k=0;
++        if (k%100 == 0) message_due = 1;
++
++        int slowdown = game_slowdown(st->speed);
++        if (k % slowdown == 0 && st->speed != sp_pause) { 
++          kings_move(st);
++          simulate(st);
++          if (st->show_timeline) {
++            if (st->time%10 == 0) {
++              update_timeline(st);
++              timeline_due = 1;
++            }
++          }
+         }
+       }
+       output_grid(st, ui, k);
+       if (st->show_timeline) {
+-        if (st->time%10 == 0)
++        if (st->time%10 == 0 || timeline_due)
+           output_timeline(st, ui);
+       }
+-      time_to_redraw = 0;
+-      win_or_lose_message(st, k);
++      win_or_lose_message(st, message_due ? 0 : 1);
+     }
+     finished = update_from_input(st, ui);
+-    pause(); // sleep until woken up by SIGALRM
++    wait_tick(); // sleep until woken up by SIGALRM
+   }
+ }
+ 
+@@ -120,18 +166,22 @@ void run_client (struct state *st, struct ui *ui, char *s_server_addr, char *s_s
+   int initialized = 0;
+   st->time = 0;
+   while( !finished ) {
+-    if (time_to_redraw) {
+-      k++;
+-      if (k>=1600) k=0;
+-      time_to_redraw = 0;
+-      
+-      if (k%50 == 0) 
+-        send_msg_c (sfd, &srv_addr, MSG_C_IS_ALIVE, 0, 0, 0);
+-
+-      int msg = client_receive_msg_s (sfd, st);
+-      if (msg == MSG_S_STATE && initialized != 1) {
+-        initialized = 1;
+-        ui_init(st, ui);
++    int ticks = take_ticks();
++    if (ticks > 0) {
++      int message_due = 0;
++      for (; ticks > 0; --ticks) {
++        k++;
++        if (k>=1600) k=0;
++        if (k%100 == 0) message_due = 1;
++
++        if (k%50 == 0) 
++          send_msg_c (sfd, &srv_addr, MSG_C_IS_ALIVE, 0, 0, 0);
++
++        int msg = client_receive_msg_s (sfd, st);
++        if (msg == MSG_S_STATE && initialized != 1) {
++          initialized = 1;
++          ui_init(st, ui);
++        }
+       }
+       if (initialized) {
+         output_grid(st, ui, k);
+@@ -141,11 +191,11 @@ void run_client (struct state *st, struct ui *ui, char *s_server_addr, char *s_s
+             output_timeline(st, ui);
+         }
+         */
+-        win_or_lose_message(st, k);
++        win_or_lose_message(st, message_due ? 0 : 1);
+       }
+     }
+     finished = update_from_input_client(st, ui, sfd, &srv_addr);
+-    pause();
++    wait_tick();
+   }
+ 
+   close(sfd);
+@@ -175,7 +225,8 @@ void run_server (struct state *st, int cl_num_need, char *s_server_port) {
+   int finished = 0;
+   int k=0;
+   while( !finished ) {
+-    if (time_to_redraw) {
++    int ticks = take_ticks();
++    for (; ticks > 0; --ticks) {
+       switch(mode){
+         case server_mode_lobby:
+           /* Lobby */
+@@ -233,11 +284,9 @@ void run_server (struct state *st, int cl_num_need, char *s_server_port) {
+           }
+           break;
+       }
+-
+-      time_to_redraw = 0;
+     }
+     finished = update_from_input_server(st);
+-    pause();
++    wait_tick();
+   }
+   close(sfd);
+ }
+@@ -317,7 +366,7 @@ int main(int argc, char* argv[]){
+   
+   refresh();        
+   input_ready = 0;
+-  time_to_redraw = 1;
++  timer_ticks = 1;
+ 
+   if (!mop.multiplayer_flag) {
+     /* Run the game */
+@@ -374,6 +423,8 @@ int dialog_quit_confirm(struct state *st, struct ui *ui) {
+       pause();
+   }
+   output_dialog_quit_off(st, ui); 
++  /* the game stood still while the dialog was open */
++  take_ticks();
+   return finished;
+ }
+ 
+@@ -438,7 +489,7 @@ int update_from_input_server ( struct state *st )
+ /* SIGALRM handler -- moves string on the screen when the signal is received */
+ void on_timer(int signum)
+ {
+-  time_to_redraw = 1;
++  timer_ticks++;
+ //  refresh();
+ }
+ 

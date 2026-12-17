@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 3 (Chocolate Keen)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Invasion of the Vorticons: Keen Must Die!
+Icon=keen3
+TryExec=keen3
+Exec=keen3
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;invasion of the vorticons;keen must die;chocolate keen;

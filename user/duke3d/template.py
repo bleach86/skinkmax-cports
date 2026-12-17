@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20261208"
-pkgrel = 0
+pkgrel = 1
 _commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -30,10 +30,11 @@ sha256 = [
 ]
 # The Skink Max layer (patches/01-skinkmax.patch, from czduke's) in place
 # of SDL: the picture on the framebuffer, the keyboard from the virtual
-# terminal, the mouse from its event device, the sound effects through
-# ALSA, the music on the OPL3 by Apogee's own AL_MIDI (from Rise of the
-# Triad's source release) with the game's own instruments; the original
-# 1.5 demos played (02); the renderer's line loops rewritten for RV64 (03),
+# terminal, the mouse from its event device, the sound effects on the
+# GUS, each a voice of the card's, the card mixing them (07), or through
+# ALSA without one, the music on the OPL3 by Apogee's own AL_MIDI (from
+# Rise of the Triad's source release) with the game's own instruments;
+# the original 1.5 demos played (02); the renderer's line loops rewritten for RV64 (03),
 # built -O3 with LTO: 22.3 fps in a demo against 15.6 before. The game's
 # data where upstream has it: each player's own in ~/.jfduke3d, with its
 # configuration, saves and log, then DATADIR, /usr/share/games/jfduke3d,

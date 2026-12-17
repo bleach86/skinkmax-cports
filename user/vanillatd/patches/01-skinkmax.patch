@@ -99,6 +99,35 @@ index 195e6f4..a051025 100644
  
          if (!Suffix.empty()) {
              DataPath += SEP + Suffix;
+diff --git a/common/settings.cpp b/common/settings.cpp
+index 3b14cfc..46728ec 100644
+--- a/common/settings.cpp
++++ b/common/settings.cpp
+@@ -26,7 +26,12 @@ SettingsClass::SettingsClass()
+     Video.Height = 0;
+     Video.Boxing = true;
+     Video.BoxingAspectRatio = "16:10";
++#ifdef SKINKMAX_BUILD
++    // The core's refresh: more frames than it shows are copies thrown away
++    Video.FrameLimit = 70;
++#else
+     Video.FrameLimit = 120;
++#endif
+     Video.InterpolationMode = 2;
+     Video.HardwareCursor = false;
+     Video.DOSMode = false;
+@@ -63,6 +68,11 @@ void SettingsClass::Load(INIClass& ini)
+     Video.Width = ini.Get_Int("Video", "Width", Video.Width);
+     Video.Height = ini.Get_Int("Video", "Height", Video.Height);
+     Video.FrameLimit = ini.Get_Int("Video", "FrameLimit", Video.FrameLimit);
++#ifdef SKINKMAX_BUILD
++    if (Video.FrameLimit <= 0 || Video.FrameLimit > 70) {
++        Video.FrameLimit = 70;
++    }
++#endif
+     Video.HardwareCursor = ini.Get_Bool("Video", "HardwareCursor", Video.HardwareCursor);
+     Video.DOSMode = ini.Get_Bool("Video", "DOSMode", Video.DOSMode);
+     Video.Scaler = ini.Get_String("Video", "Scaler", Video.Scaler);
 diff --git a/common/skinkmax/fb.c b/common/skinkmax/fb.c
 new file mode 100644
 index 0000000..407c949
@@ -2944,10 +2973,10 @@ index 0000000..375fc99
 +#endif /* __LIBGUS_H__ */
 diff --git a/common/skinkmax/sys.c b/common/skinkmax/sys.c
 new file mode 100644
-index 0000000..67a4e10
+index 0000000..3b0cbd9
 --- /dev/null
 +++ b/common/skinkmax/sys.c
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,442 @@
 +/*
 + * Vanilla Conquer on Skink Max: the system underneath its backends
 + * (common/video_skinkmax.cpp, wwkeyboard_skinkmax.cpp). Raptor's Skink
@@ -3188,8 +3217,9 @@ index 0000000..67a4e10
 +		if (vt_fd < 0)
 +		{
 +			fprintf(stderr,
-+					"vanillatd: not on a console, and no virtual terminal to "
++					"%s: not on a console, and no virtual terminal to "
 +					"use: %s\n",
++					program_invocation_short_name,
 +					vt_errno ? strerror(vt_errno) : "none free");
 +			return -1;
 +		}
@@ -3200,7 +3230,7 @@ index 0000000..67a4e10
 +		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
 +			ioctl(con, VT_GETSTATE, &vts) != 0)
 +		{
-+			fprintf(stderr, "vanillatd: %s isn't a virtual terminal\n", name);
++			fprintf(stderr, "%s: %s isn't a virtual terminal\n", program_invocation_short_name, name);
 +			close(con);
 +			con = -1;
 +			return -1;
@@ -3209,7 +3239,7 @@ index 0000000..67a4e10
 +	}
 +	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
 +	{
-+		fprintf(stderr, "vanillatd: %s: %s\n", name, strerror(errno));
++		fprintf(stderr, "%s: %s: %s\n", program_invocation_short_name, name, strerror(errno));
 +		if (con >= 0)
 +			close(con);
 +		con = -1;
@@ -3218,14 +3248,15 @@ index 0000000..67a4e10
 +	if (vt > 0 &&
 +		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
 +	{
-+		fprintf(stderr, "vanillatd: can't switch to %s: %s\n", name,
++		fprintf(stderr, "%s: can't switch to %s: %s\n", program_invocation_short_name, name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
 +	}
 +	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
 +	{
-+		fprintf(stderr, "vanillatd: can't put %s in graphics mode: %s\n", name,
++		fprintf(stderr, "%s: can't put %s in graphics mode: %s\n",
++				program_invocation_short_name, name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
@@ -3241,7 +3272,8 @@ index 0000000..67a4e10
 +	tcsetattr(con, TCSAFLUSH, &t);
 +	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
 +	{
-+		fprintf(stderr, "vanillatd: can't read %s's keyboard raw: %s\n", name,
++		fprintf(stderr, "%s: can't read %s's keyboard raw: %s\n",
++				program_invocation_short_name, name,
 +				strerror(errno));
 +		SM_ConsoleRestore();
 +		return -1;
@@ -3338,7 +3370,7 @@ index 0000000..67a4e10
 +			SM_HasBit(key, BTN_LEFT))
 +		{
 +			mouse_fd = fd;
-+			printf("vanillatd: mouse on %s\n", paths[i]);
++			printf("%s: mouse on %s\n", program_invocation_short_name, paths[i]);
 +		}
 +		else
 +		{
@@ -3346,7 +3378,8 @@ index 0000000..67a4e10
 +		}
 +	}
 +	if (mouse_fd < 0)
-+		printf("vanillatd: no mouse (none, or no access to /dev/input)\n");
++		printf("%s: no mouse (none, or no access to /dev/input)\n",
++			   program_invocation_short_name);
 +	return mouse_fd < 0 ? -1 : 0;
 +}
 +
@@ -5406,6 +5439,32 @@ index 0000000..09707bf
 +    bool AnalogScrollActive = false;
 +    ScrollDirType ScrollDirection = SDIR_NONE;
 +};
+diff --git a/redalert/scroll.cpp b/redalert/scroll.cpp
+index 5c063b8..8fe7de2 100644
+--- a/redalert/scroll.cpp
++++ b/redalert/scroll.cpp
+@@ -98,7 +98,7 @@ void ScrollClass::AI(KeyNumType& input, int x, int y)
+ 		*/
+         bool noscroll = false;
+ 
+-#ifdef SDL2_BUILD
++#if defined(SDL2_BUILD) || defined(SKINKMAX_BUILD)
+         if (Keyboard->Is_Analog_Scroll_Active()) {
+             unsigned char scrollDirection = Keyboard->Get_Scroll_Direction();
+             int scrollDistance = (7 - Options.ScrollRate) * 20;
+diff --git a/redalert/winstub.cpp b/redalert/winstub.cpp
+index 11fb773..78f89e7 100644
+--- a/redalert/winstub.cpp
++++ b/redalert/winstub.cpp
+@@ -118,7 +118,7 @@ void Focus_Restore(void)
+ 
+ void Check_For_Focus_Loss(void)
+ {
+-#if defined(SDL_BUILD)
++#if defined(SDL_BUILD) || defined(SKINKMAX_BUILD)
+     Keyboard->Check();
+ #elif defined(_WIN32) && !defined(REMASTER_BUILD) // PG
+     static BOOL focus_last_time = 1;
 diff --git a/tiberiandawn/scroll.cpp b/tiberiandawn/scroll.cpp
 index 596a8f7..15fbce6 100644
 --- a/tiberiandawn/scroll.cpp

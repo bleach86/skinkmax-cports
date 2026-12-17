@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Commander Keen 1 (Chocolate Keen)
+GenericName=Platform Game
+Comment=id Software's Commander Keen in Invasion of the Vorticons: Marooned on Mars
+Icon=keen1
+TryExec=keen1
+Exec=keen1
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;commander keen;keen;invasion of the vorticons;marooned on mars;chocolate keen;

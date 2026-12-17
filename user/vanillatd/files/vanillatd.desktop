@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Command & Conquer (Vanilla Conquer)
+GenericName=Strategy Game
+Comment=Westwood's Command & Conquer: Tiberian Dawn
+Icon=vanillatd
+TryExec=vanillatd
+Exec=vanillatd
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=command and conquer;c&c;tiberian dawn;vanilla conquer;real-time strategy;rts;

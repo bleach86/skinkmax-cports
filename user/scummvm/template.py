@@ -73,23 +73,9 @@ def install(self):
     self.make.install()
     # the scalable icon in icons/hicolor stays; the XPM copy goes
     self.uninstall("usr/share/pixmaps")
-
-
-# Two data files only some games need, each over 15 MB, apart: the
-# package must stay under GitHub's 100 MB a file to be published
-
-
-@split("cjk-fonts")
-def _(self):
-    self.subdesc = "Chinese, Japanese and Korean fonts"
-    self.depends = [self.parent]
-
-    return ["usr/share/scummvm/fonts-cjk.dat"]
-
-
-@split("ultima-data")
-def _(self):
-    self.subdesc = "Ultima engine data"
-    self.depends = [self.parent]
-
-    return ["usr/share/scummvm/ultima.dat"]
+    # Two data files only some games need, each over 15 MB, are packages
+    # of their own, scummvm-cjk-fonts and scummvm-ultima-data, so that
+    # this one stays under GitHub's 100 MB a file and its updates don't
+    # fetch them again
+    self.uninstall("usr/share/scummvm/fonts-cjk.dat")
+    self.uninstall("usr/share/scummvm/ultima.dat")

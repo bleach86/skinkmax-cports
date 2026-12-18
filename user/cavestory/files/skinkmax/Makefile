@@ -16,13 +16,16 @@ BUILD := build-skinkmax
 
 DATADIR ?= /usr/share/games/cavestory/
 
-# skinkmax/'s SDL headers in place of SDL's, found first; as CMake builds
-# it for Linux, the data where it's installed
-GAME_CPPFLAGS := -I$(PORT) -I. -Ideps -DSKINKMAX -DHAVE_UNIX_LIKE \
+# libskinkmax-sdl's SDL 2 in place of SDL's, with skinkmax/'s video,
+# SDL_mixer and SDL_image; as CMake builds it for Linux, the data where
+# it's installed
+PKG_CONFIG ?= pkg-config
+SDL_CPPFLAGS := -I$(PORT) $(shell $(PKG_CONFIG) --cflags skinkmax-sdl2)
+GAME_CPPFLAGS := $(SDL_CPPFLAGS) -I. -Ideps -DSKINKMAX -DHAVE_UNIX_LIKE \
 	-DDATADIR='"$(DATADIR)"'
 # C++11, as upstream's CMakeLists.txt asks
 UPSTREAM_CXXFLAGS := -std=gnu++11
-LDLIBS += -lgus -lskinkmax -lpng -lpthread -lm
+LDLIBS += -lgus $(shell $(PKG_CONFIG) --libs skinkmax-sdl2) -lpng -lpthread -lm
 
 # CMakeLists.txt's lists
 GAME_SRCS := $(wildcard $(SRC)/[a-zA-Z]*.cpp $(SRC)/TextBox/[a-zA-Z]*.cpp \
@@ -34,7 +37,7 @@ GAME_SRCS := $(wildcard $(SRC)/[a-zA-Z]*.cpp $(SRC)/TextBox/[a-zA-Z]*.cpp \
 	$(SRC)/i18n/[a-zA-Z]*.cpp $(SRC)/Utils/[a-zA-Z]*.cpp)
 EXTRACT_SRCS := $(wildcard $(SRC)/extract/[a-zA-Z]*.cpp) \
 	$(SRC)/common/misc.cpp $(SRC)/Utils/Logger.cpp $(SRC)/stagedata.cpp
-PORT_SRCS := sdl_skinkmax sdl_tables video mixer
+PORT_SRCS := video mixer
 # the Organya music on the Gravis Ultrasound, through libgus
 PORT_CXX_SRCS := organya_gus
 
@@ -56,7 +59,7 @@ $(BUILD)/game/%.o: $(SRC)/%.cpp
 
 $(BUILD)/port/%.o: $(PORT)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
+	$(CC) $(SDL_CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
 
 $(BUILD)/port/%.o: $(PORT)/%.cpp
 	@mkdir -p $(dir $@)

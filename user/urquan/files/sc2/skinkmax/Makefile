@@ -1,5 +1,5 @@
-# The Ur-Quan Masters for Skink Max: the game, with skinkmax/, on
-# libskinkmax, in place of SDL 2. Run from sc2/:
+# The Ur-Quan Masters for Skink Max: the game, with libskinkmax-sdl and
+# skinkmax/'s surfaces and picture in place of SDL 2. Run from sc2/:
 #   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
 # giving build-skinkmax/urquan
 
@@ -19,14 +19,18 @@ GAME_SRCS := $(filter-out src/libs/graphics/sdl/sdl2_pure.c \
 	src/libs/threads/sdl/sdlthreads.c \
 	src/libs/sound/mixer/sdl/audiodrv_sdl.c, \
 	$(shell sed -n "/^sources = \[/,/^\]/s/.*'\(src\/[^']*\)'.*/\1/p" meson.build))
-PORT_SRCS := sdl_skinkmax sdl_tables surface video audiodrv_gus
+PORT_SRCS := surface video audiodrv_gus
 
 # meson.build's defines, with the game's POSIX threads for SDL's, and the
-# GUS's music (SKINKMAX_GUS); skinkmax/'s SDL headers found first
-GAME_CPPFLAGS := -I$(PORT) -I$(BUILD) -Isrc -Isrc/libs \
+# GUS's music (SKINKMAX_GUS); libskinkmax-sdl's SDL 2, with skinkmax/'s
+# surfaces
+PKG_CONFIG ?= pkg-config
+GAME_CPPFLAGS := -I$(PORT) $(shell $(PKG_CONFIG) --cflags skinkmax-sdl2) \
+	-I$(BUILD) -Isrc -Isrc/libs \
 	-DGFXMODULE_SDL -DHAVE_JOYSTICK -DHAVE_ZIP=1 -DTHREADLIB_PTHREAD \
 	-DNETPLAY=FULL -DSKINKMAX_GUS
-LDLIBS += -lmikmod -lgus -lskinkmax -lpng -lvorbisfile -lz -lpthread -lm
+LDLIBS += -lmikmod -lgus $(shell $(PKG_CONFIG) --libs skinkmax-sdl2) -lpng \
+	-lvorbisfile -lz -lpthread -lm
 
 OBJS := $(patsubst src/%.c,$(BUILD)/game/%.o,$(GAME_SRCS)) \
 	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))

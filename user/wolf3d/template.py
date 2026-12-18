@@ -1,14 +1,16 @@
 pkgname = "wolf3d"
 pkgver = "2026.12.14"
-pkgrel = 5
+pkgrel = 6
 _tag = "20261214"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
+hostmakedepends = ["pkgconf"]
 makedepends = [
     "libgus-devel",
     "libopl3-devel",
     "libskinkmax-devel",
+    "libskinkmax-sdl-devel",
     "linux-headers",
 ]
 # the shareware episode, so it plays as installed
@@ -19,15 +21,15 @@ license = "GPL-2.0-only"
 url = "https://github.com/fabiangreffrath/intenseflow"
 source = f"{url}/archive/refs/tags/{_tag}.tar.gz"
 sha256 = "f9605a7aa15442f50bc9bcfc9bc4f03b055c31491c200aab53e838fa765629ae"
-# The Skink Max layer (files/skinkmax/, on libskinkmax) in place of SDL 3: the
-# game's 320x200 screen in the framebuffer's 8-bit mode with the
-# hardware's palette, at the core's 70 Hz; the keyboard from the virtual
-# terminal, the mouse and pads from their event devices (cavestory's
-# code); the AdLib music and sound effects on the OPL3 (libopl3), its
-# registers written at the AdLib timer's 700 Hz, in place of the OPL
-# emulator, and the digitized sounds and the PC speaker on the Gravis
-# Ultrasound (/dev/gus, libgus). Upstream's intenseflow, as
-# wolf3d; it finds the data in ~/.local/share/games/wolf3d first, then in
+# libskinkmax-sdl in place of SDL 3, with the game's own surfaces and
+# window (files/skinkmax/, on libskinkmax): the game's 320x200 screen in
+# the framebuffer's 8-bit mode with the hardware's palette, at the core's
+# 70 Hz; the keyboard from the virtual terminal, the mouse and pads from
+# their event devices; the AdLib music and sound effects on the OPL3
+# (libopl3), its registers written at the AdLib timer's 700 Hz, in place
+# of the OPL emulator, and the digitized sounds and the PC speaker on the
+# Gravis Ultrasound (/dev/gus, libgus). Upstream's intenseflow, as wolf3d;
+# it finds the data in ~/.local/share/games/wolf3d first, then in
 # /usr/share/games/wolf3d, and keeps each player's settings and saves in
 # ~/.local/share/intenseflow
 tool_flags = {

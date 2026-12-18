@@ -54,6 +54,124 @@ SDL_PixelFormat *main_window_tex_format = &rgb888;
 static void count_init(void);
 static void count_frame(void);
 
+/* ---------------------------------------------------------------- surfaces */
+
+static SDL_PixelFormat format_8bit = { 0, 8, 1 };
+
+SDL_Surface *SDL_CreateRGBSurface(Uint32 flags, int width, int height,
+								  int depth, Uint32 Rmask, Uint32 Gmask,
+								  Uint32 Bmask, Uint32 Amask)
+{
+	SDL_Surface *s;
+
+	(void)flags;
+	(void)Rmask;
+	(void)Gmask;
+	(void)Bmask;
+	(void)Amask;
+	if (depth != 8 || width <= 0 || height <= 0)
+	{
+		SDL_SetError("only 8-bit surfaces");
+		return NULL;
+	}
+	s = calloc(1, sizeof(*s));
+	if (!s)
+		return NULL;
+	s->format = &format_8bit;
+	s->w = width;
+	s->h = height;
+	s->pitch = width;
+	s->pixels = calloc((size_t)width, (size_t)height);
+	if (!s->pixels)
+	{
+		free(s);
+		return NULL;
+	}
+	return s;
+}
+
+void SDL_FreeSurface(SDL_Surface *surface)
+{
+	if (!surface)
+		return;
+	free(surface->pixels);
+	free(surface);
+}
+
+/* The part of r inside the w x h surface; false if none */
+static int clip(SDL_Rect *r, int w, int h)
+{
+	if (r->x < 0)
+	{
+		r->w += r->x;
+		r->x = 0;
+	}
+	if (r->y < 0)
+	{
+		r->h += r->y;
+		r->y = 0;
+	}
+	if (r->x + r->w > w)
+		r->w = w - r->x;
+	if (r->y + r->h > h)
+		r->h = h - r->y;
+	return r->w > 0 && r->h > 0;
+}
+
+int SDL_FillRect(SDL_Surface *dst, const SDL_Rect *rect, Uint32 color)
+{
+	SDL_Rect r = rect ? *rect : (SDL_Rect){ 0, 0, dst->w, dst->h };
+	Uint8 *p;
+	int y;
+
+	if (!clip(&r, dst->w, dst->h))
+		return 0;
+	p = (Uint8 *)dst->pixels + (size_t)r.y * dst->pitch + r.x;
+	for (y = 0; y < r.h; y++, p += dst->pitch)
+		memset(p, (int)(color & 0xff), (size_t)r.w);
+	return 0;
+}
+
+int SDL_BlitSurface(SDL_Surface *src, const SDL_Rect *srcrect,
+					SDL_Surface *dst, SDL_Rect *dstrect)
+{
+	SDL_Rect s = srcrect ? *srcrect : (SDL_Rect){ 0, 0, src->w, src->h };
+	SDL_Rect d = { dstrect ? dstrect->x : 0, dstrect ? dstrect->y : 0, 0, 0 };
+	const Uint8 *from;
+	Uint8 *to;
+	int y;
+
+	if (!clip(&s, src->w, src->h))
+		return 0;
+	d.w = s.w;
+	d.h = s.h;
+	/* What clipping the destination cuts off, cut off the source too */
+	if (d.x < 0)
+		s.x -= d.x;
+	if (d.y < 0)
+		s.y -= d.y;
+	if (!clip(&d, dst->w, dst->h))
+		return 0;
+	from = (const Uint8 *)src->pixels + (size_t)s.y * src->pitch + s.x;
+	to = (Uint8 *)dst->pixels + (size_t)d.y * dst->pitch + d.x;
+	for (y = 0; y < d.h; y++, from += src->pitch, to += dst->pitch)
+		memmove(to, from, (size_t)d.w);
+	if (dstrect)
+		*dstrect = d;
+	return 0;
+}
+
+Uint32 SDL_MapRGB(const SDL_PixelFormat *format, Uint8 r, Uint8 g, Uint8 b)
+{
+	(void)format;
+	return (Uint32)r << 16 | (Uint32)g << 8 | b;
+}
+
+int SDL_GetNumVideoDisplays(void)
+{
+	return 1;
+}
+
 /* ------------------------------------------------------------ framebuffer */
 
 static Uint32 hw_palette[256]; /* what the hardware has, 0xRRGGBB */
@@ -87,6 +205,11 @@ static void video_exit(void)
 
 void init_video(void)
 {
+	/* The mouse, over the screen: two of its counts a pixel each way, as
+	 * DOS's mouse driver's defaults (8 counts to 8 of its 640 columns, 16
+	 * to 8 of its 200 lines) give on a 320x200 screen */
+	SM_SDLMouseArea(vga_width, vga_height, 2);
+	SDL_InitSubSystem(SDL_INIT_VIDEO);
 	if (SM_FbSetMode(vga_width, vga_height, 8) < 0)
 	{
 		video_exit();

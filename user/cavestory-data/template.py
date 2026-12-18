@@ -7,7 +7,8 @@ _commit = "decfe2406e5b640153d0b77d34fc2d5c486ea433"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile", "build-skinkmax/nxextract"]
-makedepends = ["linux-headers"]
+hostmakedepends = ["pkgconf"]
+makedepends = ["libskinkmax-sdl-devel", "linux-headers"]
 # the trigger's
 depends = ["cavestory", "coreutils", "curl", "libarchive-progs"]
 # A package of its own, so that cavestory's updates don't fetch it again;

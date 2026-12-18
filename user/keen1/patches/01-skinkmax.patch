@@ -15,27 +15,9 @@ index bf05826..c240291 100644
      void CVort_engine_saveCurSound();
      void CVort_engine_restoreCurSound();
 diff --git a/src/engine/engine.c b/src/engine/engine.c
-index 9f2f693..73b20f3 100644
+index 9f2f693..b2c8e03 100644
 --- a/src/engine/engine.c
 +++ b/src/engine/engine.c
-@@ -282,7 +282,7 @@ bool CVort_engine_prepareInstructionsScreen() {
- 
- static bool clear_keys_and_check_for_quit(void) {
-     SDL_Event event;
--    while (SDL_PollEvent(&event)) { // Clear keys
-+    while (CK_PlatformPollEvent(&event)) { // Clear keys
-         switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
-         case SDL_WINDOWEVENT:
-@@ -307,7 +307,7 @@ static bool clear_keys_and_check_for_quit(void) {
- 
- static bool check_for_user_input_and_quit(void) {
-     SDL_Event event;
--    if (SDL_PollEvent(&event)) {
-+    if (CK_PlatformPollEvent(&event)) {
-         switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
-         case SDL_WINDOWEVENT:
 @@ -334,6 +334,11 @@ static bool check_for_user_input_and_quit(void) {
  }
  
@@ -101,15 +83,6 @@ index 9f2f693..73b20f3 100644
  }
  
  int16_t CVort_engine_readGamePort() {
-@@ -534,7 +562,7 @@ bool CVort_engine_isJoystickInUse() {
- 
- void CVort_engine_toggleCursorLock(bool toggle) {
-     engine_isCursorLocked = toggle;
--#ifndef CHOCOLATE_KEEN_CONFIG_DEBUG
-+#if !defined(CHOCOLATE_KEEN_CONFIG_DEBUG) && !defined(SKINKMAX)
- #if SDL_VERSION_ATLEAST(2,0,0)
-     //SDL_SetWindowGrab(engine_screen.sdl.window, toggle ? SDL_TRUE : SDL_FALSE);
-     SDL_SetRelativeMouseMode(toggle ? SDL_TRUE : SDL_FALSE);
 diff --git a/src/engine/engine_audio.c b/src/engine/engine_audio.c
 index d188601..47c7239 100644
 --- a/src/engine/engine_audio.c
@@ -292,27 +265,9 @@ index d7ec711..d812e9a 100644
  #endif
  
 diff --git a/src/engine/engine_loader.c b/src/engine/engine_loader.c
-index b80ea48..b501c78 100644
+index b80ea48..0c3772d 100644
 --- a/src/engine/engine_loader.c
 +++ b/src/engine/engine_loader.c
-@@ -20,7 +20,7 @@ uint16_t CVort_demo_toggle_prepare_to_record(void);
- 
- static bool clear_keys_and_check_for_quit(void) {
-     SDL_Event event;
--    while (SDL_PollEvent(&event)) { // Clear keys
-+    while (CK_PlatformPollEvent(&event)) { // Clear keys
-         switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
-         case SDL_WINDOWEVENT:
-@@ -44,7 +44,7 @@ static bool clear_keys_and_check_for_quit(void) {
- 
- static bool check_for_user_input_and_quit(void) {
-     SDL_Event event;
--    if (SDL_PollEvent(&event)) {
-+    if (CK_PlatformPollEvent(&event)) {
-         switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
-         case SDL_WINDOWEVENT:
 @@ -329,6 +329,16 @@ void CVort_engine_loadKeen(gameversion_T gameVer) {
  
      // Future enhancement: support more output formats and adapt chunk size to
@@ -338,293 +293,32 @@ index b80ea48..b501c78 100644
  
  #ifdef CHOCOLATE_KEEN_CONFIG_DEBUG
      SDL_ShowCursor(engine_arguments.alwaysHideCursor ? SDL_DISABLE : SDL_ENABLE);
-diff --git a/src/engine/engine_timing.c b/src/engine/engine_timing.c
-index 6b43dfc..f4461e0 100644
---- a/src/engine/engine_timing.c
-+++ b/src/engine/engine_timing.c
-@@ -17,11 +17,11 @@ void CVort_private_engine_setTicks(uint32_t currTicks) {
- }
- 
- uint32_t CVort_private_engine_getTicks(void) {
--    return engine_gameTicksStart - engine_gameTicksDelayOffset + (uint32_t)((((int64_t)(((int64_t)1000) * ((int64_t)SDL_GetTicks()) - (int64_t)(engine_sdlMicroTicksStart) - (int64_t)(engine_sdlMicroTicksDelayOffset))) * (int64_t)(PC_PIT_RATE)) / (((int64_t)1000000) * ((int64_t)pitAltCounter)));
-+    return engine_gameTicksStart - engine_gameTicksDelayOffset + (uint32_t)((((int64_t)(((int64_t)1000) * ((int64_t)CK_PlatformGetTicks()) - (int64_t)(engine_sdlMicroTicksStart) - (int64_t)(engine_sdlMicroTicksDelayOffset))) * (int64_t)(PC_PIT_RATE)) / (((int64_t)1000000) * ((int64_t)pitAltCounter)));
- }
- 
- static uint32_t CVort_private_engine_getActualTicks(void) {
--    return engine_gameTicksStart + (uint32_t)((((int64_t)(((int64_t)1000) * ((int64_t)SDL_GetTicks()) - (int64_t)(engine_sdlMicroTicksStart))) * (int64_t)(PC_PIT_RATE)) / (((int64_t)1000000) * ((int64_t)pitAltCounter)));
-+    return engine_gameTicksStart + (uint32_t)((((int64_t)(((int64_t)1000) * ((int64_t)CK_PlatformGetTicks()) - (int64_t)(engine_sdlMicroTicksStart))) * (int64_t)(PC_PIT_RATE)) / (((int64_t)1000000) * ((int64_t)pitAltCounter)));
- }
- 
- void CVort_private_engine_setTicksSync(uint32_t currTicks) {
-@@ -42,7 +42,7 @@ void CVort_engine_delay(int16_t length) {
-         CVort_engine_updateActualDisplay();
-         engine_sdlMicroTicksDelayOffset = 0;
-         //engine_gameTicksDelayOffset = 0;
--        engine_momentToDelayInMicroSec = 1000 * ((int64_t)SDL_GetTicks());
-+        engine_momentToDelayInMicroSec = 1000 * ((int64_t)CK_PlatformGetTicks());
-     }
-     /* Simulate waiting while in vertical blank first, and then
-      * waiting while NOT in vertical blank. In practice, we jump to
-@@ -54,7 +54,7 @@ void CVort_engine_delay(int16_t length) {
-         engine_momentToDelayInMicroSec += length * engine_refreshTimeInMicroSec;
-     }
-     CVort_engine_updateInputStatus();
--    while ((int64_t)(1000 * ((int64_t)SDL_GetTicks()) - engine_momentToDelayInMicroSec) < 0) {
-+    while ((int64_t)(1000 * ((int64_t)CK_PlatformGetTicks()) - engine_momentToDelayInMicroSec) < 0) {
-         CVort_engine_doWaitInterval();
-         CVort_engine_updateInputStatus();
-     }
-@@ -64,7 +64,7 @@ void CVort_engine_delay(int16_t length) {
-      * expected. So we (re)set an offset for calls to CVort_private_engine_getTicks(),
-      * measured in microseconds.
-      */
--    engine_sdlMicroTicksDelayOffset = 1000 * ((int64_t)SDL_GetTicks()) - engine_momentToDelayInMicroSec;
-+    engine_sdlMicroTicksDelayOffset = 1000 * ((int64_t)CK_PlatformGetTicks()) - engine_momentToDelayInMicroSec;
-     engine_gameTicksDelayOffset = 0;
- }
- 
-@@ -87,7 +87,7 @@ void CVort_engine_delayInGameTicks(uint32_t startOfDelayMoment, uint16_t length)
-         engine_sdlMicroTicksDelayOffset = 0;
-         engine_gameTicksDelayOffset = 0;
-         //
--        engine_momentToDelayInMicroSec = 1000 * ((int64_t)SDL_GetTicks());
-+        engine_momentToDelayInMicroSec = 1000 * ((int64_t)CK_PlatformGetTicks());
-     }
-     uint32_t endOfDelayMoment = startOfDelayMoment + ((uint32_t)length);
-     int64_t momentToDelayInMicroSec = CVort_engine_convertMomentFromGameTicksToMicroSec(endOfDelayMoment);
-@@ -98,7 +98,7 @@ void CVort_engine_delayInGameTicks(uint32_t startOfDelayMoment, uint16_t length)
-     }
-     engine_momentToDelayInMicroSec = momentToDelayInMicroSec;
-     CVort_engine_updateInputStatus();
--    while ((int64_t)(1000 * ((int64_t)SDL_GetTicks()) - engine_momentToDelayInMicroSec) < 0) {
-+    while ((int64_t)(1000 * ((int64_t)CK_PlatformGetTicks()) - engine_momentToDelayInMicroSec) < 0) {
-         CVort_engine_doWaitInterval();
-         CVort_engine_updateInputStatus();
-     }
-@@ -118,9 +118,9 @@ void CVort_engine_doWaitInterval(void) {
-      * Furthermore, an update is forced if there is an actual change to the
-      * screen contents.
-      */
--    if (engine_isFrameReadyToDisplay || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
-+    if (engine_isFrameReadyToDisplay || ((uint32_t)(CK_PlatformGetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
-         CVort_engine_updateActualDisplay();
--        engine_lastDisplayUpdateTime = SDL_GetTicks();
-+        engine_lastDisplayUpdateTime = CK_PlatformGetTicks();
-     } else { // Maybe we have waited for (host, real) VSync anyway?
-         CK_PlatformSleepMs(1);
-     }
-@@ -130,10 +130,10 @@ void CVort_engine_shortSleep(void) {
-     /* As in CVort_engine_doWaitInterval, we update the screen if there are actual
-      * changes or some time has passed.
-      */
--    if (engine_isFrameReadyToDisplay || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
--        //if ((int32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100) {
-+    if (engine_isFrameReadyToDisplay || ((uint32_t)(CK_PlatformGetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
-+        //if ((int32_t)(CK_PlatformGetTicks() - engine_lastDisplayUpdateTime) >= 100) {
-         CVort_engine_updateActualDisplay();
--        engine_lastDisplayUpdateTime = SDL_GetTicks();
-+        engine_lastDisplayUpdateTime = CK_PlatformGetTicks();
-     }
-     CK_PlatformSleepMs(1);
-     CVort_engine_updateInputStatus();
-diff --git a/src/game/gameplay.c b/src/game/gameplay.c
-index f27440e..4f24c45 100644
---- a/src/game/gameplay.c
-+++ b/src/game/gameplay.c
-@@ -858,7 +858,7 @@ uint16_t CVort_draw_level(uint16_t levelnum) {
-     level_init_screen();
- 
-     // TEST TEST
--    uint32_t frame_counter_start_time = SDL_GetTicks();
-+    uint32_t frame_counter_start_time = CK_PlatformGetTicks();
- 
-     if (engine_arguments.extras.vorticonsDemoModeToggle) {
-         g_game.sprite_sync = 15;
-diff --git a/src/input/input.c b/src/input/input.c
-index 74bf86d..9859dc8 100644
---- a/src/input/input.c
-+++ b/src/input/input.c
-@@ -81,7 +81,7 @@ static void apply_platform_input_fallback(void) {
- }
- 
- static int get_joystick_mapping_index(int which) {
--#if SDL_VERSION_ATLEAST(2,0,0)
-+#if SDL_VERSION_ATLEAST(2,0,0) && !defined(SKINKMAX)
-     int loopVar;
-     for (loopVar = 0; loopVar < engine_inputMappings.numOfJoysticks; ++loopVar) {
-         if (!engine_inputMappings.sdlJoysticks[loopVar]) {
-@@ -638,16 +638,28 @@ void CVort_engine_setupInputMappings(void) {
-     CK_ActionState_Init();
- 
-     // Initialize joystick related resources
-+#ifdef SKINKMAX
-+    // The pads, numbered from 0 as their events' "which"
-+    engine_inputMappings.numOfJoysticks = CK_PlatformNumJoysticks();
-+    engine_inputMappings.sdlJoysticks = NULL;
-+#else
-     engine_inputMappings.numOfJoysticks = SDL_NumJoysticks();
-     engine_inputMappings.sdlJoysticks = (SDL_Joystick **)malloc(engine_inputMappings.numOfJoysticks * sizeof(SDL_Joystick *));
-     for (loopVar = 0; loopVar < engine_inputMappings.numOfJoysticks; loopVar++) {
-         engine_inputMappings.sdlJoysticks[loopVar] = SDL_JoystickOpen(loopVar);
-     }
-+#endif
-     engine_inputMappings.joystickMappings = (HostJoystickMapping_T *)malloc(engine_inputMappings.numOfJoysticks*sizeof(HostJoystickMapping_T));
-     for (loopVar = 0; loopVar < engine_inputMappings.numOfJoysticks; loopVar++) {
-+#ifdef SKINKMAX
-+        engine_inputMappings.joystickMappings[loopVar].numOfButtons = CK_PlatformJoystickNumButtons(loopVar);
-+        engine_inputMappings.joystickMappings[loopVar].numOfAxes = CK_PlatformJoystickNumAxes(loopVar);
-+        engine_inputMappings.joystickMappings[loopVar].numOfHats = CK_PlatformJoystickNumHats(loopVar);
-+#else
-         engine_inputMappings.joystickMappings[loopVar].numOfButtons = SDL_JoystickNumButtons(engine_inputMappings.sdlJoysticks[loopVar]);
-         engine_inputMappings.joystickMappings[loopVar].numOfAxes = SDL_JoystickNumAxes(engine_inputMappings.sdlJoysticks[loopVar]);
-         engine_inputMappings.joystickMappings[loopVar].numOfHats = SDL_JoystickNumHats(engine_inputMappings.sdlJoysticks[loopVar]);
-+#endif
-         engine_inputMappings.joystickMappings[loopVar].joystickButtonMappings = (MappedInputEventList_T *)malloc(engine_inputMappings.joystickMappings[loopVar].numOfButtons*sizeof(MappedInputEventList_T));
-         engine_inputMappings.joystickMappings[loopVar].joystickPAxisMappings = (MappedInputEventList_T *)malloc(engine_inputMappings.joystickMappings[loopVar].numOfAxes*sizeof(MappedInputEventList_T));
-         engine_inputMappings.joystickMappings[loopVar].joystickNAxisMappings = (MappedInputEventList_T *)malloc(engine_inputMappings.joystickMappings[loopVar].numOfAxes*sizeof(MappedInputEventList_T));
-@@ -670,9 +682,11 @@ void CVort_engine_teardownInputMappings(void) {
- 
-     if (engine_inputMappings.sdlJoysticks) {
-         for (loopVar = 0; loopVar < engine_inputMappings.numOfJoysticks; loopVar++) {
-+#ifndef SKINKMAX
-             if (engine_inputMappings.sdlJoysticks[loopVar]) {
-                 SDL_JoystickClose(engine_inputMappings.sdlJoysticks[loopVar]);
-             }
-+#endif
-         }
-         free(engine_inputMappings.sdlJoysticks);
-         engine_inputMappings.sdlJoysticks = NULL;
-@@ -702,7 +716,7 @@ MappedInputEvent_T *CVort_engine_recordNewInputMapping(EmulatedInput_T emuInput,
- 	int inputId, inputVal;
- 	MappedInputEventList_T *inputEventList = NULL;
- 	// First ignore "old" key/button and co presses
--	while (SDL_PollEvent(&event)) {
-+	while (CK_PlatformPollEvent(&event)) {
- 	        switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
- 		case SDL_WINDOWEVENT:
-@@ -723,11 +737,11 @@ MappedInputEvent_T *CVort_engine_recordNewInputMapping(EmulatedInput_T emuInput,
- 		}
- 	}
- 	// Now we do the work for real
--	uint32_t currTime = SDL_GetTicks();
-+	uint32_t currTime = CK_PlatformGetTicks();
- 	bool doWait = true;
- 	int totalmousexmove = 0, totalmouseymove = 0;
--	while (doWait && (SDL_GetTicks() - currTime < mstimeout)) {
--		while (SDL_PollEvent(&event)) {
-+	while (doWait && (CK_PlatformGetTicks() - currTime < mstimeout)) {
-+		while (CK_PlatformPollEvent(&event)) {
- 		        switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
- 			case SDL_WINDOWEVENT:
-@@ -867,9 +881,9 @@ MappedInputEvent_T *CVort_engine_recordNewInputMapping(EmulatedInput_T emuInput,
- 			default:;
- 			}
- 		}
--		if (engine_isFrameReadyToDisplay || ((uint32_t)(SDL_GetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
-+		if (engine_isFrameReadyToDisplay || ((uint32_t)(CK_PlatformGetTicks() - engine_lastDisplayUpdateTime) >= 100)) {
- 			CVort_engine_updateActualDisplay();
--			engine_lastDisplayUpdateTime = SDL_GetTicks();
-+			engine_lastDisplayUpdateTime = CK_PlatformGetTicks();
- 		}
-         CK_PlatformSleepMs(1);
- 	}
-@@ -1555,7 +1569,7 @@ void CVort_engine_handleEvent(const MappedInputEvent_T *pMappedEvent, int32_t ac
-                 g_input.key_map[dosScanCode] = 1;
- 
-                 engine_lastScanCode = dosScanCode;
--                engine_lastKeyTime = SDL_GetTicks();
-+                engine_lastKeyTime = CK_PlatformGetTicks();
-                 engine_isBeforeKeyDelay = true;
-             } else {
-                 g_input.key_map[dosScanCode] = 0;
-@@ -1669,7 +1683,7 @@ void CVort_engine_updateInputStatus() {
-     static bool isAnyMouseMotionDone = false;
-     CK_ActionState_BeginFrame();
-     // First we handle events as usual
--    while (SDL_PollEvent(&event)) {
-+    while (CK_PlatformPollEvent(&event)) {
-         switch (event.type) {
- #if SDL_VERSION_ATLEAST(2,0,0)
-             case SDL_WINDOWEVENT:
-@@ -1724,7 +1738,7 @@ void CVort_engine_updateInputStatus() {
-                     CVort_engine_handleEvent(&engine_inputMappings.mouseRelNAxisMappings[0].list[eventLoopVar], (scaledXDiff < 0) ? -scaledXDiff : 0);
-                 for (eventLoopVar = 0; eventLoopVar < engine_inputMappings.mouseRelNAxisMappings[1].numOfEvents; eventLoopVar++)
-                     CVort_engine_handleEvent(&engine_inputMappings.mouseRelNAxisMappings[1].list[eventLoopVar], (scaledYDiff < 0) ? -scaledYDiff : 0);
--                lastMouseMotionTime = SDL_GetTicks();
-+                lastMouseMotionTime = CK_PlatformGetTicks();
-                 isAnyMouseMotionDone = true;
-                 break;
-             case SDL_JOYBUTTONDOWN:
-@@ -1837,7 +1851,7 @@ void CVort_engine_updateInputStatus() {
-     apply_platform_input_fallback();
-     // We may further "disable" relative motion events specially
-     // Simulate key repeat/delay
--    if (isAnyMouseMotionDone && (SDL_GetTicks() - lastMouseMotionTime >= 10)) {
-+    if (isAnyMouseMotionDone && (CK_PlatformGetTicks() - lastMouseMotionTime >= 10)) {
-         for (eventLoopVar = 0; eventLoopVar < engine_inputMappings.mouseRelPAxisMappings[0].numOfEvents; eventLoopVar++)
-             CVort_engine_handleEvent(&engine_inputMappings.mouseRelPAxisMappings[0].list[eventLoopVar], 0);
-         for (eventLoopVar = 0; eventLoopVar < engine_inputMappings.mouseRelPAxisMappings[1].numOfEvents; eventLoopVar++)
-@@ -1849,15 +1863,15 @@ void CVort_engine_updateInputStatus() {
-     }
-     if (engine_lastScanCode) {
-         if (engine_isBeforeKeyDelay) {
--            if ((SDL_GetTicks() - engine_lastKeyTime) >= 500) {
--                engine_lastKeyTime = SDL_GetTicks();
-+            if ((CK_PlatformGetTicks() - engine_lastKeyTime) >= 500) {
-+                engine_lastKeyTime = CK_PlatformGetTicks();
-                 g_input.key_scane = engine_lastScanCode | 0x80;
-                 g_input.key_map[engine_lastScanCode] = 1;
-                 engine_isBeforeKeyDelay = false;
-             }
--        } else if ((SDL_GetTicks() - engine_lastKeyTime)*3 >= 100) {
-+        } else if ((CK_PlatformGetTicks() - engine_lastKeyTime)*3 >= 100) {
-             // Since it's immediate...
--            //engine_lastKeyTime = SDL_GetTicks();
-+            //engine_lastKeyTime = CK_PlatformGetTicks();
-             g_input.key_scane = engine_lastScanCode | 0x80;
-             g_input.key_map[engine_lastScanCode] = 1;
-         }
 diff --git a/src/platform/platform.h b/src/platform/platform.h
-index 3a973e8..7ced50b 100644
+index 3a973e8..9a2b157 100644
 --- a/src/platform/platform.h
 +++ b/src/platform/platform.h
-@@ -41,4 +41,32 @@ bool CK_PlatformBuildExternalGameDataPath(const char *relativePath, char *outPat
+@@ -41,4 +41,19 @@ bool CK_PlatformBuildExternalGameDataPath(const char *relativePath, char *outPat
  bool CK_PlatformBuildRwMiscPath(const char *filename, char *outPath, size_t outPathSize);
  bool CK_PlatformShouldAutoShowLauncher(int availableEpisodes);
  
 +#ifdef SKINKMAX
-+/* Skink Max (platform/skinkmax/platform_skinkmax.c) in place of SDL: the
-+ * game's console, time and input from Linux itself, the sound on the
-+ * core's GUS. SDL's headers are still used, for its types. */
-+union SDL_Event;
++/* Skink Max (platform/skinkmax/platform_skinkmax.c): the game's console
++ * and input devices, through libskinkmax-sdl's SDL, and the sound on the
++ * core's GUS */
 +/* The console and the input devices; true if the game can run */
 +bool CK_PlatformStart(void);
 +/* The sound stopped and the console put back */
 +void CK_PlatformShutdown(void);
-+/* Milliseconds since the first call */
-+uint32_t CK_PlatformGetTicks(void);
-+/* As SDL_PollEvent: the keyboard's keys, the pads' axes, hats and
-+ * buttons, the mouse's motion and buttons */
-+int CK_PlatformPollEvent(union SDL_Event *event);
-+int CK_PlatformNumJoysticks(void);
-+int CK_PlatformJoystickNumAxes(int joystick);
-+int CK_PlatformJoystickNumHats(int joystick);
-+int CK_PlatformJoystickNumButtons(int joystick);
 +/* tick called from a thread of its own, at 1193182 / divisor Hz, the
 + * PC's timer; true if there is sound */
 +bool CK_PlatformSoundStart(void (*tick)(void), unsigned int divisor);
 +/* The PC speaker: a tone of 1193182 / divisor Hz, or silent if 0 */
 +void CK_PlatformSpeaker(uint16_t divisor);
-+#else
-+#define CK_PlatformGetTicks SDL_GetTicks
-+#define CK_PlatformPollEvent SDL_PollEvent
 +#endif
 +
  #endif
 diff --git a/src/render/gfx.c b/src/render/gfx.c
-index 578921b..0d3056f 100644
+index 578921b..b142b55 100644
 --- a/src/render/gfx.c
 +++ b/src/render/gfx.c
 @@ -9,6 +9,14 @@
@@ -658,17 +352,6 @@ index 578921b..0d3056f 100644
  }
  
  void CVort_private_engine_setEgaMemStartLocAndPanning(uint32_t egaStart, uint16_t panning) {
-@@ -746,8 +756,8 @@ void CVort_engine_updateActualDisplay(void) {
- 	// Text mode handling
- 	if (engine_screen.client.currVidMode == CVORT_VIDEO_MODE_TEXT) {
- 		static bool haveBlinkingCharsShownLast = true, hasCursorShownLast = true;
--		bool areBlinkingCharsShown = (((Uint64)(engine_arguments.calc.scaledRefreshRate*SDL_GetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)/(1000*engine_arguments.calc.txtBlinkRate)) % 2),
--		     isCursorShown = (((Uint64)(engine_arguments.calc.scaledRefreshRate*SDL_GetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)/(1000*engine_arguments.calc.txtCursorBlinkRate)) % 2);
-+		bool areBlinkingCharsShown = (((Uint64)(engine_arguments.calc.scaledRefreshRate*CK_PlatformGetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)/(1000*engine_arguments.calc.txtBlinkRate)) % 2),
-+		     isCursorShown = (((Uint64)(engine_arguments.calc.scaledRefreshRate*CK_PlatformGetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)/(1000*engine_arguments.calc.txtCursorBlinkRate)) % 2);
- 		// Possibly refresh blinking characters
- 		if (engine_isFrameReadyToDisplay || (haveBlinkingCharsShownLast != areBlinkingCharsShown)) {
- 			uint16_t txtByteCounter = 1;
 @@ -777,6 +787,9 @@ void CVort_engine_updateActualDisplay(void) {
  		}
  	}
@@ -715,15 +398,6 @@ index 578921b..0d3056f 100644
  
  #ifdef _CHOCOLATE_KEEN_ENABLE_OPENGL_
  
-@@ -2920,7 +2938,7 @@ bool CVort_engine_isVerticalBlank()
- 	// Actually, the number "1000" appears TWICE: Once as a scale factor
- 	// for the rate (which is not an exact integer otherwise), and again to
- 	// consider the time units used by SDL_GetTicks.
--	return ((Uint64)(engine_arguments.calc.scaledRefreshRate*SDL_GetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)%1000 <= 1000*engine_screen.client.vertRetraceLen/engine_screen.client.totalScanHeight);
-+	return ((Uint64)(engine_arguments.calc.scaledRefreshRate*CK_PlatformGetTicks()/ENGINE_EGAVGA_REFRESHRATE_SCALE_FACTOR)%1000 <= 1000*engine_screen.client.vertRetraceLen/engine_screen.client.totalScanHeight);
- }
- 
- void CVort_engine_copyToTxtMemory(uint8_t *buffer) {
 @@ -3420,6 +3438,7 @@ uint8_t CVort_private_engine_convertEGASignalToEGAEntry(const uint8_t color)
  	return (color & 7) | ((color & 16) >> 1);
  }

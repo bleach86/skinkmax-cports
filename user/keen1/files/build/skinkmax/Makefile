@@ -1,17 +1,15 @@
 # Chocolate Keen for Skink Max, one episode (EPISODE=1, 2 or 3, Keen 1 by
-# default), in place of SDL: the game's sources, less the launcher (ui/)
-# and gfx.c's SDL window, with the Skink Max platform
-# (src/platform/skinkmax/: the input, time and sound, on libskinkmax and
-# the GUS) and display (src/render/gfx_skinkmax.c). SDL's
-# headers are used for its types alone; no SDL library is linked. Run
-# from this directory:
+# default), with libskinkmax-sdl's SDL 2 and the video types the game
+# names (SDL_video.h): the game's sources, less the launcher (ui/) and
+# gfx.c's SDL window, with the Skink Max platform
+# (src/platform/skinkmax/: the console and sound, on libskinkmax and the
+# GUS) and display (src/render/gfx_skinkmax.c). Run from this directory:
 #   make EPISODE=2 CC="..." CFLAGS="..." LDFLAGS="..."
 
 CC      ?= cc
 CFLAGS  ?= -O2
 LDFLAGS ?=
 PKG_CONFIG ?= pkg-config
-SDL_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags sdl2)
 
 EPISODE ?= 1
 GAME := keen$(EPISODE)
@@ -26,10 +24,11 @@ DEFS := -DSKINKMAX -DSKINKMAX_GAME='"$(GAME)"' \
 	-DKEEN1_GAMEDATA_PREFIX_WITH_SLASH='""' \
 	-DKEEN2_GAMEDATA_PREFIX_WITH_SLASH='""' \
 	-DKEEN3_GAMEDATA_PREFIX_WITH_SLASH='""'
-CPPFLAGS := -I$(SRC) $(SDL_CFLAGS) $(DEFS)
+CPPFLAGS := -I$(SRC) -I. $(shell $(PKG_CONFIG) --cflags skinkmax-sdl2) \
+	$(DEFS)
 # gnu99 for the platform's POSIX and Linux calls (upstream: c99)
 STD := -std=gnu99
-LDLIBS += -lskinkmax -lgus -lpthread
+LDLIBS += $(shell $(PKG_CONFIG) --libs skinkmax-sdl2) -lgus -lpthread
 
 SOURCES := app/chocolate-keen.c \
 	decompression/imageRLE.c \

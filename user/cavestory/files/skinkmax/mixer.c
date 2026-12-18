@@ -19,7 +19,6 @@
 #include <libskinkmax.h>
 
 #include "SDL_mixer.h"
-#include "skinkmax.h"
 
 #define MAX_CHANNELS 64
 
@@ -109,7 +108,7 @@ int Mix_OpenAudioDevice(int frequency, Uint16 format, int channels_,
 	(void)allowed_changes;
 	if (format != AUDIO_S16SYS || channels_ != 2)
 	{
-		SM_SetError("only 16-bit stereo");
+		SDL_SetError("only 16-bit stereo");
 		return -1;
 	}
 	for (c = 0; c < MAX_CHANNELS; c++)
@@ -117,7 +116,7 @@ int Mix_OpenAudioDevice(int frequency, Uint16 format, int channels_,
 	/* Short periods, as the music is made a period at a time */
 	if (SM_AudioOpen(frequency, 2, 256, 4, fill, NULL) < 0)
 	{
-		SM_SetError("no sound");
+		SDL_SetError("no sound");
 		return -1;
 	}
 	audio_open = 1;
@@ -153,7 +152,7 @@ Mix_Chunk *Mix_QuickLoad_RAW(Uint8 *mem, Uint32 len)
 
 	if (!chunk)
 	{
-		SM_SetError("out of memory");
+		SDL_SetError("out of memory");
 		return NULL;
 	}
 	chunk->abuf = mem;
@@ -186,7 +185,7 @@ int Mix_PlayChannel(int channel, Mix_Chunk *chunk, int loops)
 {
 	if (!chunk)
 	{
-		SM_SetError("no chunk");
+		SDL_SetError("no chunk");
 		return -1;
 	}
 	SM_AudioLock();
@@ -200,14 +199,14 @@ int Mix_PlayChannel(int channel, Mix_Chunk *chunk, int loops)
 		if (channel == num_channels)
 		{
 			SM_AudioUnlock();
-			SM_SetError("no free channels");
+			SDL_SetError("no free channels");
 			return -1;
 		}
 	}
 	else if (channel >= num_channels)
 	{
 		SM_AudioUnlock();
-		SM_SetError("no channel %d", channel);
+		SDL_SetError("no channel %d", channel);
 		return -1;
 	}
 	channels[channel].chunk = chunk;
@@ -296,7 +295,7 @@ void Mix_HookMusic(void (*mix_func)(void *udata, Uint8 *stream, int len),
 
 Mix_Music *Mix_LoadMUS(const char *file)
 {
-	SM_SetError("%s: music files aren't played here", file);
+	SDL_SetError("%s: music files aren't played here", file);
 	return NULL;
 }
 
@@ -309,7 +308,7 @@ int Mix_PlayMusic(Mix_Music *music, int loops)
 {
 	(void)music;
 	(void)loops;
-	SM_SetError("music files aren't played here");
+	SDL_SetError("music files aren't played here");
 	return -1;
 }
 

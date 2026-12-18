@@ -32,7 +32,6 @@
 
 #include "SDL.h"
 #include "SDL_image.h"
-#include "skinkmax.h"
 #include <libskinkmax.h>
 
 /* --------------------------------------------------------------- surfaces */
@@ -49,7 +48,7 @@ static SDL_Surface *new_surface(int width, int height, int depth, Uint32 Rmask,
 
 	if ((depth != 8 && depth != 32) || width <= 0 || height <= 0)
 	{
-		SM_SetError("only 8- and 32-bit surfaces, not %d", depth);
+		SDL_SetError("only 8- and 32-bit surfaces, not %d", depth);
 		return NULL;
 	}
 	s = calloc(1, sizeof(*s));
@@ -109,7 +108,7 @@ fail:
 	}
 	free(f);
 	free(s);
-	SM_SetError("out of memory for a %dx%d surface", width, height);
+	SDL_SetError("out of memory for a %dx%d surface", width, height);
 	return NULL;
 }
 
@@ -141,7 +140,7 @@ SDL_Surface *SDL_CreateRGBSurface(Uint32 flags, int width, int height,
 		}
 		free(f);
 		free(s);
-		SM_SetError("out of memory for a %dx%d surface", width, height);
+		SDL_SetError("out of memory for a %dx%d surface", width, height);
 		return NULL;
 	}
 	return new_surface(width, height, depth, Rmask, Gmask, Bmask, Amask, NULL, 0);
@@ -252,7 +251,7 @@ int SDL_GetColorKey(SDL_Surface *surface, Uint32 *key)
 {
 	if (!surface->has_key)
 	{
-		SM_SetError("no colour key");
+		SDL_SetError("no colour key");
 		return -1;
 	}
 	if (key)
@@ -411,7 +410,7 @@ static Uint8 *read_file(const char *file, long *len)
 
 	if (!fp)
 	{
-		SM_SetError("%s: %s", file, strerror(errno));
+		SDL_SetError("%s: %s", file, strerror(errno));
 		return NULL;
 	}
 	if (fseek(fp, 0, SEEK_END) == 0 && (*len = ftell(fp)) > 0 &&
@@ -421,7 +420,7 @@ static Uint8 *read_file(const char *file, long *len)
 		fclose(fp);
 		return data;
 	}
-	SM_SetError("%s: can't read it", file);
+	SDL_SetError("%s: can't read it", file);
 	free(data);
 	fclose(fp);
 	return NULL;
@@ -443,7 +442,7 @@ SDL_Surface *SDL_LoadBMP(const char *file)
 		return NULL;
 	if (len < 54 || data[0] != 'B' || data[1] != 'M')
 	{
-		SM_SetError("%s: not a BMP", file);
+		SDL_SetError("%s: not a BMP", file);
 		goto done;
 	}
 	offset = le32(data + 10);
@@ -460,14 +459,14 @@ SDL_Surface *SDL_LoadBMP(const char *file)
 		(bpp != 1 && bpp != 4 && bpp != 8 && bpp != 24 && bpp != 32) ||
 		(compression != BI_RGB && !(compression == BI_BITFIELDS && bpp == 32)))
 	{
-		SM_SetError("%s: a BMP of a kind not read here (%d bits, compression %u)",
+		SDL_SetError("%s: a BMP of a kind not read here (%d bits, compression %u)",
 					file, bpp, (unsigned)compression);
 		goto done;
 	}
 	pitch = ((width * bpp + 31) / 32) * 4;
 	if (offset > (Uint32)len || (long)offset + (long)pitch * height > len)
 	{
-		SM_SetError("%s: cut short", file);
+		SDL_SetError("%s: cut short", file);
 		goto done;
 	}
 
@@ -480,7 +479,7 @@ SDL_Surface *SDL_LoadBMP(const char *file)
 			colours = 1u << bpp;
 		if (14 + hsize + colours * 4 > (Uint32)len)
 		{
-			SM_SetError("%s: cut short", file);
+			SDL_SetError("%s: cut short", file);
 			goto done;
 		}
 		s = new_surface(width, height, 8, 0, 0, 0, 0, NULL, 0);
@@ -518,7 +517,7 @@ SDL_Surface *SDL_LoadBMP(const char *file)
 		/* The masks follow a 40-byte header, or are in a longer one's */
 		if (14 + 40 + 12 > len)
 		{
-			SM_SetError("%s: cut short", file);
+			SDL_SetError("%s: cut short", file);
 			goto done;
 		}
 		Rmask = le32(data + 54);
@@ -594,7 +593,7 @@ SDL_Surface *IMG_Load(const char *file)
 	image.version = PNG_IMAGE_VERSION;
 	if (!png_image_begin_read_from_file(&image, file))
 	{
-		SM_SetError("%s: %s", file, image.message);
+		SDL_SetError("%s: %s", file, image.message);
 		return NULL;
 	}
 	image.format = PNG_FORMAT_RGBA;
@@ -612,7 +611,7 @@ SDL_Surface *IMG_Load(const char *file)
 	}
 	if (!png_image_finish_read(&image, NULL, s->pixels, s->pitch, NULL))
 	{
-		SM_SetError("%s: %s", file, image.message);
+		SDL_SetError("%s: %s", file, image.message);
 		SDL_FreeSurface(s);
 		png_image_free(&image);
 		return NULL;
@@ -652,18 +651,18 @@ static int window_size(SDL_Window *win, int w, int h)
 
 	if (w > 640 || h > 480 || (w <= 320 && h > 240) || w <= 0 || h <= 0)
 	{
-		SM_SetError("no %dx%d mode: 320x240 or 640x480 at most", w, h);
+		SDL_SetError("no %dx%d mode: 320x240 or 640x480 at most", w, h);
 		return -1;
 	}
 	pixels = calloc((size_t)w * (size_t)h, sizeof(Uint16));
 	if (!pixels)
 	{
-		SM_SetError("out of memory for the screen");
+		SDL_SetError("out of memory for the screen");
 		return -1;
 	}
 	if (SM_FbSetMode(w <= 320 ? 320 : 640, h, 16) < 0)
 	{
-		SM_SetError("no %dx%d RGB565 mode", w <= 320 ? 320 : 640, h);
+		SDL_SetError("no %dx%d RGB565 mode", w <= 320 ? 320 : 640, h);
 		free(pixels);
 		return -1;
 	}
@@ -683,7 +682,7 @@ SDL_Window *SDL_CreateWindow(const char *title, int x, int y, int w, int h,
 	(void)flags;
 	if (the_window.pixels)
 	{
-		SM_SetError("there's one window, the screen");
+		SDL_SetError("there's one window, the screen");
 		return NULL;
 	}
 	if (window_size(&the_window, w, h) < 0)
@@ -741,12 +740,6 @@ int SDL_GetDesktopDisplayMode(int displayIndex, SDL_DisplayMode *mode)
 	mode->w = 640;
 	mode->h = 480;
 	mode->refresh_rate = 60;
-	return 0;
-}
-
-int SDL_ShowCursor(int toggle)
-{
-	(void)toggle;
 	return 0;
 }
 
@@ -815,7 +808,7 @@ SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *renderer,
 	(void)renderer;
 	if (!surface)
 	{
-		SM_SetError("no surface");
+		SDL_SetError("no surface");
 		return NULL;
 	}
 	t = calloc(1, sizeof(*t));
@@ -937,7 +930,7 @@ oom:
 		}
 		free(t);
 	}
-	SM_SetError("out of memory for a texture");
+	SDL_SetError("out of memory for a texture");
 	return NULL;
 }
 

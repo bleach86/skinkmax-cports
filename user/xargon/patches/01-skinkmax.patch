@@ -1,0 +1,5390 @@
+diff --git a/skinkmax/Makefile b/skinkmax/Makefile
+new file mode 100644
+index 0000000..ba68cf6
+--- /dev/null
++++ b/skinkmax/Makefile
+@@ -0,0 +1,60 @@
++# Xargon for Skink Max, in place of autotools, SDL and the OPL emulator:
++# the port's sources as src/Makefile.am lists them, less the emulator
++# (dbopl.cpp), with the Skink Max layer (skinkmax/: the console, keyboard
++# and pad, framebuffer, and WORX's calls on the OPL3, through AdPlug, and
++# the GUS, through gus/, MikMod's DOS GUS library on /dev/gus). One
++# program an episode. Run from the tree's top:
++#   make -f skinkmax/Makefile CC="..." CXX="..." CFLAGS="..." CXXFLAGS="..." LDFLAGS="..."
++
++CC         ?= cc
++CXX        ?= c++
++CFLAGS     ?= -O2
++CXXFLAGS   ?= -O2
++LDFLAGS    ?=
++PKG_CONFIG ?= pkg-config
++ADPLUG_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags adplug)
++ADPLUG_LIBS   ?= $(shell $(PKG_CONFIG) --libs adplug)
++
++BUILD := build-skinkmax
++
++CPPFLAGS := -DSKINKMAX_GAME='"xargon"'
++
++# The game is Borland C, in files the port named .cpp (and compiled as
++# C++ with GCC's -fpermissive): compiled as C here. Borland's char is
++# signed, RISC-V's not; implicit int and empty returns as Borland took
++# them; implicit declarations an error, as a pointer returned through
++# one would lose its top half
++GAMEFLAGS := -x c -std=gnu11 -fsigned-char -Wno-implicit-int \
++	-Wno-return-mismatch -Werror=implicit-function-declaration
++LDLIBS += $(ADPLUG_LIBS) -lpthread
++
++GAME := _xargon config gamectrl graphics music shapeman windows x_editor \
++	x_info x_objman x_obj x_obj2 x_obj3 x_player port
++PORT_C := sys fb keyboard gus/gus
++PORT_CXX := worx
++
++OBJS := $(addprefix $(BUILD)/src/,$(addsuffix .o,$(GAME))) \
++	$(addprefix $(BUILD)/skinkmax/,$(addsuffix .o,$(PORT_C) $(PORT_CXX)))
++
++all: $(BUILD)/xargon1 $(BUILD)/xargon2 $(BUILD)/xargon3
++
++$(BUILD)/xargon%: $(OBJS) $(BUILD)/src/x_vol%.o
++	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
++
++$(BUILD)/src/%.o: src/%.cpp
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) $(GAMEFLAGS) $(CFLAGS) -c $< -o $@
++
++$(BUILD)/skinkmax/%.o: skinkmax/%.cpp
++	@mkdir -p $(dir $@)
++	$(CXX) $(CPPFLAGS) $(ADPLUG_CFLAGS) $(CXXFLAGS) -c $< -o $@
++
++$(BUILD)/skinkmax/%.o: skinkmax/%.c
++	@mkdir -p $(dir $@)
++	$(CC) $(CPPFLAGS) -std=gnu11 -fsigned-char $(CFLAGS) -c $< -o $@
++
++clean:
++	rm -rf $(BUILD)
++
++.PHONY: all clean
++.SECONDARY:
+diff --git a/skinkmax/fb.c b/skinkmax/fb.c
+new file mode 100644
+index 0000000..be962d9
+--- /dev/null
++++ b/skinkmax/fb.c
+@@ -0,0 +1,183 @@
++/*
++ * Cosmo-Engine on Skink Max: the framebuffer, as Chocolate Heretic's
++ * Skink Max port has it (skinkmax-cports user/heretic,
++ * src/i_video_fbdev.c): an 8-bit mode with the hardware's palette, two
++ * pages high, each frame drawn into the page not shown and then shown.
++ * The mode the console had is put back as the game exits, or on a fatal
++ * signal (sys.c's SM_AtRestore).
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <linux/fb.h>
++
++#include "fb.h"
++#include "sys.h"
++
++static int fd_fb = -1;
++static struct fb_var_screeninfo fb, fb_orig;
++static int fb_mode_set;
++static uint8_t *fb_mem;
++static size_t fb_mem_len;
++static unsigned int fb_line_length;
++static int fb_width, fb_height, fb_page;
++
++static void restore(void)
++{
++	if (fb_mode_set)
++	{
++		ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb_orig);
++		fb_mode_set = 0;
++	}
++}
++
++int SM_FbSetMode(int width, int height)
++{
++	struct fb_fix_screeninfo fix;
++
++	/* The console first: in graphics mode, it leaves the screen alone */
++	if (SM_ConsoleOpen() != 0)
++		return -1;
++
++	if (fd_fb < 0)
++	{
++		fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++		if (fd_fb < 0)
++		{
++			fprintf(stderr, "/dev/fb0: %s\n", strerror(errno));
++			return -1;
++		}
++		if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb_orig) < 0)
++		{
++			fprintf(stderr, "FBIOGET_VSCREENINFO: %s\n", strerror(errno));
++			return -1;
++		}
++		SM_AtRestore(restore);
++	}
++
++	if (fb_mem)
++	{
++		munmap(fb_mem, fb_mem_len);
++		fb_mem = NULL;
++	}
++
++	fb = fb_orig;
++	fb.xres = fb.xres_virtual = width;
++	fb.yres = height;
++	fb.yres_virtual = height * 2;
++	fb.xoffset = fb.yoffset = 0;
++	fb.bits_per_pixel = 8;
++	fb.grayscale = 0;
++	fb.activate = FB_ACTIVATE_NOW;
++
++	if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
++	{
++		fprintf(stderr, "%dx%d, 8 bits: %s\n", width, height, strerror(errno));
++		return -1;
++	}
++	fb_mode_set = 1;
++
++	if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0 ||
++		ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0 ||
++		(int)fb.xres != width || (int)fb.yres != height ||
++		fb.bits_per_pixel != 8 || (int)fb.yres_virtual < height * 2 ||
++		fix.visual != FB_VISUAL_PSEUDOCOLOR)
++	{
++		fprintf(stderr, "the framebuffer has no %dx%d 8-bit mode\n", width,
++				height);
++		return -1;
++	}
++
++	fb_line_length = fix.line_length;
++	fb_mem_len = (size_t)fb_line_length * height * 2;
++	fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb,
++				  0);
++	if (fb_mem == MAP_FAILED)
++	{
++		fb_mem = NULL;
++		fprintf(stderr, "mmap /dev/fb0: %s\n", strerror(errno));
++		return -1;
++	}
++	memset(fb_mem, 0, fb_mem_len);
++	fb_width = width;
++	fb_height = height;
++	fb_page = 1;
++	return 0;
++}
++
++void SM_FbSetColors(int first, int n, const uint8_t *rgb)
++{
++	uint16_t r[256], g[256], b[256];
++	struct fb_cmap cmap = { (uint32_t)first, (uint32_t)n, r, g, b, NULL };
++	int i;
++
++	if (fd_fb < 0 || first < 0 || n <= 0 || first + n > 256)
++		return;
++	for (i = 0; i < n; i++)
++	{
++		r[i] = rgb[i * 3 + 0] * 0x101;
++		g[i] = rgb[i * 3 + 1] * 0x101;
++		b[i] = rgb[i * 3 + 2] * 0x101;
++	}
++	ioctl(fd_fb, FBIOPUTCMAP, &cmap);
++}
++
++/* Into the page not shown, in 64-bit words, then shown. The rows may
++ * start anywhere (the game's scroll position): from an unaligned start,
++ * each word is put together from the two aligned ones it straddles, as
++ * an unaligned load would trap; so the last row's is read a word past
++ * its end. */
++void SM_FbPresent(const uint8_t *pixels, int pitch)
++{
++	uint8_t *page;
++	int x, y;
++
++	if (!fb_mem)
++		return;
++	page = fb_mem + (size_t)fb_page * fb_height * fb_line_length;
++	for (y = 0; y < fb_height; y++)
++	{
++		const uint8_t *row = pixels + (size_t)y * pitch;
++		unsigned int shift = ((uintptr_t)row & 7) * 8;
++		const uint64_t *from =
++			(const uint64_t *)(const void *)(row - ((uintptr_t)row & 7));
++		volatile uint64_t *to =
++			(volatile uint64_t *)(void *)(page + (size_t)y * fb_line_length);
++
++		if (shift == 0)
++		{
++			for (x = 0; x < fb_width / 8; x++)
++				to[x] = from[x];
++		}
++		else
++		{
++			uint64_t lo = from[0], hi;
++
++			for (x = 0; x < fb_width / 8; x++)
++			{
++				hi = from[x + 1];
++				to[x] = (lo >> shift) | (hi << (64 - shift));
++				lo = hi;
++			}
++		}
++	}
++	fb.yoffset = fb_page * fb_height;
++	ioctl(fd_fb, FBIOPAN_DISPLAY, &fb);
++	fb_page ^= 1;
++}
+diff --git a/skinkmax/fb.h b/skinkmax/fb.h
+new file mode 100644
+index 0000000..5cbecd8
+--- /dev/null
++++ b/skinkmax/fb.h
+@@ -0,0 +1,26 @@
++/*
++ * Cosmo-Engine on Skink Max: the framebuffer. See fb.c.
++ */
++
++#ifndef SKINKMAX_FB_H
++#define SKINKMAX_FB_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A width x height mode, 8 bits a pixel, width a multiple of 8, on the
++   console the game runs on; 0, or -1 with the reason printed */
++int SM_FbSetMode(int width, int height);
++/* Colours first to first + n - 1, 8 bits a component */
++void SM_FbSetColors(int first, int n, const uint8_t *rgb);
++/* A frame of the mode's size, pitch bytes a row, from anywhere, shown */
++void SM_FbPresent(const uint8_t *pixels, int pitch);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/skinkmax/gus/gus.c b/skinkmax/gus/gus.c
+new file mode 100644
+index 0000000..706122f
+--- /dev/null
++++ b/skinkmax/gus/gus.c
+@@ -0,0 +1,1645 @@
++/*	MikMod sound library
++	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
++	complete list.
++
++	This library is free software; you can redistribute it and/or modify
++	it under the terms of the GNU Library General Public License as
++	published by the Free Software Foundation; either version 2 of
++	the License, or (at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU Library General Public License for more details.
++
++	You should have received a copy of the GNU Library General Public
++	License along with this library; if not, write to the Free Software
++	Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
++	02111-1307, USA.
++*/
++
++/*==============================================================================
++  Driver for GUS cards under DOS
++  Written by Andrew Zabolotny <bit@eltech.ru>
++
++  Cosmo-Engine on Skink Max, as Chocolate Heretic has it there: MikMod's
++  drivers/dos/dosgus.c, from libmikmod 3.3.13, for Skink Max's GUS
++  through /dev/gus (Skink Max's skinkmax_gus driver): its ports and its
++  1 MB of memory. The GF1's IRQ comes as a read of /dev/gus, in a thread
++  of its own that runs the IRQ handler; a mutex stands for DOS's
++  disable() and enable(). Samples go into the card's memory through its
++  DRAM port, the only way while it plays (Skink Max's GUS has no DMA).
++  MikMod's allocation calls are the C library's, and its boolean
++  gus_boolean (as Heretic needed). The detection stops voice 0's
++  volume ramp as well as the voice.
++==============================================================================*/
++
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/mman.h>
++
++#include "gus.h"
++
++/********************************************* Private variables/routines *****/
++
++/* The Gravis Ultrasound state/info */
++__gus_state gus;
++
++/* /dev/gus: the ports' page, then the memory */
++#define GUS_PORTS_SIZE		4096
++#define GUS_MEMORY_SIZE		(1024 * 1024)
++
++volatile uint8_t *__gus_ports;
++static pthread_mutex_t gus_mutex;
++static pthread_t gus_irq_thread;
++static int gus_irq_thread_running;
++
++void __gus_lock(void)
++{
++	pthread_mutex_lock(&gus_mutex);
++}
++
++void __gus_unlock(void)
++{
++	pthread_mutex_unlock(&gus_mutex);
++}
++
++/* Try to avoid holes in DRAM less than this size */
++#define DRAM_HOLE_THRESHOLD	8192
++/* If hole is larger than that, create a free block describing it */
++#define DRAM_SPLIT_THRESHOLD	64
++#define DEBUG_PRINT(x)
++#define DEBUG_OFS(addr, attr)
++
++static unsigned short __gus_volume_table[512] = {
++	0x0000, 0x7000, 0x7ff0, 0x8800, 0x8ff0, 0x9400, 0x9800, 0x9c00,
++	0x9ff0, 0xa200, 0xa400, 0xa600, 0xa800, 0xaa00, 0xac00, 0xae00,
++	0xaff0, 0xb100, 0xb200, 0xb300, 0xb400, 0xb500, 0xb600, 0xb700,
++	0xb800, 0xb900, 0xba00, 0xbb00, 0xbc00, 0xbd00, 0xbe00, 0xbf00,
++	0xbff0, 0xc080, 0xc100, 0xc180, 0xc200, 0xc280, 0xc300, 0xc380,
++	0xc400, 0xc480, 0xc500, 0xc580, 0xc600, 0xc680, 0xc700, 0xc780,
++	0xc800, 0xc880, 0xc900, 0xc980, 0xca00, 0xca80, 0xcb00, 0xcb80,
++	0xcc00, 0xcc80, 0xcd00, 0xcd80, 0xce00, 0xce80, 0xcf00, 0xcf80,
++	0xcff0, 0xd040, 0xd080, 0xd0c0, 0xd100, 0xd140, 0xd180, 0xd1c0,
++	0xd200, 0xd240, 0xd280, 0xd2c0, 0xd300, 0xd340, 0xd380, 0xd3c0,
++	0xd400, 0xd440, 0xd480, 0xd4c0, 0xd500, 0xd540, 0xd580, 0xd5c0,
++	0xd600, 0xd640, 0xd680, 0xd6c0, 0xd700, 0xd740, 0xd780, 0xd7c0,
++	0xd800, 0xd840, 0xd880, 0xd8c0, 0xd900, 0xd940, 0xd980, 0xd9c0,
++	0xda00, 0xda40, 0xda80, 0xdac0, 0xdb00, 0xdb40, 0xdb80, 0xdbc0,
++	0xdc00, 0xdc40, 0xdc80, 0xdcc0, 0xdd00, 0xdd40, 0xdd80, 0xddc0,
++	0xde00, 0xde40, 0xde80, 0xdec0, 0xdf00, 0xdf40, 0xdf80, 0xdfc0,
++	0xdff0, 0xe020, 0xe040, 0xe060, 0xe080, 0xe0a0, 0xe0c0, 0xe0e0,
++	0xe100, 0xe120, 0xe140, 0xe160, 0xe180, 0xe1a0, 0xe1c0, 0xe1e0,
++	0xe200, 0xe220, 0xe240, 0xe260, 0xe280, 0xe2a0, 0xe2c0, 0xe2e0,
++	0xe300, 0xe320, 0xe340, 0xe360, 0xe380, 0xe3a0, 0xe3c0, 0xe3e0,
++	0xe400, 0xe420, 0xe440, 0xe460, 0xe480, 0xe4a0, 0xe4c0, 0xe4e0,
++	0xe500, 0xe520, 0xe540, 0xe560, 0xe580, 0xe5a0, 0xe5c0, 0xe5e0,
++	0xe600, 0xe620, 0xe640, 0xe660, 0xe680, 0xe6a0, 0xe6c0, 0xe6e0,
++	0xe700, 0xe720, 0xe740, 0xe760, 0xe780, 0xe7a0, 0xe7c0, 0xe7e0,
++	0xe800, 0xe820, 0xe840, 0xe860, 0xe880, 0xe8a0, 0xe8c0, 0xe8e0,
++	0xe900, 0xe920, 0xe940, 0xe960, 0xe980, 0xe9a0, 0xe9c0, 0xe9e0,
++	0xea00, 0xea20, 0xea40, 0xea60, 0xea80, 0xeaa0, 0xeac0, 0xeae0,
++	0xeb00, 0xeb20, 0xeb40, 0xeb60, 0xeb80, 0xeba0, 0xebc0, 0xebe0,
++	0xec00, 0xec20, 0xec40, 0xec60, 0xec80, 0xeca0, 0xecc0, 0xece0,
++	0xed00, 0xed20, 0xed40, 0xed60, 0xed80, 0xeda0, 0xedc0, 0xede0,
++	0xee00, 0xee20, 0xee40, 0xee60, 0xee80, 0xeea0, 0xeec0, 0xeee0,
++	0xef00, 0xef20, 0xef40, 0xef60, 0xef80, 0xefa0, 0xefc0, 0xefe0,
++	0xeff0, 0xf010, 0xf020, 0xf030, 0xf040, 0xf050, 0xf060, 0xf070,
++	0xf080, 0xf090, 0xf0a0, 0xf0b0, 0xf0c0, 0xf0d0, 0xf0e0, 0xf0f0,
++	0xf100, 0xf110, 0xf120, 0xf130, 0xf140, 0xf150, 0xf160, 0xf170,
++	0xf180, 0xf190, 0xf1a0, 0xf1b0, 0xf1c0, 0xf1d0, 0xf1e0, 0xf1f0,
++	0xf200, 0xf210, 0xf220, 0xf230, 0xf240, 0xf250, 0xf260, 0xf270,
++	0xf280, 0xf290, 0xf2a0, 0xf2b0, 0xf2c0, 0xf2d0, 0xf2e0, 0xf2f0,
++	0xf300, 0xf310, 0xf320, 0xf330, 0xf340, 0xf350, 0xf360, 0xf370,
++	0xf380, 0xf390, 0xf3a0, 0xf3b0, 0xf3c0, 0xf3d0, 0xf3e0, 0xf3f0,
++	0xf400, 0xf410, 0xf420, 0xf430, 0xf440, 0xf450, 0xf460, 0xf470,
++	0xf480, 0xf490, 0xf4a0, 0xf4b0, 0xf4c0, 0xf4d0, 0xf4e0, 0xf4f0,
++	0xf500, 0xf510, 0xf520, 0xf530, 0xf540, 0xf550, 0xf560, 0xf570,
++	0xf580, 0xf590, 0xf5a0, 0xf5b0, 0xf5c0, 0xf5d0, 0xf5e0, 0xf5f0,
++	0xf600, 0xf610, 0xf620, 0xf630, 0xf640, 0xf650, 0xf660, 0xf670,
++	0xf680, 0xf690, 0xf6a0, 0xf6b0, 0xf6c0, 0xf6d0, 0xf6e0, 0xf6f0,
++	0xf700, 0xf710, 0xf720, 0xf730, 0xf740, 0xf750, 0xf760, 0xf770,
++	0xf780, 0xf790, 0xf7a0, 0xf7b0, 0xf7c0, 0xf7d0, 0xf7e0, 0xf7f0,
++	0xf800, 0xf810, 0xf820, 0xf830, 0xf840, 0xf850, 0xf860, 0xf870,
++	0xf880, 0xf890, 0xf8a0, 0xf8b0, 0xf8c0, 0xf8d0, 0xf8e0, 0xf8f0,
++	0xf900, 0xf910, 0xf920, 0xf930, 0xf940, 0xf950, 0xf960, 0xf970,
++	0xf980, 0xf990, 0xf9a0, 0xf9b0, 0xf9c0, 0xf9d0, 0xf9e0, 0xf9f0,
++	0xfa00, 0xfa10, 0xfa20, 0xfa30, 0xfa40, 0xfa50, 0xfa60, 0xfa70,
++	0xfa80, 0xfa90, 0xfaa0, 0xfab0, 0xfac0, 0xfad0, 0xfae0, 0xfaf0,
++	0xfb00, 0xfb10, 0xfb20, 0xfb30, 0xfb40, 0xfb50, 0xfb60, 0xfb70,
++	0xfb80, 0xfb90, 0xfba0, 0xfbb0, 0xfbc0, 0xfbd0, 0xfbe0, 0xfbf0,
++	0xfc00, 0xfc10, 0xfc20, 0xfc30, 0xfc40, 0xfc50, 0xfc60, 0xfc70,
++	0xfc80, 0xfc90, 0xfca0, 0xfcb0, 0xfcc0, 0xfcd0, 0xfce0, 0xfcf0,
++	0xfd00, 0xfd10, 0xfd20, 0xfd30, 0xfd40, 0xfd50, 0xfd60, 0xfd70,
++	0xfd80, 0xfd90, 0xfda0, 0xfdb0, 0xfdc0, 0xfdd0, 0xfde0, 0xfdf0,
++	0xfe00, 0xfe10, 0xfe20, 0xfe30, 0xfe40, 0xfe50, 0xfe60, 0xfe70,
++	0xfe80, 0xfe90, 0xfea0, 0xfeb0, 0xfec0, 0xfed0, 0xfee0, 0xfef0,
++	0xff00, 0xff10, 0xff20, 0xff30, 0xff40, 0xff50, 0xff60, 0xff70,
++	0xff80, 0xff90, 0xffa0, 0xffb0, 0xffc0, 0xffd0, 0xffe0, 0xfff0
++};
++
++/* Wait a bit for GUS before doing something
++ * Mark function as volatile: don't allow it to be inlined.
++ * It *should* be slow, no need to make it work faster :-)
++ */
++/* Reads of the DRAM port, as Linux's OSS driver (gus_wave.c) waits: the
++   mixer control is write only */
++_func_noinline
++_func_noclone
++ void __gus_delay()
++{
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++}
++
++static void __gus_stop_controller(unsigned char gf1reg)
++{
++	register unsigned char value = __gus_inregb(gf1reg);
++	__gus_outregb(gf1reg, (value | GF1VC_STOPPED | GF1VC_STOP) &
++                      ~(GF1VC_IRQ_PENDING | GF1VC_IRQ));
++}
++
++/* Returns 1 if volume is already at given position */
++static gus_boolean __gus_volume_ramp_to(unsigned short volume,
++                                    unsigned char rate,
++                                    unsigned char vol_ctrl)
++{
++	int svol = __gus_inregw(GF1R_VOLUME) & 0xfff0;
++	int evol = volume;
++
++	/* First of all, disable volume ramp */
++	__gus_stop_controller(GF1R_VOLUME_CONTROL);
++
++	/* If voice is stopped, set the volume to zero and return */
++	if (__gus_inregb(GF1R_VOICE_CONTROL) & GF1VC_STOPPED) {
++		__gus_outregw(GF1R_VOLUME, 0);
++		return 1;
++	}
++
++	/* Avoid clicks when volume ramp goes too high or too low */
++	if (svol < 0x0400)
++		svol = 0x0400;
++	if (svol > 0xfc00)
++		svol = 0xfc00;
++	if (evol < 0x0400)
++		evol = 0x0400;
++	if (evol > 0xfc00)
++		evol = 0xfc00;
++
++	/* Adjust start/end positions */
++	if (svol > evol) {
++		unsigned short tmp = evol;
++		evol = svol;
++		svol = tmp;
++		vol_ctrl |= GF1VL_BACKWARD;
++	}
++
++	/* If we already are (near) the target volume, quit */
++	if (evol - svol < 0x1000) {
++		__gus_outregw(GF1R_VOLUME, volume);
++		return 1;
++	}
++
++	__gus_outregb(GF1R_VOLUME_START, svol >> 8);
++	__gus_outregb(GF1R_VOLUME_END, evol >> 8);
++	__gus_outregb(GF1R_VOLUME_RATE, rate);
++	__gus_outregb_slow(GF1R_VOLUME_CONTROL, vol_ctrl);
++	return 0;
++}
++
++static inline void __gus_stop_voice()
++{
++	__gus_stop_controller(GF1R_VOICE_CONTROL);
++	__gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
++}
++
++/* The GUS IRQ handler, run by gus_irq_run with the mutex held */
++static void gf1_irq()
++{
++	unsigned char irq_source;	/* The contents of GF1_IRQ_STATUS register */
++	gus_boolean timer_cb = 0;		/* Call timer callback function */
++
++	DEBUG_OFS(0, 0xCE)
++	gus.eow_ignore = 0;
++	while ((irq_source = inportb(GF1_IRQ_STATUS))) {
++		DEBUG_OFS(1, 0xCE)
++
++		if (irq_source & (GF1M_IRQ_WAVETABLE | GF1M_IRQ_ENVELOPE)) {
++			unsigned char vcirq;
++			unsigned int done_mask = 0;
++			int rounds = 0;
++
++			/* IRQ bits are inverse (i.e. 0 = IRQ pending) */
++			while (rounds++ < 64 &&
++			       (vcirq = __gus_inregb(GF1R_IRQ_SOURCE) ^
++                               (GF1IRQ_WAVE | GF1IRQ_VOLUME)) &
++                               (GF1IRQ_WAVE | GF1IRQ_VOLUME)) {
++				unsigned long voice = (vcirq & 0x1f);
++				unsigned char voice_ctl, volume_ctl;
++				unsigned int voice_mask = (1 << voice);
++
++				/* Read voice/volume selection registers */
++				__gus_select_voice(voice);
++				voice_ctl = __gus_inregb(GF1R_VOICE_CONTROL);
++				volume_ctl = __gus_inregb(GF1R_VOLUME_CONTROL);
++
++				/* Skink Max's GF1 raises a voice's IRQ again if
++				   0x8F is read before the voice's pending bit is
++				   clear: clear it first, every time */
++				if (voice_ctl & GF1VC_IRQ_PENDING)
++					__gus_outregb_slow(GF1R_VOICE_CONTROL,
++					                   voice_ctl & ~GF1VC_IRQ_PENDING);
++				if (volume_ctl & GF1VL_IRQ_PENDING)
++					__gus_outregb_slow(GF1R_VOLUME_CONTROL,
++					                   volume_ctl & ~GF1VL_IRQ_PENDING);
++
++				/* Don't handle more than one IRQ from same voice */
++				if (done_mask & voice_mask)
++					continue;
++
++				done_mask |= voice_mask;
++
++				if ((vcirq & GF1IRQ_WAVE) && (gus.wt_callback)
++					&& !(gus.eow_ignore & voice_mask)) {
++					DEBUG_OFS(5, 0xAF)
++					gus.wt_callback(voice, voice_ctl, volume_ctl);
++				}
++
++				if ((vcirq & GF1IRQ_VOLUME) && (gus.vl_callback)) {
++					DEBUG_OFS(6, 0xAF)
++					gus.vl_callback(voice, voice_ctl, volume_ctl);
++				}
++			}
++		}
++
++		/* Reset timers that sent this IRQ */
++		if (irq_source & (GF1M_IRQ_TIMER1 | GF1M_IRQ_TIMER2)) {
++			unsigned char timer_ctl = gus.timer_ctl_reg;
++
++			if (irq_source & GF1M_IRQ_TIMER1)
++				timer_ctl &= ~GF1M_TIMER1;
++
++			if (irq_source & GF1M_IRQ_TIMER2)
++				timer_ctl &= ~GF1M_TIMER2;
++
++			__gus_outregb_slow(GF1R_TIMER_CONTROL, timer_ctl);
++			__gus_outregb_slow(GF1R_TIMER_CONTROL, gus.timer_ctl_reg);
++		}
++
++		if (irq_source & GF1M_IRQ_TIMER1)
++			if (--gus.t1_countdown == 0) {
++				gus.t1_countdown = gus.t1_multiple;
++				gus.t1_ticks++;
++
++				DEBUG_OFS(2, 0xCF)
++
++				if (gus.t1_callback) {
++					timer_cb = 1;
++					gus.t1_callback();
++				}
++			}
++
++		if (irq_source & GF1M_IRQ_TIMER2)
++			if (--gus.t2_countdown == 0) {
++				gus.t2_countdown = gus.t2_multiple;
++				gus.t2_ticks++;
++
++				DEBUG_OFS(3, 0xCF)
++
++				if (gus.t2_callback)
++					gus.t2_callback();
++			}
++#if 0
++		/* The following are not used and implemented yet */
++		if (irq_source & (GF1M_IRQ_MIDI_TX | GF1M_IRQ_MIDI_RX)) {
++		}
++#endif
++	}
++
++	if (timer_cb && gus.timer_callback)
++		gus.timer_callback();
++}
++
++/* The IRQ, from /dev/gus: a read waits for it, and the driver holds the
++   IRQ back until 1 is written */
++static void *gus_irq_run(void *arg)
++{
++	unsigned int count, one = 1;
++
++	(void)arg;
++	for (;;) {
++		if (read(gus.fd, &count, sizeof(count)) != sizeof(count)) {
++			if (errno == EINTR)
++				continue;
++			break;
++		}
++		__gus_lock();
++		gf1_irq();
++		__gus_unlock();
++		write(gus.fd, &one, sizeof(one));
++	}
++	return NULL;
++}
++
++static gus_boolean __gus_detect()
++{
++	/* A relatively relaxed autodetection;
++	   We don't count on DRAM: GUS PnP could not have it
++	   (although its anyway bad for us)
++	 */
++	__gus_select_voice(0);
++	__gus_stop_voice();
++	/* Out of reset, Skink Max's GF1 can have voice 0's volume ramp
++	   running (its control reads 0): left so, it overwrites the volume
++	   written below */
++	__gus_stop_controller(GF1R_VOLUME_CONTROL);
++	__gus_delay();
++	__gus_outregw(GF1R_FREQUENCY, 0x1234);
++	__gus_outregw(GF1R_VOLUME, 0x5670);
++	return ((__gus_inregw(GF1R_FREQUENCY) & 0xfffe) == 0x1234)
++	  && ((__gus_inregw(GF1R_VOLUME) & 0xfff0) == 0x5670);
++}
++
++static void __gus_reset(gus_boolean reset_io_dma)
++{
++	int i, timer;
++
++	/* Stop the timer so that GUS IRQ won't clobber registers */
++	timer = (gus.timer_ctl_reg & GF1M_TIMER1);
++	if (timer)
++		gus_timer_stop();
++
++	__gus_outregb(GF1R_RESET, 0);
++	for (i = 0; i < 10; i++)
++		__gus_delay();
++	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET);
++	for (i = 0; i < 10; i++)
++		__gus_delay();
++	/* Out of reset a while before the DAC goes on: straight on, Skink
++	   Max's GF1 loses the DAC (as Cave Story's Skink Max layer found) */
++	{
++		struct timespec ms = { 0, 1000000 };
++		nanosleep(&ms, NULL);
++	}
++
++	/* Reset all IRQ sources */
++	__gus_outregb(GF1R_DMA_CONTROL, 0);
++	__gus_outregb(GF1R_TIMER_CONTROL, 0);
++	__gus_outregb(GF1R_SAMPLE_CONTROL, 0);
++
++	/* Reset all voices */
++	gus_reset(gus.voices, gus.dynmask);
++
++	/* Flush any pending IRQs */
++	inportb(GF1_IRQ_STATUS);
++	__gus_inregb(GF1R_DMA_CONTROL);
++	__gus_inregb(GF1R_SAMPLE_CONTROL);
++	__gus_inregb(GF1R_IRQ_SOURCE);
++
++
++	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET | GF1M_OUTPUT_ENABLE | GF1M_MASTER_IRQ);
++	__gus_delay();
++
++	/* Flush IRQs again */
++	inportb(GF1_IRQ_STATUS);
++	__gus_inregb(GF1R_DMA_CONTROL);
++	__gus_inregb(GF1R_SAMPLE_CONTROL);
++	__gus_inregb(GF1R_IRQ_SOURCE);
++
++	(void)reset_io_dma;
++
++	if (timer)
++		gus_timer_continue();
++
++	/* Enable output */
++	__gus_mixer_output(1);
++}
++
++/* Transfer a block of data into GUS DRAM through port I/O */
++static void __gus_transfer_io(unsigned long address, unsigned char *source,
++                              unsigned long size, int flags)
++{
++	while (size) {
++		register unsigned int size64k;
++
++		size64k = 0x10000 - (address & 0xffff);
++		if (size64k > size)
++			size64k = size;
++		size -= size64k;
++
++		__gus_outregb(GF1R_DRAM_HIGH, address >> 16);
++		if (flags & GUS_WAVE_INVERT)
++			if (flags & GUS_WAVE_16BIT)
++				while (size64k-- && size64k--) {
++					__gus_outregw(GF1R_DRAM_LOW, address++);
++					outportb(GF1_DRAM, *source++);
++					__gus_outregw(GF1R_DRAM_LOW, address++);
++					outportb(GF1_DRAM, (*source++) ^ 0x80);
++			} else
++				while (size64k--) {
++					__gus_outregw(GF1R_DRAM_LOW, address++);
++					outportb(GF1_DRAM, (*source++) ^ 0x80);
++		} else
++			while (size64k--) {
++				__gus_outregw(GF1R_DRAM_LOW, address++);
++				outportb(GF1_DRAM, *source++);
++			}
++	}
++}
++
++static void __gus_detect_memory()
++{
++	unsigned int size;
++	for (size = 0; size < 1024; size += 256) {
++		__gus_poke(size * 1024, 0xaa);
++		if (__gus_peek(size * 1024) != 0xaa)
++			break;
++		__gus_poke(size * 1024, 0x55);
++		if (__gus_peek(size * 1024) != 0x55)
++			break;
++	}
++	gus.ram = size;
++}
++
++/* /dev/gus, in place of the ULTRASND variable: one program at a time has
++   it, so it stays open from the first look until gus_close */
++static void __gus_init()
++{
++	pthread_mutexattr_t attr;
++	void *ports;
++	int fd;
++
++	memset((void *)&gus, 0, sizeof(gus));
++	gus.cmd_voice = -1;
++	gus.fd = -1;
++
++	fd = open("/dev/gus", O_RDWR | O_CLOEXEC);
++	if (fd < 0)
++		return;
++	ports = mmap(NULL, GUS_PORTS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED,
++	             fd, 0);
++	if (ports == MAP_FAILED) {
++		close(fd);
++		return;
++	}
++	gus.fd = fd;
++	__gus_ports = (volatile uint8_t *)ports;
++
++	/* Recursive: the library's own calls nest, as on DOS */
++	pthread_mutexattr_init(&attr);
++	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
++	pthread_mutex_init(&gus_mutex, &attr);
++	pthread_mutexattr_destroy(&attr);
++
++	gus.voices = 32;
++	gus.timer_ctl = GF1M_MASK_TIMER1 | GF1M_MASK_TIMER2;
++
++	/* Out of the reset /dev/gus holds it in, so that the detection's
++	   writes are kept */
++	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET);
++	__gus_delay();
++
++	/* Detect if the card is really there */
++	if (__gus_detect() == 0) {
++		munmap((void *)__gus_ports, GUS_PORTS_SIZE);
++		close(fd);
++		gus.fd = -1;
++		return;
++	}
++
++	/* A Classic: the GF1 alone */
++	gus.version = GUS_CARD_VERSION_CLASSIC;
++
++	/* Reset the card */
++	__gus_reset(1);
++
++	/* Detect the amount of on-board memory */
++	__gus_detect_memory();
++
++	gus.ok = 1;
++}
++
++static void __gus_kick(gus_wave_t * wave, unsigned int wave_offset)
++{
++	unsigned char vc;
++
++	vc = GF1VC_IRQ;
++	if (wave->format & GUS_WAVE_16BIT)
++		vc |= GF1VC_DATA16;
++	if (wave->format & GUS_WAVE_BACKWARD)
++		vc |= GF1VC_BACKWARD;
++	if (wave->format & GUS_WAVE_LOOP) {
++		vc |= GF1VC_LOOP_ENABLE;
++		if (wave->format & GUS_WAVE_BIDIR)
++			vc |= GF1VC_BI_LOOP;
++	}
++	__gus_set_loop_start(vc, (wave->begin.memory << 4) + wave->loop_start);
++	if (wave->format & GUS_WAVE_LOOP)
++		__gus_set_loop_end(vc, (wave->begin.memory << 4) + wave->loop_end);
++	else
++		/* A sample's last: the chip stops there still sounding it,
++		   interpolated toward the next byte, until its volume comes
++		   down. At the block's end that byte is the next sample's, and
++		   the sound ends in a pop */
++		__gus_set_loop_end(vc, (wave->begin.memory + wave->size -
++		                        ((wave->format & GUS_WAVE_16BIT) ? 2 : 1))
++		                       << 4);
++	__gus_set_current(vc, (wave->begin.memory << 4) + wave_offset + 100);
++	__gus_outregb_slow(GF1R_VOICE_CONTROL, vc);
++}
++
++/* Timer 1 callback function (updates voices) */
++static void __gus_timer_update()
++{
++	gus_wave_t *wave;
++	unsigned long wave_offset;
++	unsigned char *src, *top;
++	unsigned int vmask = (1 << gus.cur_voice);
++
++	if (!gus.cmd_pool_ready)
++		return;
++
++	__gus_select_voice(gus.cur_voice);
++	wave_offset = 0;
++	src = gus.cmd_pool;
++	top = gus.cmd_pool + gus.cmd_pool_top;
++
++#define GET_B	*src
++
++	while (src < top) {
++		__gus_delay();
++		switch (GET_B++) {
++		  case PCMD_VOICE:
++			__gus_select_voice(gus.cur_voice = GET_B++);
++			vmask = (1 << gus.cur_voice);
++			break;
++		  case PCMD_FREQ:
++			{
++				unsigned short w;
++				memcpy(&w, src, sizeof(w));
++				__gus_outregw(GF1R_FREQUENCY, w);
++			}
++			src += 2;
++			break;
++		  case PCMD_PAN:
++			__gus_outregb(GF1R_BALANCE, GET_B++);
++			break;
++		  case PCMD_VOLUME:
++			memcpy(&gus.cur_vol[gus.cur_voice], src, sizeof(unsigned short));
++			__gus_volume_ramp_to(gus.cur_vol[gus.cur_voice],
++			                     GUS_VOLCHANGE_RAMP, GF1VL_IRQ);
++			src += 2;
++			break;
++		  case PCMD_VOLUME_PREPARE:
++			memcpy(&gus.cur_vol[gus.cur_voice], src, sizeof(unsigned short));
++			src += 2;
++			break;
++		  case PCMD_OFFSET:
++			memcpy(&wave_offset, src, sizeof(unsigned long));
++			src += sizeof(unsigned long);
++			break;
++		  case PCMD_START:
++			{
++				unsigned long l;
++				memcpy(&l, src, sizeof(l));
++				wave = (gus_wave_t *) l;
++			}
++			src += sizeof(unsigned long);
++			gus.cur_wave[gus.cur_voice] = wave;
++			gus.kick_offs[gus.cur_voice] = wave_offset;
++			if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ)) {
++				__gus_kick(wave, wave_offset);
++				__gus_volume_ramp_to(gus.cur_vol[gus.cur_voice],
++									 GUS_VOLCHANGE_RAMP, GF1VL_IRQ);
++			} else
++				gus.voice_kick[gus.cur_voice] = 1;
++			wave_offset = 0;
++			gus.eow_ignore |= vmask;
++			break;
++		  case PCMD_STOP:
++			/* If volume is close to nothing, abort immediately instead of
++			   ramping */
++			gus.cur_vol[gus.cur_voice] = 0;
++			gus.cur_wave[gus.cur_voice] = NULL;
++			if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ))
++				__gus_stop_voice();
++			break;
++		  case PCMD_STOP_LOOP:
++			__gus_outregb_slow(GF1R_VOICE_CONTROL,
++							   (__gus_inregb(GF1R_VOICE_CONTROL) | GF1VC_IRQ)
++							   & ~GF1VC_LOOP_ENABLE);
++			__gus_outregb_slow(GF1R_VOLUME_CONTROL,
++							   __gus_inregb(GF1R_VOLUME_CONTROL) &
++							   ~GF1VL_ROLLOVER);
++			break;
++		  default:
++			/* Alarm! Break out immediately */
++			src = top;
++			break;
++		}
++	}
++
++#undef GET_B
++
++	gus.cmd_pool_ready = 0;
++	gus.cmd_pool_top = 0;
++}
++
++static void __gus_wavetable_update(unsigned int voice, unsigned int voice_ctl,
++								   unsigned int volume_ctl)
++{
++	gus_wave_t *wave = gus.cur_wave[voice];
++
++	if (!wave || !(wave->format & GUS_WAVE_LOOP)) {
++		__gus_stop_voice();
++		gus.cur_wave[voice] = NULL;
++		gus.cur_vol[voice] = 0;
++		if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ))
++			__gus_stop_voice();
++	}
++}
++
++static void __gus_volume_update(unsigned int voice, unsigned int voice_ctl,
++								unsigned int volume_ctl)
++{
++	__gus_volume_ramp_to(gus.cur_vol[voice], GUS_VOLCHANGE_RAMP, GF1VL_IRQ);
++	if (!gus.cur_wave[voice])
++		__gus_stop_voice();
++	else if (gus.voice_kick[voice])
++		__gus_kick(gus.cur_wave[voice], gus.kick_offs[voice]);
++	gus.voice_kick[voice] = 0;
++}
++
++/***************************************************** GUS memory manager *****/
++
++/* Mark all GUS memory as available */
++static void __gus_mem_clear()
++{
++	__gus_mcb *cur = gus.mcb;
++
++	while (cur) {
++		__gus_mcb *next = cur->next;
++		if (cur != gus.mcb)
++			free(cur);
++		cur = next;
++	}
++
++	if (!gus.mcb)
++		gus.mcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
++
++	gus.mcb->next = gus.mcb->prev = NULL;
++	gus.mcb->addr = 0;
++	gus.mcb->size = gus.ram * 1024;
++	gus.mcb->free = 1;
++}
++
++/* Return amount of free memory */
++static unsigned int __gus_mem_get_free()
++{
++	__gus_mcb *cur = gus.mcb;
++	unsigned int size = 0;
++
++	if (!gus.open)
++		return gus.ram * 1024;
++
++	while (cur) {
++		if (cur->free)
++			size += cur->size;
++		cur = cur->next;
++	}
++
++	return size;
++}
++
++/* Return largest size for a 8-bit sample */
++static unsigned int __gus_mem_get_free_8()
++{
++	__gus_mcb *cur = gus.mcb;
++	unsigned int size = 0;
++
++	if (!gus.open)
++		return 0;
++
++	while (cur) {
++		if (cur->free && (cur->size > size))
++			size = cur->size;
++		cur = cur->next;
++	}
++
++	return size;
++}
++
++/* Return largest size for a 16-bit sample */
++static unsigned int __gus_mem_get_free_16()
++{
++	__gus_mcb *cur = gus.mcb;
++	unsigned int size = 0;
++
++	if (!gus.open)
++		return 0;
++
++	while (cur) {
++		if (cur->free) {
++			unsigned int size16 = cur->size;
++			unsigned int tmp;
++			/* 16-bit samples cannot cross 256K boundaries */
++			tmp = 0x40000 - (cur->addr & 0x3ffff);
++			if (size16 > tmp)
++				size16 = tmp;
++			/* 16-bit samples should be aligned on a 32-byte boundary */
++			size16 -= (32 - cur->addr) & 0x1f;
++
++			if (size16 > size)
++				size = size16;
++
++			/* Now try vice versa: skip a portion of aligned memory */
++			size16 =
++			  (cur->addr + cur->size) - ((cur->addr + 0x3ffff) & ~0x3ffff);
++			if ((size16 < 0x7fffffff) && (size16 > size))
++				size = size16;
++		}
++		cur = cur->next;
++	}
++
++	return size;
++}
++
++/* Allocate a segment of GUS DRAM for a sample with given bits per sample.
++ * The algorithm tries to find the smallest free block that fits requested
++ * size; but if found free block is larger by some (large) delta than
++ * requested block size, the largest possible block is preffered.
++ */
++static unsigned int __gus_mem_alloc(unsigned int size, int bits16)
++{
++	__gus_mcb *cur = gus.mcb;
++	__gus_mcb *best_max = NULL, *best_min = NULL;
++	unsigned int best_max_delta = 0, best_min_delta = 0xffffffff;
++	unsigned int best_max_prefix = 0, best_min_prefix = 0;
++	unsigned int memaddr, memsize;
++
++	if (!gus.open || !size || (bits16 && size > 0x40000))
++		return -1;
++
++	/* Round block size up to nearest acceptable DMA bound */
++	if (bits16)
++		size = (size + 0x1f) & ~0x1f;
++	else
++		size = (size + 0x0f) & ~0x0f;
++
++	while (cur) {
++		if (cur->free) {
++			unsigned char fits = 0;
++
++			memsize = cur->size;
++			memaddr = cur->addr;
++
++			if (bits16) {
++				/* 16-bit samples cannot cross 256K boundaries */
++				unsigned int tmp = 256 * 1024 - (memaddr & 0x3ffff);
++				if (memsize > tmp)
++					memsize = tmp;
++				/* 16-bit samples should be aligned on a 32-byte boundary */
++				memsize -= (32 - memaddr) & 0x1f;
++				memaddr = (memaddr + 0x1f) & ~0x1f;
++			}
++
++			/* If block fits, analyze it */
++			if (size <= memsize)
++				fits = 1;
++			/* Look if we still can complete the request by creating a free
++			   block */
++			else if (size <= cur->size) {
++				/* Align start address to next 256k boundary */
++				unsigned int endaddr = cur->addr + cur->size;
++				memaddr = (cur->addr + 0x3ffff) & ~0x3ffff;
++				/* Can we split current block by inserting a free block at the
++				   beginning? */
++				if ((memaddr < endaddr) && (memaddr + size <= endaddr))
++					fits = 1;
++			}
++
++			if (fits) {
++				unsigned int size_delta = cur->size - size;
++				unsigned int size_prefix = memaddr - cur->addr;
++				if (size_delta < best_min_delta)
++					best_min = cur, best_min_delta =
++					  size_delta, best_min_prefix = size_prefix;
++				if (size_delta > best_max_delta)
++					best_max = cur, best_max_delta =
++					  size_delta, best_max_prefix = size_prefix;
++			}
++		}
++
++		cur = cur->next;
++	}
++
++	if (!best_min)
++		return -1;
++
++	/* If minimal block that fits is too large, use largest block that fits */
++	/* But if using the maximal block is going to create a small hole, forget
++	   it */
++	if ((best_max_prefix == 0)
++		|| (best_max_prefix >= DRAM_HOLE_THRESHOLD)
++		|| (best_min_prefix != 0))
++		if (
++			((best_min_delta < DRAM_HOLE_THRESHOLD) &&
++			 (best_max_delta >= DRAM_HOLE_THRESHOLD)) ||
++			((best_min_prefix > 0) && (best_min_prefix < DRAM_HOLE_THRESHOLD)
++			 && ((best_max_prefix == 0) ||
++				 (best_max_prefix > best_min_prefix))) ||
++			((best_min_prefix != 0) && (best_max_prefix == 0))) {
++			best_min = best_max;
++			best_min_delta = best_max_delta;
++			best_min_prefix = best_max_prefix;
++		}
++
++	/* Compute the DRAM address to return */
++	memaddr = best_min->addr + best_min_prefix;
++	if (bits16)
++		memaddr = (memaddr + 0x1f) & ~0x1f;
++	else
++		memaddr = (memaddr + 0x0f) & ~0x0f;
++
++	/* If we have a considerable hole at the beginning of sample,
++	   create a free node describing the hole */
++	if (memaddr - best_min->addr >= DRAM_SPLIT_THRESHOLD) {
++		__gus_mcb *newmcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
++		newmcb->prev = best_min->prev;
++		newmcb->next = best_min;
++		newmcb->addr = best_min->addr;
++		newmcb->size = memaddr - best_min->addr;
++		newmcb->free = 1;
++		best_min->addr = memaddr;
++		best_min->size -= newmcb->size;
++		best_min->prev = newmcb;
++		if (newmcb->prev)
++			newmcb->prev->next = newmcb;
++	}
++
++	/* Compute the size of hole at the end of block */
++	memsize = (best_min->addr + best_min->size) - (memaddr + size);
++
++	/* Split the block if the block is larger than requested amount */
++	if (memsize > DRAM_SPLIT_THRESHOLD) {
++		/* The next node cannot be free since free blocks are always glued
++		   together */
++		__gus_mcb *newmcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
++		best_min->size -= memsize;
++		newmcb->prev = best_min;
++		newmcb->next = best_min->next;
++		newmcb->addr = best_min->addr + best_min->size;
++		newmcb->size = memsize;
++		newmcb->free = 1;
++		if (best_min->next)
++			best_min->next->prev = newmcb;
++		best_min->next = newmcb;
++	}
++	best_min->free = 0;
++
++	return memaddr;
++}
++
++static void __gus_mem_free(unsigned int addr)
++{
++	__gus_mcb *cur = gus.mcb;
++	while (cur) {
++		if (!cur->free && (cur->addr <= addr) &&
++			(cur->addr + cur->size > addr)) {
++			cur->free = 1;
++
++			/* If next block is free as well, link them together */
++			if (cur->next && cur->next->free) {
++				__gus_mcb *next = cur->next;
++				cur->size += next->size;
++				cur->next = next->next;
++				if (next->next)
++					next->next->prev = cur;
++				free(next);
++			}
++
++			/* If previous block is free, link current block with it */
++			if (cur->prev && cur->prev->free) {
++				cur->prev->size += cur->size;
++				cur->prev->next = cur->next;
++				if (cur->next)
++					cur->next->prev = cur->prev;
++				free(cur);
++			}
++			return;
++		}
++		cur = cur->next;
++	}
++}
++
++static void __gus_mem_pack()
++{
++}
++
++#ifdef MIKMOD_DEBUG
++
++/* Debug dump of GUS DRAM heap */
++void __gus_mem_dump()
++{
++	__gus_mcb *cur = gus.mcb;
++	fprintf(stderr, "/-- Offset --+-- Prev --+-- Size --+-- Free --\\\n");
++	while (cur) {
++		fprintf(stderr, "|  %08X  | %08X |  %6d  |   %s    |\n",
++				cur->addr, cur->prev ? cur->prev->addr : -1, cur->size,
++				cur->free ? "yes" : " no");
++		cur = cur->next;
++	}
++	fprintf(stderr, "\\------------+----------+----------+----------/\n");
++}
++
++#endif
++
++/************************************************** Middle-level routines *****/
++
++static int __gus_instrument_free(gus_instrument_t * instrument)
++{
++	gus_instrument_t **cur_instr;
++	gus_layer_t *cur_layer;
++	gus_wave_t *cur_wave, *wave_head;
++
++	/* Remove the instrument from the list of registered instruments */
++	cur_instr = (gus_instrument_t **) & gus.instr;
++	while (*cur_instr) {
++		if (*cur_instr == instrument) {
++			*cur_instr = instrument->next;
++			goto instr_loaded;
++		}
++		cur_instr = &(*cur_instr)->next;
++	}
++	return -1;
++
++instr_loaded:
++	wave_head = NULL;
++	for (cur_layer = instrument->info.layer; cur_layer;
++		 cur_layer = cur_layer->next)
++		/* Free all waves */
++		for (cur_wave = cur_layer->wave; cur_wave; cur_wave = cur_wave->next) {
++			if (!wave_head)
++				wave_head = cur_wave;
++			if (cur_wave->begin.memory != (unsigned int)-1)
++				__gus_mem_free(cur_wave->begin.memory);
++		}
++	if (wave_head)
++		free(wave_head);
++
++	free(instrument->info.layer);
++	if (instrument->name)
++		free(instrument->name);
++	free(instrument);
++	return 0;
++}
++
++static gus_instrument_t *__gus_instrument_get(int program)
++{
++	gus_instrument_t *cur_instr = (gus_instrument_t *) gus.instr;
++	while (cur_instr) {
++		if (cur_instr->number.instrument == program)
++			return cur_instr;
++		cur_instr = cur_instr->next;
++	}
++	return NULL;
++}
++
++static gus_instrument_t *__gus_instrument_copy(gus_instrument_t * instrument)
++{
++	gus_instrument_t **cur_instr, *instr;
++	gus_layer_t *cur_layer, *dest_layer;
++	gus_wave_t *cur_wave, *dest_wave;
++	unsigned int waves, layers;
++
++	if (!instrument || !instrument->info.layer || !gus.open)
++		return NULL;
++
++	if (__gus_instrument_get(instrument->number.instrument))
++		return NULL;
++
++	instr = (gus_instrument_t *) malloc(sizeof(gus_instrument_t));
++	*instr = *instrument;
++
++	if (instrument->name)
++		instr->name = strdup(instrument->name);
++
++	/* Make a copy of all layers at once */
++	for (layers = 0, cur_layer = instrument->info.layer; cur_layer; layers++)
++		cur_layer = cur_layer->next;
++
++	if (!(dest_layer = instr->info.layer = (gus_layer_t *) malloc(sizeof(gus_layer_t) * layers))) {
++		if (instr->name)
++			free(instr->name);
++		free(instr);
++		return NULL;
++	}
++	for (waves = 0, cur_layer = instrument->info.layer; cur_layer;
++		 cur_layer = cur_layer->next) {
++		*dest_layer = *cur_layer;
++		dest_layer->wave = NULL;
++		/* Count the total number of waves */
++		for (cur_wave = cur_layer->wave; cur_wave; cur_wave = cur_wave->next)
++			waves++;
++		if (cur_layer->next)
++			dest_layer->next = dest_layer + 1;
++		else
++			dest_layer->next = NULL;
++		dest_layer++;
++	}
++
++	/* Allocate memory for waves */
++	if (!(dest_wave = (gus_wave_t *) malloc(sizeof(gus_wave_t) * waves))) {
++		free(instr->info.layer);
++		if (instr->name)
++			free(instr->name);
++		free(instr);
++		return NULL;
++	}
++	for (cur_layer = instrument->info.layer, dest_layer = instr->info.layer;
++	     cur_layer; cur_layer = cur_layer->next, dest_layer = dest_layer->next)
++		/* Copy all waves */
++		for (cur_wave = cur_layer->wave; cur_wave; cur_wave = cur_wave->next) {
++			if (!dest_layer->wave)
++				dest_layer->wave = dest_wave;
++
++			*dest_wave = *cur_wave;
++			/* Mark DRAM address as unallocated */
++			dest_wave->begin.memory = -1;
++
++			if (cur_wave->next)
++				dest_wave->next = (dest_wave + 1);
++			else
++				dest_wave->next = NULL;
++			dest_wave++;
++		}
++
++	/* Insert the instrument into list of registered instruments */
++	cur_instr = (gus_instrument_t **) & gus.instr;
++	while (*cur_instr)
++		cur_instr = &(*cur_instr)->next;
++	*cur_instr = instr;
++
++	return instr;
++}
++
++static void __gus_instruments_clear()
++{
++	gus_instrument_t *next_instr, *cur_instr = (gus_instrument_t *) gus.instr;
++	while (cur_instr) {
++		next_instr = cur_instr->next;
++		__gus_instrument_free(cur_instr);
++		cur_instr = next_instr;
++	}
++}
++
++/******************************************************* libGUS interface *****/
++
++/* return value: number of GUS cards installed in system */
++int gus_cards()
++{
++	if (!gus.ok)
++		__gus_init();
++	return gus.ok ? 1 : 0;
++}
++
++int gus_info(gus_info_t * info, int reread)
++{
++	if (!gus.ok)
++		__gus_init();
++	if (!gus.ok)
++		return -1;
++
++	strcpy((char *)info->id, "gus0");
++	info->flags = (gus.ram ? GUS_STRU_INFO_F_PCM : 0);
++	info->version = gus.version;
++	info->port = gus.port;
++	info->irq = gus.irq[0];
++	info->dma1 = gus.dma[0];
++	info->dma2 = gus.dma[1];
++
++	info->mixing_freq = gus.freq;
++
++	info->memory_size = gus.ram * 1024;
++	info->memory_free = __gus_mem_get_free();
++	info->memory_block_8 = __gus_mem_get_free_8();
++	info->memory_block_16 = __gus_mem_get_free_16();
++	return 0;
++}
++
++int gus_open(int card, size_t queue_buffer_size, int non_block)
++{
++	unsigned int one = 1;
++
++	if (!gus.ok)
++		__gus_init();
++
++	if (!gus.ok || gus.open || card != 0)
++		return -1;
++
++	/* Skink Max's GUS has no DMA: samples go in through the DRAM port */
++	gus.transfer = __gus_transfer_io;
++
++	/* Allocate and lock command pool buffer */
++	if (queue_buffer_size < 64)
++		queue_buffer_size = 64;
++	if (queue_buffer_size > 16384)
++		queue_buffer_size = 16384;
++	gus.cmd_pool = (unsigned char *) malloc(queue_buffer_size);
++	if (!gus.cmd_pool)
++		return -1;
++
++	__gus_lock();
++	gus.open++;
++
++	__gus_mem_clear();
++	gus.t1_callback = __gus_timer_update;
++	gus.wt_callback = __gus_wavetable_update;
++	gus.vl_callback = __gus_volume_update;
++	__gus_unlock();
++
++	/* And hook the GF1 interrupt: the thread waits for it at /dev/gus */
++	if (pthread_create(&gus_irq_thread, NULL, gus_irq_run, NULL) != 0) {
++		gus.open--;
++		free(gus.cmd_pool);
++		gus.cmd_pool = NULL;
++		return -1;
++	}
++	gus_irq_thread_running = 1;
++	write(gus.fd, &one, sizeof(one));
++
++	gus_do_tempo(60);			/* Default is 60 Hz */
++
++	return 0;
++}
++
++int gus_close(int card)
++{
++	unsigned int zero = 0;
++
++	if (!gus.open || card != 0)
++		return -1;
++
++	__gus_lock();
++	/* First reset the card: disable any operation it can currently perform */
++	__gus_reset(0);
++
++	gus.open--;
++
++	/* Stop the timer */
++	gus_timer_stop();
++	__gus_unlock();
++
++	/* And unhook the GF1 interrupt */
++	write(gus.fd, &zero, sizeof(zero));
++	if (gus_irq_thread_running) {
++		pthread_cancel(gus_irq_thread);
++		pthread_join(gus_irq_thread, NULL);
++		gus_irq_thread_running = 0;
++	}
++
++	__gus_mem_clear();
++	__gus_instruments_clear();
++	free(gus.cmd_pool);
++	gus.cmd_pool = NULL;
++
++	/* Closing /dev/gus holds the chip in reset */
++	munmap((void *)__gus_ports, GUS_PORTS_SIZE);
++	close(gus.fd);
++	gus.fd = -1;
++	gus.ok = 0;
++
++	return 0;
++}
++
++int gus_select(int card)
++{
++	if (!gus.open || (card != 0))
++		return -1;
++
++	return 0;
++}
++
++/* return value: same as gus_reset function
++   note: this command doesn't change number of active voices and doesn't do
++   hardware reset */
++int gus_reset_engine_only()
++{
++	gus.timer_base = 100;
++	return 0;
++}
++
++int gus_reset(int voices, unsigned int channel_voices)
++{
++	static unsigned short freq_table[32 - 14 + 1] = {
++		44100, 41160, 38587, 36317, 34300, 32494, 30870, 29400, 28063, 26843,
++		25725, 24696, 23746, 22866, 22050, 21289, 20580, 19916, 19293
++	};
++	int voice;
++	int timer;
++
++	/* No support for dynamically allocated voices for now */
++	gus.dynmask = channel_voices;
++
++	if (voices < 14)
++		voices = 14;
++	if (voices > 32)
++		voices = 32;
++
++	/* Stop the timer so that GUS IRQ won't clobber registers */
++	timer = (gus.timer_ctl_reg & GF1M_TIMER1);
++	if (timer)
++		gus_timer_stop();
++
++	/* Stop all voices */
++	for (voice = 0; voice < 32; voice++) {
++		__gus_select_voice(voice);
++		__gus_stop_voice();
++		gus.cur_wave[voice] = NULL;
++		gus.cur_vol[voice] = 0;
++
++		__gus_delay();
++
++		/* Reset voice parameters to reasonable values */
++		__gus_set_current(0, 0);
++		__gus_set_loop_start(0, 0);
++		__gus_set_loop_end(0, 0);
++		__gus_outregw(GF1R_VOLUME, 0);
++		__gus_outregb(GF1R_VOLUME_RATE, 0);
++		__gus_outregb(GF1R_VOLUME_START, 0);
++		__gus_outregb(GF1R_VOLUME_END, 0);
++		__gus_outregb(GF1R_BALANCE, 0x7);
++	}
++
++	voice = (__gus_inregb(GF1R_VOICES) & 0x1f) + 1;
++
++	if (voice != voices) {
++		int reset = __gus_inregb(GF1R_RESET);
++		__gus_outregb(GF1R_RESET, reset & ~GF1M_OUTPUT_ENABLE);
++		__gus_delay();
++		__gus_outregb(GF1R_VOICES, 0xc0 | (voices - 1));
++		__gus_delay();
++		__gus_outregb(GF1R_RESET, reset);
++	}
++
++	/* Compute the discretization frequence */
++	gus.voices = voices;
++	if (gus.interwave)
++		gus.freq = 44100;
++	else
++		gus.freq = freq_table[voices - 14];
++
++	gus_reset_engine_only();
++
++	if (timer)
++		gus_timer_continue();
++
++	return gus.voices;
++}
++
++int gus_do_flush()
++{
++	DEBUG_PRINT(("gus_do_flush: top = %d\n", gus.cmd_pool_top))
++	gus.cmd_pool_ready = 1;
++	return 0;
++}
++
++/* set new tempo */
++void gus_do_tempo(unsigned int tempo)
++{
++	DEBUG_PRINT(("gus_do_tempo (%d)\n", tempo))
++	gus_timer_tempo(tempo);
++	gus_timer_start();
++}
++
++/* set voice frequency in Hz */
++void gus_do_voice_frequency(unsigned char voice, unsigned int freq)
++{
++	DEBUG_PRINT(("gus_do_voice_frequency (%d, %d)\n", voice, freq))
++	__pool_select_voice(voice);
++	__pool_command_w(PCMD_FREQ,
++					 (((freq << 9) + (gus.freq >> 1)) / gus.freq) << 1);
++}
++
++/* set voice pan (0-16384) (full left - full right) */
++void gus_do_voice_pan(unsigned char voice, unsigned short pan)
++{
++	DEBUG_PRINT(("gus_do_voice_pan (%d, %d)\n", voice, pan))
++	pan >>= 10;
++	if (pan > 15)
++		pan = 15;
++	__pool_select_voice(voice);
++	__pool_command_b(PCMD_PAN, pan);
++}
++
++/* set voice volume level 0-16384 (linear) */
++void gus_do_voice_volume(unsigned char voice, unsigned short vol)
++{
++	DEBUG_PRINT(("gus_do_voice_volume (%d, %d)\n", voice, vol))
++	if (vol > 0x3fff)
++		vol = 0x3fff;
++	__pool_select_voice(voice);
++	__pool_command_w(PCMD_VOLUME, __gus_volume_table[vol >> 5]);
++}
++
++/* start voice
++ *   voice    : voice #
++ *   program  : program # or ~0 = current
++ *   freq     : frequency in Hz
++ *   volume   : volume level (0-16384) or ~0 = current
++ *   pan      : pan level (0-16384) or ~0 = current
++ */
++void gus_do_voice_start(unsigned char voice, unsigned int program,
++						unsigned int freq, unsigned short volume,
++						unsigned short pan)
++{
++	gus_do_voice_start_position(voice, program, freq, volume, pan, 0);
++}
++
++/* start voice
++ *   voice    : voice #
++ *   program  : program # or ~0 = current
++ *   freq     : frequency in Hz
++ *   volume   : volume level (0-16384) or ~0 = current
++ *   pan      : pan level (0-16384) or ~0 = current
++ *   position : offset to wave in bytes * 16 (lowest 4 bits - fraction)
++ */
++void gus_do_voice_start_position(unsigned char voice, unsigned int program,
++								 unsigned int freq, unsigned short volume,
++								 unsigned short pan, unsigned int position)
++{
++	gus_instrument_t *instrument;
++	gus_wave_t *wave;
++
++	DEBUG_PRINT(
++				("gus_do_voice_start_position (%d, %d, pos: %d)\n", voice,
++				 program, position))
++
++	instrument = __gus_instrument_get(program);
++
++	if (!instrument
++		|| !instrument->info.layer
++		|| !instrument->info.layer->wave
++		|| instrument->flags == GUS_INSTR_F_NOT_FOUND
++		|| instrument->flags == GUS_INSTR_F_NOT_LOADED) return;
++
++	gus_do_voice_frequency(voice, freq);
++	gus_do_voice_pan(voice, pan);
++
++	/* We have to set volume different way, to avoid unneeded work in handler */
++	if (volume > 0x3fff)
++		volume = 0x3fff;
++	__pool_command_w(PCMD_VOLUME_PREPARE, __gus_volume_table[volume >> 5]);
++
++	switch (instrument->mode) {
++	case GUS_INSTR_SIMPLE:
++		wave = instrument->info.layer->wave;
++		if (position)
++			__pool_command_l(PCMD_OFFSET, position);
++		__pool_command_l(PCMD_START, (unsigned long)wave);
++		break;
++	}
++}
++
++/* stop voice
++ *   mode = 0 : stop voice now
++ *   mode = 1 : disable wave loop and finish it
++ */
++void gus_do_voice_stop(unsigned char voice, unsigned char mode)
++{
++	__pool_select_voice(voice);
++	if (mode)
++		__pool_command(PCMD_STOP_LOOP);
++	else
++		__pool_command(PCMD_STOP);
++}
++
++/* wait x ticks - this command is block separator
++   all commands between blocks are interpreted in the begining of one tick */
++void gus_do_wait(unsigned int ticks)
++{
++	DEBUG_PRINT(("gus_do_wait (%d)\n", ticks))
++
++	ticks += gus.t1_ticks;
++	while ((int)(ticks - gus.t1_ticks) > 0);
++}
++
++int gus_get_voice_status(int voice)
++{
++	__gus_select_voice(voice);
++	return __gus_inregb(GF1R_VOICE_CONTROL) & GF1VC_STOPPED ? 0 : 1;
++}
++
++/* return value: file handle (descriptor) for /dev/gus */
++int gus_get_handle()
++{
++	/* Return stdout handle so that select() will "work" with it */
++	return 0;
++}
++
++/* return value: zero if instrument was successfully allocated */
++int gus_memory_alloc(gus_instrument_t * instrument)
++{
++	gus_instrument_t *instr = __gus_instrument_copy(instrument);
++	gus_layer_t *cur_layer;
++	gus_wave_t *cur_wave;
++
++	DEBUG_PRINT(("gus_memory_alloc (%d)\n", instrument->number.instrument))
++
++	if (!instr)
++		return -1;
++
++	for (cur_layer = instr->info.layer; cur_layer; cur_layer = cur_layer->next) {
++		for (cur_wave = cur_layer->wave; cur_wave; cur_wave = cur_wave->next) {
++			if (cur_layer->mode == GUS_INSTR_SIMPLE) {
++				cur_wave->begin.memory = __gus_mem_alloc(cur_wave->size,
++									 cur_wave->format & GUS_WAVE_16BIT);
++				if (cur_wave->begin.memory == (unsigned int)-1) {
++					__gus_instrument_free(instr);
++					return -1;
++				}
++				gus.transfer(cur_wave->begin.memory, cur_wave->begin.ptr,
++							 cur_wave->size, cur_wave->format);
++			} else if (cur_layer->mode == GUS_INSTR_PATCH)
++				/* not supported yet */ ;
++		}
++	}
++
++	return 0;
++}
++
++/* return value: zero if instrument was successfully removed */
++int gus_memory_free(gus_instrument_t * instrument)
++{
++	gus_instrument_t *cur_instr = gus.instr;
++
++	DEBUG_PRINT(("gus_memory_free (%d)\n", instrument->number.instrument))
++
++	for (; cur_instr; cur_instr = cur_instr->next)
++		if (cur_instr->number.instrument == instrument->number.instrument)
++			return __gus_instrument_free(cur_instr);
++
++	return -1;
++}
++
++/* return value: unused gus memory in bytes */
++int gus_memory_free_size()
++{
++	return __gus_mem_get_free();
++}
++
++/* return value: zero if success */
++int gus_memory_pack()
++{
++	__gus_mem_pack();
++	return 0;
++}
++
++/* return value: gus memory size in bytes */
++int gus_memory_size()
++{
++	return gus.ram * 1024;
++}
++
++/* return value: current largest free block for 8-bit or 16-bit wave */
++int gus_memory_free_block(int w_16bit)
++{
++	return w_16bit ? __gus_mem_get_free_16() : __gus_mem_get_free_8();
++}
++
++/* input value:	see to GUS_DOWNLOAD_MODE_XXXX constants (gus.h)
++   return value: zero if samples & instruments was successfully removed	from
++   GF1 memory manager */
++int gus_memory_reset(int mode)
++{
++	__gus_mem_clear();
++	__gus_instruments_clear();
++	return 0;
++}
++
++/* return value: zero if command queue was successfully flushed */
++int gus_queue_flush()
++{
++	return 0;
++}
++
++/* input value: echo buffer size in items (if 0 - erase echo buffer) */
++int gus_queue_read_set_size(int items)
++{
++	return 0;
++}
++
++/* input value: write queue size in items (each item have 8 bytes) */
++int gus_queue_write_set_size(int items)
++{
++	return 0;
++}
++
++/* return value: zero if successfull */
++int gus_timer_start()
++{
++	gus.timer_ctl_reg |= GF1M_TIMER1;
++	__gus_outregb_slow(GF1R_TIMER_CONTROL, gus.timer_ctl_reg);
++
++	gus.timer_ctl = gus.timer_ctl & ~GF1M_MASK_TIMER1;
++	outportb(GF1_TIMER_CTRL, 0x04);
++	outportb(GF1_TIMER_DATA, gus.timer_ctl | GF1M_START_TIMER1);
++	return 0;
++}
++
++/* return value: zero if timer was stoped */
++int gus_timer_stop()
++{
++	gus.timer_ctl_reg &= ~GF1M_TIMER1;
++	__gus_outregb_slow(GF1R_TIMER_CONTROL, gus.timer_ctl_reg);
++
++	gus.timer_ctl = gus.timer_ctl | GF1M_MASK_TIMER1;
++	outportb(GF1_TIMER_CTRL, 0x04);
++	outportb(GF1_TIMER_DATA, gus.timer_ctl);
++	return 0;
++}
++
++/* return value: zero if setup was success */
++int gus_timer_tempo(int ticks)
++{
++	unsigned int counter;
++
++	/* Limit ticks per second to 1..1000 range */
++	if (ticks < 1)
++		ticks = 1;
++	if (ticks > 1000)
++		ticks = 1000;
++
++	/* GF1 timer1 period is 80 usecs, 12500 times per second */
++	counter = 1250000 / (ticks * gus.timer_base);
++	gus.t1_multiple = 1;
++	while (counter > 255) {
++		counter >>= 1;
++		gus.t1_multiple <<= 1;
++	}
++	gus.t1_countdown = gus.t1_multiple;
++	__gus_outregb(GF1R_TIMER1, 256 - counter);
++	return 0;
++}
++
++/* return value: zero if timer will be continue */
++int gus_timer_continue()
++{
++	return gus_timer_start();
++}
++
++/* return value: zero if setup was success (default timebase = 100) */
++int gus_timer_base(int base)
++{
++	gus.timer_base = base;
++	return 0;
++}
++
++void gus_timer_callback(void (*timer_callback) ())
++{
++	gus.timer_callback = timer_callback;
++}
++
++void gus_convert_delta(unsigned int type, unsigned char *dest,
++					   unsigned char *src, size_t size)
++{
++	if (!(type & GUS_WAVE_DELTA))
++		return;
++
++	/* This doesn't depend much on wave signedness, since addition/subtraction
++	   do not depend on operand signedness */
++	if (type & GUS_WAVE_16BIT) {
++		unsigned short delta = type & GUS_WAVE_UNSIGNED ? 0x8000 : 0;
++		while (size--) {
++			delta = *(unsigned short *)dest = *(unsigned short *)src + delta;
++			src += sizeof(unsigned short);
++			dest += sizeof(unsigned short);
++		}
++	} else {
++		unsigned char delta = type & GUS_WAVE_UNSIGNED ? 0x80 : 0;
++		while (size--) {
++			delta = *(unsigned char *)dest = *(unsigned char *)src + delta;
++			src++;
++			dest++;
++		}
++	}
++}
++
++int gus_dma_usage (int use)
++{
++	(void)use;
++	gus.transfer = __gus_transfer_io;
++	return 0;
++}
+diff --git a/skinkmax/gus/gus.h b/skinkmax/gus/gus.h
+new file mode 100644
+index 0000000..19f3030
+--- /dev/null
++++ b/skinkmax/gus/gus.h
+@@ -0,0 +1,547 @@
++/*	MikMod sound library
++	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
++	complete list.
++
++	This library is free software; you can redistribute it and/or modify
++	it under the terms of the GNU Library General Public License as
++	published by the Free Software Foundation; either version 2 of
++	the License, or (at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU Library General Public License for more details.
++
++	You should have received a copy of the GNU Library General Public
++	License along with this library; if not, write to the Free Software
++	Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
++	02111-1307, USA.
++*/
++
++/*==============================================================================
++  libGUS-alike definitions for DOS
++
++  Cosmo-Engine on Skink Max, as Chocolate Heretic has it there: MikMod's
++  drivers/dos/dosgus.h, from libmikmod 3.3.13, for Skink Max's GUS (the
++  GF1, rebuilt in the FPGA) through /dev/gus: its ports are bytes of a
++  mapped page (the ISA card's 0x2X0 at 0x00, 0x3X0 at 0x10), taking
++  8-bit accesses only; the ports a Skink Max GUS doesn't have (MIDI, the
++  IRQ and DMA latches, the register control and the revision) are gone,
++  and DMA with them. Its boolean is gus_boolean (as Heretic needed).
++==============================================================================*/
++
++#ifndef __DOSGUS_H__
++#define __DOSGUS_H__
++
++#include <stdint.h>
++#include <string.h>
++#include "libgus.h"
++
++/* Private header file for a libGUS-alike library for DOS */
++
++/* The ports, mapped by gus_open */
++extern volatile uint8_t *__gus_ports;
++
++static inline void outportb(unsigned int port, unsigned char value)
++{
++	__gus_ports[port] = value;
++}
++
++static inline unsigned char inportb(unsigned int port)
++{
++	return __gus_ports[port];
++}
++
++/* A word as two bytes, low then high, as the ISA bus splits it */
++static inline void outportw(unsigned int port, unsigned short value)
++{
++	__gus_ports[port] = (uint8_t)value;
++	__gus_ports[port + 1] = (uint8_t)(value >> 8);
++}
++
++static inline unsigned short inportw(unsigned int port)
++{
++	unsigned short lo = __gus_ports[port];
++	return lo | (unsigned short)(__gus_ports[port + 1] << 8);
++}
++
++#define GF1_VOICESEL			0x12	/* 3X2 */
++#define GF1_REGSEL			0x13	/* 3X3 */
++#define GF1_DATA			0x14	/* 3X4 */
++#define GF1_DATA_LOW			0x14	/* 3X4 */
++#define GF1_DATA_HIGH			0x15	/* 3X5 */
++#define GF1_IRQ_STATUS			0x06	/* 2X6 */
++#define GF1_DRAM			0x17	/* 3X7 */
++
++#define GF1_MIX_CTRL			0x00	/* 2X0 */
++#define GF1_TIMER_CTRL			0x08	/* 2X8 */
++#define GF1_TIMER_DATA			0x09	/* 2X9 */
++
++/* The GF1 hardware clock rate */
++#define CLOCK_RATE			9878400L
++
++/* GF1 voice-independent registers */
++#define	GF1R_DMA_CONTROL		0x41
++#define	GF1R_DMA_ADDRESS		0x42
++#define	GF1R_DRAM_LOW			0x43
++#define	GF1R_DRAM_HIGH			0x44
++
++#define	GF1R_TIMER_CONTROL		0x45
++#define	GF1R_TIMER1			0x46
++#define	GF1R_TIMER2			0x47
++
++#define	GF1R_SAMPLE_RATE		0x48
++#define	GF1R_SAMPLE_CONTROL		0x49
++
++#define	GF1R_JOYSTICK			0x4B
++#define	GF1R_RESET			0x4C
++
++/* GF1 voice-specific registers */
++#define	GF1R_VOICE_CONTROL		0x00
++#define	GF1R_FREQUENCY			0x01
++#define	GF1R_START_HIGH			0x02
++#define	GF1R_START_LOW			0x03
++#define	GF1R_END_HIGH			0x04
++#define	GF1R_END_LOW			0x05
++#define	GF1R_VOLUME_RATE		0x06
++#define	GF1R_VOLUME_START		0x07
++#define	GF1R_VOLUME_END			0x08
++#define	GF1R_VOLUME			0x09
++#define	GF1R_ACC_HIGH			0x0a
++#define	GF1R_ACC_LOW			0x0b
++#define	GF1R_BALANCE			0x0c
++#define	GF1R_VOLUME_CONTROL		0x0d
++#define	GF1R_VOICES			0x0e
++#define	GF1R_IRQ_SOURCE			0x0f
++
++/* Add this to above registers for reading */
++#define GF1R_READ_MASK			0x80
++
++/* MIDI */
++#define	GF1M_MIDI_RESET			0x03
++#define	GF1M_MIDI_ENABLE_XMIT		0x20
++#define	GF1M_MIDI_ENABLE_RCV		0x80
++
++#define	GF1M_MIDI_RCV_FULL		0x01
++#define	GF1M_MIDI_XMIT_EMPTY		0x02
++#define	GF1M_MIDI_FRAME_ERR		0x10
++#define	GF1M_MIDI_OVERRUN		0x20
++#define	GF1M_MIDI_IRQ_PEND		0x80
++
++/* Joystick */
++#define	GF1M_JOY_POSITION		0x0f
++#define	GF1M_JOY_BUTTONS		0xf0
++
++/* GF1_IRQ_STATUS (port 2X6) */
++#define	GF1M_IRQ_MIDI_TX		0x01	/* pending MIDI xmit IRQ */
++#define	GF1M_IRQ_MIDI_RX		0x02	/* pending MIDI recv IRQ */
++#define	GF1M_IRQ_TIMER1			0x04	/* general purpose timer */
++#define	GF1M_IRQ_TIMER2			0x08	/* general purpose timer */
++#define	GF1M_IRQ_WAVETABLE		0x20	/* pending wavetable IRQ */
++#define	GF1M_IRQ_ENVELOPE		0x40	/* pending volume envelope IRQ */
++#define	GF1M_IRQ_DMA_COMPLETE		0x80	/* pending dma transfer complete IRQ */
++
++/* GF1_MIX_CTRL (port 2X0) */
++#define	GF1M_MIXER_NO_LINE_IN		0x01	/* 0: enable */
++#define	GF1M_MIXER_NO_OUTPUT		0x02	/* 0: enable */
++#define	GF1M_MIXER_MIC_IN		0x04	/* 1: enable */
++#define	GF1M_MIXER_GF1_IRQ		0x08	/* 1: enable */
++#define GF1M_GF1_COMBINED_IRQ		0x10	/* 1: IRQ1 == IRQ2 */
++#define	GF1M_MIDI_LOOPBACK		0x20	/* 1: enable loop back */
++#define	GF1M_CONTROL_SELECT		0x40	/* 0: DMA latches; 1: IRQ latches */
++
++/* Timer data register (2X9) */
++#define GF1M_START_TIMER1		0x01
++#define GF1M_START_TIMER2		0x02
++#define GF1M_MASK_TIMER1		0x20
++#define GF1M_MASK_TIMER2		0x40
++#define GF1M_TIMER_CLRIRQ		0x80
++
++/* IRQ/DMA control register (2XB) */
++#define GF1M_IRQ_EQUAL			0x40
++#define GF1M_DMA_EQUAL			0x40
++
++/* (0x41) DMA control register bits */
++#define	GF1M_DMAR_ENABLE		0x01	/* 1: go */
++#define	GF1M_DMAR_READ			0x02	/* 1: read (->RAM), 0: write (->DRAM) */
++#define	GF1M_DMAR_CHAN16		0x04	/* 1: 16 bit, 0: 8 bit DMA channel */
++#define	GF1M_DMAR_RATE			0x18	/* 00: fast, 11: slow */
++#define	GF1M_DMAR_IRQ_ENABLE		0x20	/* 1: enable */
++#define	GF1M_DMAR_IRQ_PENDING		0x40	/* R: DMA irq pending */
++#define	GF1M_DMAR_DATA16		0x40	/* W: 0: 8 bits; 1: 16 bits per sample */
++#define	GF1M_DMAR_TOGGLE_SIGN		0x80	/* W: 1: invert high bit */
++
++/* DMA transfer rate divisors */
++#define	GF1M_DMAR_RATE0			0x00	/* Fastest DMA xfer (~650khz) */
++#define	GF1M_DMAR_RATE1			0x08	/* fastest / 2 */
++#define	GF1M_DMAR_RATE2			0x10	/* fastest / 4 */
++#define	GF1M_DMAR_RATE3			0x18	/* Slowest DMA xfer (fastest / 8) */
++
++/* (0x45) Timer Control */
++#define GF1M_TIMER1			0x04	/* Enable timer 1 IRQ */
++#define GF1M_TIMER2			0x08	/* Enable timer 2 IRQ */
++
++/* (0x49) Sampling (ADC) control register */
++#define	GF1M_DMAW_ENABLE		0x01	/* 1: Start sampling */
++#define	GF1M_DMAW_MODE			0x02	/* 0: mono, 1: stereo */
++#define	GF1M_DMAW_CHAN16		0x04	/* 0: 8 bit, 1: 16 bit */
++#define	GF1M_DMAW_IRQ_ENABLE		0x20	/* 1: enable IRQ */
++#define	GF1M_DMAW_IRQ_PENDING		0x40	/* 1: irq pending */
++#define	GF1M_DMAW_TOGGLE_SIGN		0x80	/* 1: invert sign bit */
++
++/* (0x4C) GF1 reset register */
++#define	GF1M_MASTER_RESET		0x01	/* 0: hold in reset */
++#define	GF1M_OUTPUT_ENABLE		0x02	/* 1: enable output */
++#define	GF1M_MASTER_IRQ			0x04	/* 1: master IRQ enable */
++
++/* (0x0,0x80) Voice control register - GF1R_VOICE_CONTROL */
++#define	GF1VC_STOPPED			0x01	/* 1: voice has stopped */
++#define	GF1VC_STOP			0x02	/* 1: stop voice */
++#define	GF1VC_DATA16			0x04	/* 0: 8 bit, 1: 16 bit */
++#define	GF1VC_LOOP_ENABLE		0x08	/* 1: enable */
++#define	GF1VC_BI_LOOP			0x10	/* 1: bi directional looping */
++#define	GF1VC_IRQ			0x20	/* 1: enable voice's wave irq */
++#define	GF1VC_BACKWARD			0x40	/* 0: increasing, 1: decreasing */
++#define	GF1VC_IRQ_PENDING		0x80	/* 1: wavetable irq pending */
++
++/* (0x01,0x81) Frequency control */
++/* Bit 0	- Unused */
++/* Bits	1-9	- Fractional portion */
++/* Bits	10-15	- Integer portion */
++
++/* (0x02,0x82) Accumulator start address - GF1R_START_HIGH */
++/* Bits	0-11	- HIGH 12 bits of address */
++/* Bits	12-15	- Unused */
++
++/* (0x03,0x83) Accumulator start address - GF1R_START_LOW */
++/* Bits	0-4	- Unused */
++/* Bits	5-8	- Fractional portion */
++/* Bits	9-15	- Low 7 bits of integer portion */
++
++/* (0x04,0x84) Accumulator end address - GF1R_END_HIGH */
++/* Bits	0-11	- HIGH 12 bits of address */
++/* Bits	12-15	- Unused */
++
++/* (0x05,0x85) Accumulator end address - GF1R_END_LOW */
++/* Bits	0-4	- Unused */
++/* Bits	5-8	- Fractional portion */
++/* Bits	9-15	- Low 7 bits of integer portion */
++
++/* (0x06,0x86) Volume Envelope control register - GF1R_VOLUME_RATE */
++#define	GF1VL_RATE_MANTISSA		0x3f
++#define	GF1VL_RATE_RANGE		0xC0
++
++/* (0x07,0x87) Volume envelope start - GF1R_VOLUME_START */
++#define	GF1VL_START_MANT		0x0F
++#define	GF1VL_START_EXP			0xF0
++
++/* (0x08,0x88) Volume envelope end - GF1R_VOLUME_END */
++#define	GF1VL_END_MANT			0x0F
++#define	GF1VL_END_EXP			0xF0
++
++/* (0x09,0x89) Current volume register - GF1R_VOLUME */
++/* Bits	0-3	- Unused */
++/* Bits	4-11	- Mantissa of current volume */
++/* Bits	10-15	- Exponent of current volume */
++
++/* (0x0A,0x8A) Accumulator value (high) */
++/* Bits	0-12	- HIGH 12 bits of current position (a19-a7) */
++
++/* (0x0B,0x8B) Accumulator value (low) */
++/* Bits	0-8	- Fractional portion */
++/* Bits	9-15	- Integer portion of low adress (a6-a0) */
++
++/* (0x0C,0x8C) Pan (balance) position */
++/* Bits	0-3	- Balance position 0=full left, 0x0f=full right */
++
++/* (0x0D,0x8D) Volume control register - GF1R_VOLUME_CONTROL */
++#define	GF1VL_STOPPED			0x01	/* volume has stopped */
++#define	GF1VL_STOP			0x02	/* stop volume */
++#define	GF1VL_ROLLOVER			0x04	/* Roll PAST end & gen IRQ */
++#define	GF1VL_LOOP_ENABLE		0x08	/* 1: enable */
++#define	GF1VL_BI_LOOP			0x10	/* 1: bi directional looping */
++#define	GF1VL_IRQ			0x20	/* 1: enable voice's volume irq */
++#define	GF1VL_BACKWARD			0x40	/* 0: increasing, 1: decreasing */
++#define	GF1VL_IRQ_PENDING		0x80	/* 1: wavetable irq pending */
++
++/* (0x0E,0x8E) Number of active voices */
++/* Bits	0-5	- Number of active voices - 1 */
++
++/* (0x0F,0x8F) Sources of IRQs */
++/* Bits	0-4	- interrupting voice number */
++/* Bit 5	- Always a 1 */
++#define	GF1IRQ_VOLUME			0x40	/* individual voice irq bit */
++#define	GF1IRQ_WAVE			0x80	/* individual waveform irq bit */
++
++/* Commands are pooled and executed ON TIMER (1st timer) interrupt.
++ * Currently there is a limit on the number of commands that you can
++ * issue between gus_do_flush (...); this should not be an issue however
++ * because each voice has a limited (little) set of parameters that
++ * you can change (freq, vol, pan... what else?)
++ *
++ * The pool is a pseudo-CPU code that gets executed once per timer interrupt.
++ */
++
++/* Below are definitions for commands placed in GUS command pool */
++#define PCMD_NOP			0x00	/* Traditionally ... */
++#define PCMD_VOICE			0x01	/* +B: select voice */
++#define PCMD_START			0x02	/* +L: start voice */
++#define PCMD_STOP			0x03	/*     stop voice */
++#define PCMD_FREQ			0x04	/* +W: set frequence */
++#define PCMD_VOLUME			0x05	/* +W: set volume */
++#define PCMD_VOLUME_PREPARE		0x06	/* +W: prepare to set volume on (soon to follow) kick */
++#define PCMD_PAN			0x07	/* +B: set panning */
++#define PCMD_OFFSET			0x08	/* +L: set DRAM offset */
++#define PCMD_STOP_LOOP			0x09	/*     stop looping */
++
++#define GUS_VOLCHANGE_RAMP		0x20	/* Volume change ramp speed */
++
++/* Definition for the gus_boolean type */
++typedef unsigned char gus_boolean;
++/* Prototype for functions that do block transfers to GUS DRAM:
++   flags can contain any of the following bits:
++   GUS_WAVE_16BIT    - sample is 16-bit
++   GUS_WAVE_UNSIGNED - do not invert sign bit while downloading
++ */
++typedef void (*__gus_transfer_func) (unsigned long address,
++                                     unsigned char *source,
++                                     unsigned long size, int flags);
++typedef void (*__gus_callback) ();
++typedef void (*__gus_callback_3) (unsigned int, unsigned int, unsigned int);
++
++/* Structure used to keep track of all on-board GUS memory */
++typedef struct __struct_gus_mcb {
++	struct __struct_gus_mcb *next;		/* Next MCB in chain */
++	struct __struct_gus_mcb *prev;		/* Previous MCB in chain */
++	unsigned int addr;			/* GUS DRAM address */
++	unsigned int size;			/* Memory block size */
++	int free;				/* 1: block is free */
++} __gus_mcb;
++
++/* Structure defining overall GUS state/information */
++typedef struct __gus_state_s {
++	unsigned int port;			/* Base I/O port (0x220, 0x240, ...) */
++	unsigned int irq[2];			/* GF1 IRQ and MIDI IRQ */
++	unsigned int dma[2];			/* Play / record DMA */
++	unsigned int ram;			/* Memory size (K), i.e. 256, 1024 etc */
++	unsigned int version;			/* GUS version (see GUS_CARD_VERSION_XXX in libgus.h */
++	unsigned int freq;			/* Current mixing frequency */
++	unsigned int voices;			/* Active voices (14-32) */
++	unsigned int dynmask;			/* Dynamically allocated voices mask */
++	unsigned int timer_base;		/* The relative timer speed in percents (def: 100) */
++	volatile unsigned int t1_ticks;		/* Incremented per each timer1 tick */
++	volatile unsigned int t2_ticks;		/* Incremented per each timer2 tick */
++	volatile unsigned int t1_countdown;	/* t1_callback is called when this reaches zero */
++	volatile unsigned int t2_countdown;	/* t2_callback is called when this reaches zero */
++	unsigned int t1_multiple;		/* Timer1 handler is called once per such many ticks */
++	unsigned int t2_multiple;		/* Timer2 handler is called once per such many ticks */
++	int fd;					/* /dev/gus */
++	__gus_callback t1_callback;		/* Routine called on Timer1 events */
++	__gus_callback t2_callback;		/* Routine called on Timer1 events */
++	__gus_callback timer_callback;		/* Called once per TEMPO ticks */
++	__gus_callback_3 wt_callback;		/* Routine called on WaveTable events */
++	__gus_callback_3 vl_callback;		/* Routine called on Volume ramp events */
++	__gus_mcb *mcb;				/* Chained list of memory control blocks */
++	__gus_transfer_func transfer;		/* Best working function for DRAM transfer */
++	gus_instrument_t *instr;		/* The list of registered instruments */
++	unsigned short mixer;			/* Current mixer register state */
++	unsigned char timer_ctl;		/* Timer control register value (2x8/2x9) */
++	unsigned char timer_ctl_reg;		/* Timer control register value (GF1/0x45) */
++	gus_boolean ok;				/* Is the information below okay? */
++	gus_boolean open;				/* 1 if between gus_open() and gus_close() */
++	gus_boolean ics;				/* Is it equipped with an ICS mixer? */
++	gus_boolean ics_flipped;			/* rev 5 (3.7) has flipped R/L mixer */
++	gus_boolean codec;				/* Is it equipped with a GUS MAX codec? */
++	gus_boolean interwave;			/* GUS InterWave card */
++	volatile gus_boolean cmd_pool_ready;	/* Flush cmd_pool during timer interrupt */
++	unsigned char cmd_voice;		/* Pool selection index cache */
++	unsigned int cmd_pool_top;		/* Command pool top */
++	unsigned char *cmd_pool;		/* Async commands pool */
++	/* The following data is for private use only by interrupt routines! */
++	gus_wave_t *cur_wave[32];		/* Currently played waves */
++	gus_boolean voice_kick[32];			/* Kick wave on next volume ramp IRQ */
++	unsigned int kick_offs[32];		/* Sample start position on kick */
++	unsigned short cur_vol[32];		/* Current voice volumes */
++	unsigned int cur_voice;			/* Current voice */
++	unsigned int eow_ignore;		/* Temp ignore end-of-wave IRQ for these voices */
++} __gus_state;
++
++extern __gus_state gus;
++
++#if !defined(__GNUC__) || (__GNUC__ < 3) || (__GNUC__ == 3 && __GNUC_MINOR__ == 0)
++# define _func_noinline volatile /* match original code */
++# define _func_noclone
++#else
++/* avoid warnings from newer gcc:
++ * "function definition has qualified void return type" and
++ * function return types not compatible due to 'volatile' */
++# define _func_noinline __attribute__((__noinline__))
++# if (__GNUC__ < 4) || (__GNUC__ == 4 && __GNUC_MINOR__ < 5)
++#  define _func_noclone
++# else
++#  define _func_noclone __attribute__((__noclone__))
++# endif
++#endif
++_func_noinline
++_func_noclone
++extern void __gus_delay();
++
++static unsigned long __gus_convert_addr16(unsigned long address)
++{
++	return ((address & 0x0003ffff) >> 1) | (address & ~0x0003ffff);
++}
++
++/* The XXX_slow routines cannot be used outside IRQ handler! */
++static inline void __gus_outregb_slow(unsigned char reg, unsigned char value)
++{
++	outportb(GF1_REGSEL, reg);
++	outportb(GF1_DATA_HIGH, value);
++	__gus_delay();
++	outportb(GF1_DATA_HIGH, value);
++}
++
++static inline void __gus_outregw_slow(unsigned char reg, unsigned short value)
++{
++	outportb(GF1_REGSEL, reg);
++	outportw(GF1_DATA, value);
++	__gus_delay();
++	outportw(GF1_DATA, value);
++}
++
++static inline void __gus_outregb(unsigned char reg, unsigned char value)
++{
++	outportb(GF1_REGSEL, reg);
++	outportb(GF1_DATA_HIGH, value);
++}
++
++static inline void __gus_outregw(unsigned char reg, unsigned short value)
++{
++	outportb(GF1_REGSEL, reg);
++	outportw(GF1_DATA, value);
++}
++
++static inline unsigned char __gus_inregb(unsigned char reg)
++{
++	if (reg < 0x10)
++		reg |= GF1R_READ_MASK;
++	outportb(GF1_REGSEL, reg);
++	/* Skink Max's GF1 reads its 8-bit registers 0x41, 0x45 and 0x4C at
++	   3X4 */
++	if (reg == GF1R_DMA_CONTROL || reg == GF1R_TIMER_CONTROL ||
++	    reg == GF1R_RESET)
++		return inportb(GF1_DATA_LOW);
++	return inportb(GF1_DATA_HIGH);
++}
++
++static inline unsigned short __gus_inregw(unsigned char reg)
++{
++	if (reg < 0x10)
++		reg |= GF1R_READ_MASK;
++	outportb(GF1_REGSEL, reg);
++	return inportw(GF1_DATA);
++}
++
++static inline void __gus_set_dram_address(unsigned int address)
++{
++	__gus_outregb(GF1R_DRAM_HIGH, address >> 16);
++	__gus_outregw(GF1R_DRAM_LOW, address);
++}
++
++static inline unsigned char __gus_peek(unsigned int address)
++{
++	__gus_set_dram_address(address);
++	return inportb(GF1_DRAM);
++}
++
++static inline void __gus_poke(unsigned int address, unsigned char value)
++{
++	__gus_set_dram_address(address);
++	outportb(GF1_DRAM, value);
++}
++
++static inline void __gus_select_voice(unsigned char voice)
++{
++	outportb(GF1_VOICESEL, voice);
++}
++
++static inline void __gus_set_current(unsigned char mode,
++                                     unsigned long address)
++{
++	if (mode & GF1VC_DATA16)
++		address = __gus_convert_addr16(address);
++	__gus_outregw_slow(GF1R_ACC_HIGH, address >> 11);
++	__gus_outregw_slow(GF1R_ACC_LOW, address << 5);
++}
++
++static inline void __gus_set_loop_start(unsigned char mode,
++										unsigned long address)
++{
++	if (mode & GF1VC_DATA16)
++		address = __gus_convert_addr16(address);
++	__gus_outregw_slow(GF1R_START_HIGH, address >> 11);
++	__gus_outregw_slow(GF1R_START_LOW, address << 5);
++}
++
++static inline void __gus_set_loop_end(unsigned char mode,
++                                      unsigned long address)
++{
++	address--;
++	if (mode & GF1VC_DATA16)
++		address = __gus_convert_addr16(address);
++	__gus_outregw_slow(GF1R_END_HIGH, address >> 11);
++	__gus_outregw_slow(GF1R_END_LOW, address << 5);
++}
++
++/* The mixer control's only working bit, the IRQ's, is /dev/gus's: output
++   is always on */
++static inline void __gus_mixer_output(gus_boolean state)
++{
++	(void)state;
++}
++
++/* Inline routines for working with command pools */
++
++/* WARNING: no bounds checking due to performance reasons */
++/* Stored a byte at a time: the pool's words and longs aren't aligned */
++#define __POOL_VALUE(type,value)				\
++  { unsigned type __v = value;					\
++    memcpy(&gus.cmd_pool [gus.cmd_pool_top], &__v, sizeof (type)); \
++    gus.cmd_pool_top += sizeof (type); }
++
++static inline void __pool_command(unsigned char command)
++{
++	__POOL_VALUE(char, command);
++}
++
++static inline void __pool_command_b(unsigned char command, unsigned char arg)
++{
++	__POOL_VALUE(char, command);
++	__POOL_VALUE(char, arg);
++}
++
++static inline void __pool_command_w(unsigned char command, unsigned short arg)
++{
++	__POOL_VALUE(char, command);
++	__POOL_VALUE(short, arg);
++}
++
++static inline void __pool_command_l(unsigned char command, unsigned long arg)
++{
++	__POOL_VALUE(char, command);
++	__POOL_VALUE(long, arg);
++}
++
++static inline void __pool_select_voice(unsigned char voice)
++{
++	if (gus.cmd_voice != voice)
++		__pool_command_b(PCMD_VOICE, gus.cmd_voice = voice);
++}
++
++#undef __POOL_VALUE
++
++/* Locks the card's state against the IRQ thread: what DOS's disable()
++   did */
++extern void __gus_lock(void);
++extern void __gus_unlock(void);
++
++#endif /* __DOSGUS_H__ */
+diff --git a/skinkmax/gus/libgus.h b/skinkmax/gus/libgus.h
+new file mode 100644
+index 0000000..e73b258
+--- /dev/null
++++ b/skinkmax/gus/libgus.h
+@@ -0,0 +1,395 @@
++/*	MikMod sound library
++	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
++	complete list.
++
++	This library is free software; you can redistribute it and/or modify
++	it under the terms of the GNU Library General Public License as
++	published by the Free Software Foundation; either version 2 of
++	the License, or (at your option) any later version.
++
++	This program is distributed in the hope that it will be useful,
++	but WITHOUT ANY WARRANTY; without even the implied warranty of
++	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++	GNU Library General Public License for more details.
++
++	You should have received a copy of the GNU Library General Public
++	License along with this library; if not, write to the Free Software
++	Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
++	02111-1307, USA.
++*/
++
++/*
++	Linux libGUS-alike library for DOS, used by drv_ultra.c under DOS.
++	Current limitations:
++	- Only a subset of libgus is supported
++	- Only one GUS card is supported (due to the fact that ULTRASND environment
++	  variable is used)
++	- No Interwawe support (if IW works the old way, it's ok).
++
++	Cosmo-Engine on Skink Max, as Chocolate Heretic has it there: MikMod's
++	drivers/dos/libgus.h, from libmikmod 3.3.13, for gus.c on /dev/gus.
++	Its __LITTLE_ENDIAN is gone: musl's endian.h defines it, as a value.
++*/
++
++#ifndef __LIBGUS_H__
++#define __LIBGUS_H__
++
++#include <stddef.h>
++
++typedef struct _gus_info_t gus_info_t;
++typedef struct _gus_instrument_t gus_instrument_t;
++typedef struct _gus_wave_t gus_wave_t;
++typedef struct _gus_layer_t gus_layer_t;
++
++#define GUS_CARD_VERSION_CLASSIC	0x0024	/* revision 2.4 */
++#define GUS_CARD_VERSION_CLASSIC1	0x0034	/* revision 3.4? */
++#define GUS_CARD_VERSION_CLASSIC_ICS	0x0037	/* revision 3.7 (ICS mixer) */
++#define GUS_CARD_VERSION_EXTREME	0x0050	/* GUS Extreme */
++#define GUS_CARD_VERSION_ACE		0x0090	/* GUS ACE */
++#define GUS_CARD_VERSION_MAX		0x00a0	/* GUS MAX - revision 10 */
++#define GUS_CARD_VERSION_MAX1		0x00a1	/* GUS MAX - revision 11 */
++#define GUS_CARD_VERSION_PNP		0x0100	/* GUS Plug & Play */
++
++#define GUS_STRU_INFO_F_DB16		0x00000001	/* 16-bit daughter board present */
++#define GUS_STRU_INFO_F_PCM		0x00000004	/* GF1 PCM during SYNTH enabled */
++#define GUS_STRU_INFO_F_ENHANCED	0x00000008	/* InterWave - enhanced mode */
++#define GUS_STRU_INFO_F_DAEMON		0x00000010	/* instrument daemon is present */
++
++struct _gus_info_t {
++	unsigned char id[8];		/* id of this card (warning! maybe unterminated!!!) */
++
++	unsigned int flags;		/* some info flags - see to GUS_STRU_INFO_F_XXXX */
++	unsigned int version;		/* see to GUS_CARD_VERSION_XXXX constants */
++
++	unsigned short port;
++	unsigned short irq;
++	unsigned short dma1;		/* DMA1 - GF1 download & codec record */
++	unsigned short dma2;		/* DMA2 - GF1 record & codec playback */
++
++	unsigned int mixing_freq;	/* mixing frequency in Hz */
++
++	unsigned int memory_size;	/* in bytes */
++	unsigned int memory_free;	/* in bytes */
++	unsigned int memory_block_8;	/* largest free 8-bit block in memory */
++	unsigned int memory_block_16;	/* largest free 16-bit block in memory */
++};
++
++/* struct gus_instrument_t - mode */
++
++#define GUS_INSTR_SIMPLE	0x00	/* simple format - for MOD players */
++#define GUS_INSTR_PATCH		0x01	/* old GF1 patch format */
++#define GUS_INSTR_COUNT		2
++
++#define GUS_INSTR_F_NORMAL	0x0000	/* normal mode */
++#define GUS_INSTR_F_NOT_FOUND	0x0001	/* instrument can't be loaded */
++#define GUS_INSTR_F_ALIAS	0x0002	/* alias */
++#define GUS_INSTR_F_NOT_LOADED	0x00ff	/* instrument not loaded (not found) */
++
++#define GUS_INSTR_E_NONE	0x0000	/* exclusion mode - none */
++#define GUS_INSTR_E_SINGLE	0x0001	/* exclude single - single note from this instrument */
++#define GUS_INSTR_E_MULTIPLE	0x0002	/* exclude multiple - stop only same note from this instrument */
++
++#define GUS_INSTR_L_NONE	0x0000	/* not layered */
++#define GUS_INSTR_L_ON		0x0001	/* layered */
++#define GUS_INSTR_L_VELOCITY	0x0002	/* layered by velocity */
++#define GUS_INSTR_L_FREQUENCY	0x0003	/* layered by frequency */
++
++struct _gus_instrument_t {
++	union {
++		unsigned int instrument;/* instrument number */
++	} number;
++
++	char *name;			/* name of this instrument or NULL */
++
++	unsigned int mode:8,		/* see to GUS_INSTR_XXXX */
++	    flags:8,			/* see to GUS_INSTR_F_XXXX */
++	    exclusion:4,		/* see to GUS_INSTR_E_XXXX */
++	    layer:4;			/* see to GUS_INSTR_L_XXXX */
++	unsigned short exclusion_group;	/* 0 - none, 1-65535 */
++
++	struct {
++		unsigned char effect1:4,/* use global effect if available */
++		    effect2:4;		/* use global effect if available */
++		unsigned char effect1_depth;/* 0-127 */
++		unsigned char effect2_depth;/* 0-127 */
++	} patch;
++
++	union {
++		gus_layer_t *layer;	/* first layer */
++		unsigned int alias;	/* pointer to instrument */
++	} info;
++	gus_instrument_t *next;		/* next instrument */
++};
++
++struct _gus_layer_t {
++	unsigned char mode;		/* see to GUS_INSTR_XXXX constants */
++
++	gus_wave_t *wave;
++	gus_layer_t *next;
++};
++
++/* bits for format variable in gus_wave_t */
++
++#define GUS_WAVE_16BIT          0x0001	/* 16-bit wave */
++#define GUS_WAVE_UNSIGNED       0x0002	/* unsigned wave */
++#define GUS_WAVE_INVERT         0x0002	/* same as unsigned wave */
++#define GUS_WAVE_BACKWARD       0x0004	/* forward mode */
++#define GUS_WAVE_LOOP           0x0008	/* loop mode */
++#define GUS_WAVE_BIDIR          0x0010	/* bidirectional mode */
++#define GUS_WAVE_ULAW           0x0020	/* uLaw compressed wave */
++#define GUS_WAVE_RAM            0x0040	/* wave is _preloaded_ in RAM (it is used for ROM simulation) */
++#define GUS_WAVE_ROM            0x0080	/* wave is in ROM */
++#define GUS_WAVE_DELTA          0x0100
++
++#define GUS_WAVE_PATCH_ENVELOPE 0x01	/* envelopes on */
++#define GUS_WAVE_PATCH_SUSTAIN  0x02	/* sustain mode */
++
++struct _gus_wave_t {
++	unsigned char mode;		/* see to GUS_INSTR_XXXX constants */
++	unsigned char format;		/* see to GUS_WAVE_XXXX constants */
++	unsigned int size;		/* size of waveform in bytes */
++	unsigned int start;		/* start offset in bytes * 16 (lowest 4 bits - fraction) */
++	unsigned int loop_start;	/* bits loop start offset in bytes * 16 (lowest 4 bits - fraction) */
++	unsigned int loop_end;		/* loop start offset in bytes * 16 (lowest 4 bits - fraction) */
++	unsigned short loop_repeat;	/* loop repeat - 0 = forever */
++	struct {
++		unsigned int memory;	/* begin of waveform in GUS's memory */
++		unsigned char *ptr;	/* pointer to waveform in system memory */
++	} begin;
++
++	struct {
++		unsigned char flags;
++		unsigned int sample_rate;
++		unsigned int low_frequency;/* low frequency range for this waveform */
++		unsigned int high_frequency;/* high frequency range for this waveform */
++		unsigned int root_frequency;/* root frequency for this waveform */
++		signed short tune;
++		unsigned char balance;
++		unsigned char envelope_rate[6];
++		unsigned char envelope_offset[6];
++		unsigned char tremolo_sweep;
++		unsigned char tremolo_rate;
++		unsigned char tremolo_depth;
++		unsigned char vibrato_sweep;
++		unsigned char vibrato_rate;
++		unsigned char vibrato_depth;
++		unsigned short scale_frequency;
++		unsigned short scale_factor;/* 0-2048 or 0-2 */
++	} patch;
++
++	gus_wave_t *next;
++};
++
++/* defines for gus_memory_reset () */
++#define GUS_DOWNLOAD_MODE_NORMAL 0x0000
++#define GUS_DOWNLOAD_MODE_TEST	 0x0001
++
++/*
++    A subset of libgus functions (used by MikMod Ultrasound driver)
++*/
++int gus_cards(void);
++  /*
++   * return value:      number of GUS cards installed in system or
++   *                    zero if driver isn't installed
++   */
++int gus_close(int card);
++  /*
++   * close file (gus synthesizer) previously opened with gusOpen function
++   * return value:      zero if success
++   */
++int gus_do_flush(void);
++  /*
++   * return value:      zero if command queue was successfully flushed
++   *                    in non block mode - number of written bytes
++   */
++void gus_do_tempo(unsigned int tempo);
++  /*
++   * set new tempo
++   */
++void gus_do_voice_frequency(unsigned char voice, unsigned int freq);
++  /*
++   * set voice frequency in Hz
++   */
++void gus_do_voice_pan(unsigned char voice, unsigned short pan);
++  /*
++   * set voice pan (0-16384) (full left - full right)
++   */
++void gus_do_voice_start(unsigned char voice, unsigned int program,
++                        unsigned int freq, unsigned short volume,
++                        unsigned short pan);
++  /*
++   * start voice
++   *            voice    : voice #
++   *            program  : program # or ~0 = current
++   *            freq     : frequency in Hz
++   *            volume   : volume level (0-16384) or ~0 = current
++   *            pan      : pan level (0-16384) or ~0 = current
++   */
++void gus_do_voice_start_position(unsigned char voice, unsigned int program,
++                                 unsigned int freq, unsigned short volume,
++                                 unsigned short pan, unsigned int position);
++  /*
++   * start voice
++   *            voice    : voice #
++   *            program  : program # or ~0 = current
++   *            freq     : frequency in Hz
++   *            volume   : volume level (0-16384) or ~0 = current
++   *            pan      : pan level (0-16384) or ~0 = current
++   *            position : offset to wave in bytes * 16 (lowest 4 bits - fraction)
++   */
++void gus_do_voice_stop(unsigned char voice, unsigned char mode);
++  /*
++   * stop voice
++   *            mode = 0 : stop voice now
++   *            mode = 1 : disable wave loop and finish it
++   */
++void gus_do_voice_volume(unsigned char voice, unsigned short vol);
++  /*
++   * set voice volume level 0-16384 (linear)
++   */
++void gus_do_wait(unsigned int ticks);
++  /*
++   * wait x ticks - this command is block separator
++   * all commands between blocks are interpreted in the begining of one tick
++   */
++int gus_get_voice_status(int voice);
++  /*
++   * THIS IS NOT A FUNCTION OF ORIGINAL libGUS!
++   * Return voice status: -1 on error, 0 if voice stopped, 1 if playing
++   */
++int gus_get_handle(void);
++  /*
++   * return value:      file handle (descriptor) for /dev/gus
++   */
++int gus_info(gus_info_t * info, int reread);
++  /*
++   * return value:      filled info variable with actual values
++   *                    (look at gus.h header file for more informations)
++   * version field:     0x0024  - GUS revision 2.4
++   *                    0x0035  - GUS revision 3.7 with flipped mixer channels
++   *                    0x0037  - GUS revision 3.7
++   *                    0x0090  - GUS ACE
++   *                    0x00a0  - GUS MAX revision 10
++   *                    0x00a1  - GUS MAX revision 11
++   *                    0x0100  - InterWave (full version)
++   * flags field:       see to GUS_STRU_INFO_F_???? constants (gus.h header file)
++   * port field:        port number (for example 0x220)
++   * irq field:         irq number (for example 11)
++   * dma1 field:        dma1 number (for example 5)
++   * dma2 field:        dma2 number (for example 6)
++   * note:              dma1 and dma2 could be same in case of only one dma channel used
++   */
++int gus_memory_alloc(gus_instrument_t * instrument);
++  /*
++   * input value:       look at gus.h for more details about gus_instrument_t structure
++   * return value:      zero if instrument was successfully allocated
++   */
++int gus_memory_free(gus_instrument_t * instrument);
++  /*
++   * input value:       look at gus.h for more details about gus_instrument_t structure
++   * return value:      zero if instrument was successfully removed
++   */
++int gus_memory_size(void);
++  /*
++   * return value:  gus memory size in bytes
++   */
++int gus_memory_free_size(void);
++  /*
++   * return value:      unused gus memory in bytes
++   * warning:           reset function must be called before
++   */
++int gus_memory_free_block(int w_16bit);
++  /*
++   * return value:  current largest free block for 8-bit or 16-bit wave
++   */
++int gus_memory_pack(void);
++  /*
++   * return value:      zero if success
++   */
++int gus_memory_reset(int mode);
++  /*
++   * input value:   see to GUS_DOWNLOAD_MODE_XXXX constants (gus.h)
++   * return value:  zero if samples & instruments was successfully removed
++   *            from GF1 memory manager
++   */
++
++int gus_open(int card, size_t queue_buffer_size, int non_block);
++  /*
++   * input values:      card number,
++   *                    size of command queue buffer (512-1MB)
++   *                    buffer is allocated dynamically,
++   *                    non block mode
++   * return value:      zero if success
++   * note 1:            this function must be called as first
++   *                    open file /dev/gus
++   * note 2:            you can open more cards with one process
++   */
++int gus_queue_flush(void);
++  /*
++   * return value:      zero if command queue was successfully flushed
++   */
++int gus_queue_read_set_size(int items);
++  /*
++   * input value:       echo buffer size in items (if 0 - erase echo buffer)
++   */
++int gus_queue_write_set_size(int items);
++  /*
++   * input value:       write queue size in items (each item have 8 bytes)
++   */
++int gus_reset(int voices, unsigned int channel_voices);
++  /*
++   * input values:      active voices and channel voices (for dynamic allocation)
++   * return value:      number of active voices if reset was successfull (GF1 chip active)
++   */
++int gus_reset_engine_only(void);
++  /*
++   * return value:  same as gus_reset function
++   * note:      this command doesn't change number of active
++   *            voices and doesn't do hardware reset
++   */
++int gus_select(int card);
++  /*
++   * select specified card
++   * return value:      zero if success
++   */
++int gus_timer_start(void);
++  /*
++   * return value:      zero if successfull
++   */
++int gus_timer_stop(void);
++  /*
++   * return value:      zero if timer was stoped
++   */
++int gus_timer_continue(void);
++  /*
++   * return value:  zero if timer will be continue
++   */
++int gus_timer_tempo(int ticks);
++  /*
++   * return value:      zero if setup was success
++   */
++int gus_timer_base(int base);
++  /*
++   * return value:  zero if setup was success (default timebase = 100)
++   */
++
++void gus_convert_delta(unsigned int type, unsigned char *dest,
++                       unsigned char *src, size_t size);
++  /*
++   * note: dest and src pointers can be equal
++   */
++
++void gus_timer_callback(void (*timer_callback) ());
++  /*
++   * Set a callback to be called once per tempo tick
++   */
++
++int gus_dma_usage (int use);
++  /*
++   * Tell GUS library to use/to not use DMA for sample transfer.
++   * In some environments/on some hardware platforms you will need
++   * to disable DMA in order to function properly. You should call
++   * this function before opening the card.
++   */
++
++#endif /* __LIBGUS_H__ */
+diff --git a/skinkmax/keyboard.c b/skinkmax/keyboard.c
+new file mode 100644
+index 0000000..056c05c
+--- /dev/null
++++ b/skinkmax/keyboard.c
+@@ -0,0 +1,315 @@
++/*
++ * Xargon on Skink Max: the keyboard, as the game's KEYBOARD.C had it
++ * (the original source, released by Allen Pilgrim in 2008), and the pad
++ * as keys on it:
++ *
++ *   keydown  : its interrupt 9 handler's table, keydown[0][scancode] 1
++ *              while the key is down, the extended keys (E0) at their
++ *              plain codes, as its handler stored them
++ *   k_pressed, k_read, k_status : the BIOS's (interrupt 16h's), a key
++ *              typed as its ASCII code, or 128 + its scancode where it
++ *              has none; the shift keys' states
++ *   keys     : the console's the game runs on (sys.c), Linux's keycodes
++ *              being the PC's scancodes, the extended keys' put at their
++ *              plain codes; the console's repeat typed as the BIOS's
++ *   pad      : the first event device with X and Y and a pad's or
++ *              joystick's buttons, found as Skink Max's Cosmo finds it
++ *              (skinkmax-cports user/cosmo, skinkmax/events.c); its d-pad,
++ *              hat and left stick as the arrow keys, A as Ctrl (jump), B
++ *              and X as Shift (fire), Y and Select as Enter (the
++ *              inventory), Start as Escape (the menu)
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or (at
++ * your option) any later version.
++ */
++
++#include <fcntl.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/input.h>
++
++#include "../src/port.h"
++#include "../src/include/keyboard.h"
++
++#include "sys.h"
++
++char k_rshift, k_lshift, k_shift, k_ctrl, k_alt, k_numlock;
++unsigned char keydown[2][256];
++
++/* ------------------------------------------------------------ the keys */
++
++/* Linux's keycodes above the PC's first 88 scancodes, at the plain
++   scancodes the game's handler stored them at (it dropped E0) */
++static int scancode(int code)
++{
++	if (code < 0x59) return code;
++	switch (code) {
++	case KEY_KPENTER: return 0x1c;
++	case KEY_RIGHTCTRL: return 0x1d;
++	case KEY_KPSLASH: return 0x35;
++	case KEY_RIGHTALT: return 0x38;
++	case KEY_HOME: return 0x47;
++	case KEY_UP: return 0x48;
++	case KEY_PAGEUP: return 0x49;
++	case KEY_LEFT: return 0x4b;
++	case KEY_RIGHT: return 0x4d;
++	case KEY_END: return 0x4f;
++	case KEY_DOWN: return 0x50;
++	case KEY_PAGEDOWN: return 0x51;
++	case KEY_INSERT: return 0x52;
++	case KEY_DELETE: return 0x53;
++	}
++	return 0;
++}
++
++/* The BIOS's ASCII codes for scancodes 0x00 to 0x39 on a US keyboard,
++   unshifted and shifted */
++static const char ascii[2][0x3a] = {
++	{ 0, 27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 8, 9,
++	  'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', 13, 0, 'a', 's',
++	  'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\', 'z', 'x', 'c', 'v',
++	  'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' ' },
++	{ 0, 27, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 8, 0,
++	  'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', 13, 0, 'A', 'S',
++	  'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|', 'Z', 'X', 'C', 'V',
++	  'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' ' },
++};
++
++/* The BIOS's buffer: what k_read returns for each key typed */
++#define BUFFER 32
++static int buffer[BUFFER];
++static int buffer_head, buffer_count;
++
++static int is_modifier(int scan)
++{
++	return scan == 0x1d || scan == 0x2a || scan == 0x36 || scan == 0x38 ||
++		scan == 0x3a || scan == 0x45 || scan == 0x46;
++}
++
++/* A key typed, as interrupt 16h's AL (its ASCII code) or else AH (its
++   scancode), as k_read gave them */
++static void type_key(int scan)
++{
++	int shift = keydown[0][0x2a] || keydown[0][0x36];
++	int c = 0;
++
++	if (is_modifier(scan)) return;
++	if (keydown[0][0x38]) {
++		c = 0;	/* Alt and a key: the scancode alone */
++	} else if (scan < 0x3a) {
++		c = (unsigned char)ascii[shift][scan];
++		if (keydown[0][0x1d] && c >= 'a' && c <= 'z') c -= 'a' - 1;
++		else if (keydown[0][0x1d] && c >= 'A' && c <= 'Z') c -= 'A' - 1;
++	} else if (scan == 0x4a) {
++		c = '-';
++	} else if (scan == 0x4e) {
++		c = '+';
++	}
++	if (c == 0) c = 128 | scan;
++	if (buffer_count == BUFFER) return;
++	buffer[(buffer_head + buffer_count) % BUFFER] = c;
++	buffer_count++;
++}
++
++static void key_event(int scan, int pressed)
++{
++	if (!scan) return;
++	keydown[0][scan] = pressed;
++	if (pressed) type_key(scan);
++}
++
++static void keyboard_key(int code, int pressed)
++{
++	key_event(scancode(code), pressed);
++}
++
++/* ------------------------------------------------------------- the pad */
++
++static int pad_fd = -1;
++static struct input_absinfo pad_abs[ABS_Y + 1];
++static int pad_dir[4];	/* left, right, up, down: from the d-pad, hat, stick */
++static int pad_held[4][3];
++
++#define BITS(n) ((n) / (8 * sizeof(long)) + 1)
++
++static const struct {
++	unsigned short code;
++	unsigned char scan;
++} pad_buttons[] = {
++	{ BTN_SOUTH, 0x1d },	/* A: Ctrl, jump */
++	{ BTN_EAST, 0x2a },	/* B: Shift, fire */
++	{ BTN_WEST, 0x2a },	/* X: Shift, fire */
++	{ BTN_NORTH, 0x1c },	/* Y: Enter, the inventory */
++	{ BTN_SELECT, 0x1c },	/* Select: Enter */
++	{ BTN_START, 0x01 },	/* Start: Escape, the menu */
++};
++
++/* Several buttons on one key: down while any is */
++static unsigned char pad_count[256];
++
++static void pad_key(int scan, int pressed)
++{
++	if (pressed) {
++		if (pad_count[scan]++ == 0 && !keydown[0][scan]) key_event(scan, 1);
++	} else if (pad_count[scan] > 0) {
++		if (--pad_count[scan] == 0) key_event(scan, 0);
++	}
++}
++
++static const unsigned char dir_scan[4] = { 0x4b, 0x4d, 0x48, 0x50 };
++
++/* One of the d-pad's, hat's and stick's directions held or let go */
++static void pad_direction(int dir, int source, int held)
++{
++	if (pad_held[dir][source] == held) return;
++	pad_held[dir][source] = held;
++	pad_key(dir_scan[dir], held);
++}
++
++static int has_bit(const unsigned long *bits, int bit)
++{
++	return SM_HasBit(bits, bit);
++}
++
++static int is_pad(int fd)
++{
++	unsigned long abs[BITS(ABS_MAX)] = { 0 }, keybits[BITS(KEY_MAX)] = { 0 };
++	int code;
++
++	if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs) < 0 ||
++		ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) < 0 ||
++		!has_bit(abs, ABS_X) || !has_bit(abs, ABS_Y))
++		return 0;
++	for (code = BTN_JOYSTICK; code < BTN_DIGI; code++)
++		if (has_bit(keybits, code))
++			return 1;
++	return 0;
++}
++
++static void pad_open(void)
++{
++	char paths[64][32];
++	int n = SM_EventPaths(paths, 64), i;
++
++	for (i = 0; i < n && pad_fd < 0; i++) {
++		int fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++
++		if (fd < 0) continue;
++		if (!is_pad(fd)) {
++			close(fd);
++			continue;
++		}
++		pad_fd = fd;
++		ioctl(fd, EVIOCGABS(ABS_X), &pad_abs[ABS_X]);
++		ioctl(fd, EVIOCGABS(ABS_Y), &pad_abs[ABS_Y]);
++	}
++}
++
++/* The stick past half way */
++static void pad_stick(int axis, int v)
++{
++	const struct input_absinfo *a = &pad_abs[axis];
++	long centre = ((long)a->maximum + a->minimum) / 2;
++	long half = ((long)a->maximum - a->minimum) / 4;
++	int lo = 0, hi = 0;
++
++	if (half > 0) {
++		lo = v < centre - half;
++		hi = v > centre + half;
++	}
++	pad_direction(axis == ABS_X ? 0 : 2, 2, lo);
++	pad_direction(axis == ABS_X ? 1 : 3, 2, hi);
++}
++
++static void pad_read(void)
++{
++	struct input_event ie[32];
++	ssize_t got, i;
++	size_t b;
++
++	if (pad_fd < 0) return;
++	while ((got = read(pad_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0])) {
++		for (i = 0; i < got / (ssize_t)sizeof(ie[0]); i++) {
++			int v = ie[i].value;
++
++			if (ie[i].type == EV_ABS) {
++				switch (ie[i].code) {
++				case ABS_X:
++				case ABS_Y:
++					pad_stick(ie[i].code, v);
++					break;
++				case ABS_HAT0X:
++					pad_direction(0, 1, v < 0);
++					pad_direction(1, 1, v > 0);
++					break;
++				case ABS_HAT0Y:
++					pad_direction(2, 1, v < 0);
++					pad_direction(3, 1, v > 0);
++					break;
++				}
++			} else if (ie[i].type == EV_KEY && v != 2) {
++				switch (ie[i].code) {
++				case BTN_DPAD_LEFT: pad_direction(0, 0, v); break;
++				case BTN_DPAD_RIGHT: pad_direction(1, 0, v); break;
++				case BTN_DPAD_UP: pad_direction(2, 0, v); break;
++				case BTN_DPAD_DOWN: pad_direction(3, 0, v); break;
++				}
++				for (b = 0; b < sizeof(pad_buttons) / sizeof(pad_buttons[0]); b++)
++					if (pad_buttons[b].code == ie[i].code)
++						pad_key(pad_buttons[b].scan, v);
++			}
++		}
++	}
++}
++
++/* ----------------------------------------------------------- the calls */
++
++static void poll(void)
++{
++	SM_PollKeyboard(keyboard_key);
++	pad_read();
++}
++
++int k_pressed(void)
++{
++	poll();
++	vga_show();
++	return buffer_count ? buffer[buffer_head] : 0;
++}
++
++int k_read(void)
++{
++	int c;
++
++	while (!k_pressed()) SM_Sleep(5);
++	c = buffer[buffer_head];
++	buffer_head = (buffer_head + 1) % BUFFER;
++	buffer_count--;
++	return c;
++}
++
++void k_status(void)
++{
++	poll();
++	k_rshift = keydown[0][0x36];
++	k_lshift = keydown[0][0x2a];
++	k_ctrl = keydown[0][0x1d];
++	k_alt = keydown[0][0x38];
++	k_numlock = 0;
++	k_shift = k_rshift | k_lshift;
++}
++
++/* The game's handler on interrupt 9: the pad opened with it */
++void installhandler(unsigned char status)
++{
++	if (pad_fd < 0) pad_open();
++}
++
++void removehandler(void)
++{
++	if (pad_fd >= 0) close(pad_fd);
++	pad_fd = -1;
++}
+diff --git a/skinkmax/sys.c b/skinkmax/sys.c
+new file mode 100644
+index 0000000..f255663
+--- /dev/null
++++ b/skinkmax/sys.c
+@@ -0,0 +1,363 @@
++/*
++ * Cosmo-Engine on Skink Max: the system underneath its backends (video.c,
++ * input.c and sound.c), as the Skink Max port of Chocolate Keen has it
++ * (skinkmax-cports user/keen1), which is Omnispeak's (user/keen4): Cave
++ * Story's Skink Max layer's code (user/cavestory), which is Rise of the
++ * Triad's (user/rott) and Duke Nukem 3D's, which began from czduke's
++ * czlayer.c:
++ *
++ *   console  : the one the game is started from, or, started from
++ *              elsewhere (an X terminal, SSH), the first free one, in
++ *              graphics mode, its modes put back as the game exits
++ *   keyboard : that console's, read raw (K_MEDIUMRAW)
++ *   time     : CLOCK_MONOTONIC
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ */
++
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <termios.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <linux/input.h>
++#include <linux/kd.h>
++#include <linux/vt.h>
++
++#include "sys.h"
++
++/* ------------------------------------------------------------------ time */
++
++uint64_t SM_Micros(void)
++{
++	static uint64_t base;
++	struct timespec ts;
++	uint64_t t;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
++	if (!base)
++		base = t;
++	return t - base;
++}
++
++void SM_Sleep(int ms)
++{
++	struct timespec ts;
++
++	if (ms <= 0)
++		return;
++	ts.tv_sec = ms / 1000;
++	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
++	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
++	{
++	}
++}
++
++/* --------------------------------------------------------------- console */
++
++static int con = -1;		/* the console's descriptor */
++static int con_old_kbmode;
++static int con_old_vt = -1; /* the console that was showing, if switched */
++static struct termios con_old_term;
++
++static void (*restore_hooks[4])(void);
++static int restore_hook_count;
++
++void SM_AtRestore(void (*fn)(void))
++{
++	if (restore_hook_count < 4)
++		restore_hooks[restore_hook_count++] = fn;
++}
++
++void SM_ConsoleRestore(void)
++{
++	int i;
++
++	for (i = 0; i < restore_hook_count; i++)
++		restore_hooks[i]();
++	restore_hook_count = 0;
++	if (con < 0)
++		return;
++	ioctl(con, KDSKBMODE, con_old_kbmode);
++	ioctl(con, KDSETMODE, KD_TEXT);
++	tcsetattr(con, TCSANOW, &con_old_term);
++	if (con_old_vt > 0)
++	{
++		ioctl(con, VT_ACTIVATE, con_old_vt);
++		ioctl(con, VT_WAITACTIVE, con_old_vt);
++	}
++	close(con);
++	con = -1;
++}
++
++static void fatal_signal(int sig)
++{
++	SM_ConsoleRestore();
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++
++/* Started from elsewhere, the game needs a virtual terminal as its
++ * controlling terminal: the kernel lets only that process, or root,
++ * switch to it and set its modes. So, before main, the game moves to a
++ * child in a session of its own, which opens the first free one; the
++ * process started waits for it, passes on the signals meant for it (the
++ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
++ * are found through /dev/tty0 as root, or else through the first one the
++ * user may open: their own console, or 7 to 63, which base-skinkmax gives
++ * the video group */
++static int vt_fd = -1, vt_num = -1, vt_errno;
++static pid_t vt_child;
++
++static void vt_pass_signal(int sig)
++{
++	if (vt_child > 0)
++		kill(vt_child, sig);
++}
++
++/* On a console in text mode. One in graphics mode is another
++   program's screen, such as X's for a game started from its menu */
++static int on_console(int *kbmode)
++{
++	int mode;
++
++	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
++	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
++}
++
++static int vt_free(void)
++{
++	char name[16];
++	int fd, n, vt = -1;
++
++	fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
++	for (n = 1; fd < 0 && n < 64; n++)
++	{
++		snprintf(name, sizeof(name), "/dev/tty%d", n);
++		fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
++	}
++	if (fd < 0)
++		return -1;
++	if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
++		vt = -1;
++	close(fd);
++	return vt;
++}
++
++__attribute__((constructor)) static void vt_detach(void)
++{
++	static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
++	char name[16];
++	int kbmode, status;
++	size_t i;
++	pid_t pid;
++
++	if (on_console(&kbmode))
++		return; /* on a console */
++	vt_num = vt_free();
++	if (vt_num < 1)
++	{
++		vt_errno = errno;
++		return;
++	}
++	pid = fork();
++	if (pid < 0)
++	{
++		vt_errno = errno;
++		return;
++	}
++	if (pid > 0)
++	{
++		vt_child = pid;
++		for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
++			signal(passed[i], vt_pass_signal);
++		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
++		{
++		}
++		if (WIFSIGNALED(status))
++		{
++			signal(WTERMSIG(status), SIG_DFL);
++			raise(WTERMSIG(status));
++		}
++		_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
++	}
++	setsid();
++	snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
++	vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
++	if (vt_fd < 0)
++		vt_errno = errno;
++}
++
++int SM_ConsoleOpen(void)
++{
++	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
++								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
++	struct termios t;
++	struct vt_stat vts;
++	struct stat st;
++	char name[16];
++	int vt = -1;
++	size_t i;
++
++	if (con >= 0)
++		return 0;
++
++	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
++	{
++		/* Started from a console: that one, already showing */
++		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
++		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
++	}
++	else
++	{
++		/* Started from elsewhere: the virtual terminal vt_detach opened */
++		if (vt_fd < 0)
++		{
++			fprintf(stderr,
++					SKINKMAX_GAME ": not on a console, and no virtual terminal to "
++					"use: %s\n",
++					vt_errno ? strerror(vt_errno) : "none free");
++			return -1;
++		}
++		vt = vt_num;
++		snprintf(name, sizeof(name), "/dev/tty%d", vt);
++		con = vt_fd;
++		vt_fd = -1;
++		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
++			ioctl(con, VT_GETSTATE, &vts) != 0)
++		{
++			fprintf(stderr, SKINKMAX_GAME ": %s isn't a virtual terminal\n", name);
++			close(con);
++			con = -1;
++			return -1;
++		}
++		con_old_vt = vts.v_active;
++	}
++	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
++	{
++		fprintf(stderr, SKINKMAX_GAME ": %s: %s\n", name, strerror(errno));
++		if (con >= 0)
++			close(con);
++		con = -1;
++		return -1;
++	}
++	if (vt > 0 &&
++		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
++	{
++		fprintf(stderr, SKINKMAX_GAME ": can't switch to %s: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
++	{
++		fprintf(stderr, SKINKMAX_GAME ": can't put %s in graphics mode: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	/* No echo, signals or line buffering; reads that return at once
++	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
++	 * shares); and the keyboard's keycodes, with presses and releases */
++	t = con_old_term;
++	cfmakeraw(&t);
++	t.c_cc[VMIN] = 0;
++	t.c_cc[VTIME] = 0;
++	tcsetattr(con, TCSAFLUSH, &t);
++	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
++	{
++		fprintf(stderr, SKINKMAX_GAME ": can't read %s's keyboard raw: %s\n", name,
++				strerror(errno));
++		SM_ConsoleRestore();
++		return -1;
++	}
++
++	atexit(SM_ConsoleRestore);
++	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
++		signal(fatal[i], fatal_signal);
++	return 0;
++}
++
++/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
++ * one above is three, the first 0 (or 0x80 on release), then the
++ * keycode's high and low seven bits, each with bit 7 set */
++void SM_PollKeyboard(void (*key)(int code, int pressed))
++{
++	static unsigned char seq[3];
++	static int seq_len;
++	unsigned char buf[64];
++	ssize_t n, i;
++
++	if (con < 0)
++		return;
++	while ((n = read(con, buf, sizeof(buf))) > 0)
++	{
++		for (i = 0; i < n; i++)
++		{
++			if (seq_len > 0)
++			{
++				seq[seq_len++] = buf[i];
++				if (seq_len == 3)
++				{
++					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
++						!(seq[0] & 0x80));
++					seq_len = 0;
++				}
++			}
++			else if ((buf[i] & 0x7f) == 0)
++			{
++				seq[0] = buf[i];
++				seq_len = 1;
++			}
++			else
++			{
++				key(buf[i] & 0x7f, !(buf[i] & 0x80));
++			}
++		}
++	}
++}
++
++/* ---------------------------------------------------------- event devices */
++
++int SM_HasBit(const unsigned long *bits, int bit)
++{
++	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
++}
++
++/* The event devices in /dev/input order (event0, event1, ... event10) */
++int SM_EventPaths(char paths[][32], int max)
++{
++	int found = 0, i;
++
++	for (i = 0; i < 64 && found < max; i++)
++	{
++		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
++		if (access(paths[found], F_OK) == 0)
++			found++;
++	}
++	return found;
++}
+diff --git a/skinkmax/sys.h b/skinkmax/sys.h
+new file mode 100644
+index 0000000..2cdc367
+--- /dev/null
++++ b/skinkmax/sys.h
+@@ -0,0 +1,33 @@
++/*
++ * Cosmo-Engine on Skink Max: the system underneath its backends. See
++ * sys.c.
++ */
++
++#ifndef SKINKMAX_SYS_H
++#define SKINKMAX_SYS_H
++
++#include <stdint.h>
++
++/* Microseconds since the first call, CLOCK_MONOTONIC's */
++uint64_t SM_Micros(void);
++void SM_Sleep(int ms);
++
++/* The console the game runs on: graphics mode, its keyboard read raw.
++ * Opened once (later calls return at once), put back as the game exits
++ * or on a fatal signal. */
++int SM_ConsoleOpen(void);
++void SM_ConsoleRestore(void);
++/* fn called as the console is put back: at exit, or on a fatal signal,
++ * where it mustn't wait on a lock */
++void SM_AtRestore(void (*fn)(void));
++
++/* Keys since the last call, as Linux keycodes, each pressed or
++ * released; a held key's repeats come as presses */
++void SM_PollKeyboard(void (*key)(int code, int pressed));
++
++/* The event devices, /dev/input/event0 up, in number order */
++int SM_EventPaths(char paths[][32], int max);
++/* Whether bit is set in an EVIOCGBIT bitmap */
++int SM_HasBit(const unsigned long *bits, int bit);
++
++#endif
+diff --git a/skinkmax/worx.cpp b/skinkmax/worx.cpp
+new file mode 100644
+index 0000000..b620a0b
+--- /dev/null
++++ b/skinkmax/worx.cpp
+@@ -0,0 +1,353 @@
++/*
++ * Xargon on Skink Max: what the game asked of Mystic Software's WORX
++ * library, its Sound Blaster driver (worx.h), on Skink Max's sound
++ * hardware, in place of the port's OPL emulator and SDL:
++ *
++ *   music    : the CMF songs on the OPL3 (/dev/opl3), played by AdPlug's
++ *              CMF player, which plays them as Creative's SBFMDRV did,
++ *              through its real OPL (CRealopl), on a thread updating it
++ *              at the song's own rate as the timer interrupt would; the
++ *              songs loop, as SetLoopMode(1) has them
++ *   sounds   : the VOC blocks the game makes of its sounds (MUSIC.C's
++ *              getvoc: 8-bit, 1000000 / (256 - 96) = 6250 Hz) on a voice
++ *              of the GUS (/dev/gus, MikMod's DOS GUS library, gus/), as
++ *              Skink Max's Heretic plays its sounds (skinkmax-cports
++ *              user/heretic, src/i_gussound.c); one at a time, a sound
++ *              stopping the one before, as the Sound Blaster's DSP plays
++ *              one block. Each sound goes into the card's memory as it's
++ *              first played, known again by its samples (the game reuses
++ *              its five buffers for them)
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or (at
++ * your option) any later version.
++ */
++
++#include <errno.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#include <adplug/cmf.h>
++#include <adplug/fprovide.h>
++#include <adplug/realopl.h>
++
++#include "../src/include/worx.h"
++
++/* gus.h's port calls under their own names: the game's (port.h) are the
++   DOS ones */
++#define outportb gus_outportb
++#define inportb gus_inportb
++#define outportw gus_outportw
++#define inportw gus_inportw
++extern "C" {
++#include "gus/gus.h"
++}
++#undef outportb
++#undef inportb
++#undef outportw
++#undef inportw
++
++extern "C" const char *xr_path(const char *name);
++
++/* ------------------------------------------------------------ the music */
++
++static pthread_mutex_t music_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t music_cond = PTHREAD_COND_INITIALIZER;
++static pthread_t music_thread;
++static int music_running;
++static CRealopl *opl;
++static CcmfPlayer *player;
++static long long next_ns;
++
++static long long now_ns(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
++}
++
++/* The song's updates, each at the time the one before asked for */
++static void *music_run(void *arg)
++{
++	pthread_mutex_lock(&music_lock);
++	while (music_running) {
++		struct timespec t;
++		float refresh;
++
++		if (!player) {
++			pthread_cond_wait(&music_cond, &music_lock);
++			continue;
++		}
++		player->update();
++		refresh = player->getrefresh();
++		if (refresh <= 0) refresh = 70;
++		next_ns += (long long)(1000000000.0 / refresh);
++		/* fallen far behind: from now on */
++		if (now_ns() - next_ns > 50000000LL) next_ns = now_ns();
++		t.tv_sec = (time_t)(next_ns / 1000000000LL);
++		t.tv_nsec = (long)(next_ns % 1000000000LL);
++		pthread_mutex_unlock(&music_lock);
++		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR)
++			;
++		pthread_mutex_lock(&music_lock);
++	}
++	pthread_mutex_unlock(&music_lock);
++	return NULL;
++}
++
++/* Every note off, as the port's StopSequence had it */
++static void silence(void)
++{
++	int i;
++	opl->write(0xbd, 0);
++	for (i = 0; i < 9; i++) opl->write(0xb0 + i, 0);
++}
++
++/* ----------------------------------------------------------- the sounds */
++
++#define VOC_RATE_BYTE 96
++#define END_SILENCE 32
++#define MAX_SOUNDS 64
++
++typedef struct {
++	uint32_t hash, len;
++	unsigned int program, rate, last_used;
++} sound_t;
++
++static int gus_ok;
++static sound_t sounds[MAX_SOUNDS];
++static int num_sounds;
++static unsigned int next_program = 1, use_counter;
++static unsigned int voice_started;
++static int voice_playing;
++
++static uint32_t fnv1a(const uint8_t *p, uint32_t len)
++{
++	uint32_t h = 2166136261u;
++	while (len--) h = (h ^ *p++) * 16777619u;
++	return h;
++}
++
++static void free_program(sound_t *s)
++{
++	gus_instrument_t instrument;
++	memset(&instrument, 0, sizeof(instrument));
++	instrument.mode = GUS_INSTR_SIMPLE;
++	instrument.number.instrument = s->program;
++	gus_memory_free(&instrument);
++	s->program = 0;
++}
++
++/* Into the card's memory, the sounds played longest ago making room
++   until it fits; with the library's lock held */
++static sound_t *load_sound(const uint8_t *samples, uint32_t len, unsigned int rate)
++{
++	uint32_t hash = fnv1a(samples, len);
++	gus_instrument_t instrument;
++	gus_layer_t layer;
++	gus_wave_t wave;
++	uint8_t *data;
++	sound_t *s;
++	int i;
++
++	for (i = 0; i < num_sounds; i++)
++		if (sounds[i].hash == hash && sounds[i].len == len && sounds[i].rate == rate)
++			return &sounds[i];
++
++	data = (uint8_t *)malloc(len + END_SILENCE);
++	if (!data) return NULL;
++	memcpy(data, samples, len);
++	memset(data + len, 0x80, END_SILENCE);
++
++	memset(&wave, 0, sizeof(wave));
++	memset(&layer, 0, sizeof(layer));
++	memset(&instrument, 0, sizeof(instrument));
++	wave.format = GUS_WAVE_INVERT;
++	wave.begin.ptr = data;
++	wave.size = len + END_SILENCE;
++	wave.loop_start = 0;
++	wave.loop_end = wave.size << 4;
++	layer.wave = &wave;
++	instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
++	instrument.number.instrument = next_program;
++	instrument.info.layer = &layer;
++
++	while (num_sounds == MAX_SOUNDS || gus_memory_alloc(&instrument) != 0) {
++		int oldest = -1;
++		for (i = 0; i < num_sounds; i++)
++			if (oldest < 0 || sounds[i].last_used < sounds[oldest].last_used)
++				oldest = i;
++		if (oldest < 0) {
++			free(data);
++			return NULL;
++		}
++		if (voice_playing) {
++			gus_do_voice_stop(0, 0);
++			gus_do_flush();
++			voice_playing = 0;
++		}
++		free_program(&sounds[oldest]);
++		sounds[oldest] = sounds[--num_sounds];
++	}
++	free(data);
++
++	s = &sounds[num_sounds++];
++	s->hash = hash;
++	s->len = len;
++	s->rate = rate;
++	s->program = next_program++;
++	return s;
++}
++
++/* ----------------------------------------------------- WORX's calls */
++
++extern "C" {
++
++void StartWorx(void)
++{
++	opl = new CRealopl();
++	opl->init();
++	music_running = 1;
++	next_ns = now_ns();
++	pthread_create(&music_thread, NULL, music_run, NULL);
++
++	if (gus_open(0, 4096, 0) >= 0) {
++		__gus_lock();
++		gus_reset(1, 0);
++		gus_do_tempo(140);
++		__gus_unlock();
++		gus_ok = 1;
++	}
++}
++
++void CloseWorx(void)
++{
++	pthread_mutex_lock(&music_lock);
++	music_running = 0;
++	delete player;
++	player = NULL;
++	pthread_cond_signal(&music_cond);
++	pthread_mutex_unlock(&music_lock);
++	pthread_join(music_thread, NULL);
++	opl->init();
++	delete opl;
++	opl = NULL;
++}
++
++int AdlibDetect(void)
++{
++	return 1;
++}
++
++int SetFMVolume(unsigned char left, unsigned char right)
++{
++	return 0;
++}
++
++int DSPReset(void)
++{
++	return gus_ok;
++}
++
++void DSPClose(void)
++{
++	if (!gus_ok) return;
++	gus_close(0);
++	gus_ok = 0;
++}
++
++int SetMasterVolume(unsigned char left, unsigned char right)
++{
++	return 0;
++}
++
++void SetLoopMode(int m)
++{
++}
++
++void StopSequence(void)
++{
++	pthread_mutex_lock(&music_lock);
++	delete player;
++	player = NULL;
++	if (opl) silence();
++	pthread_mutex_unlock(&music_lock);
++}
++
++/* The song's path, for PlayCMFBlock: AdPlug reads the file itself */
++char *GetSequence(char *f_name)
++{
++	return strdup(xr_path(f_name));
++}
++
++void PlayCMFBlock(char *seq)
++{
++	CcmfPlayer *p;
++
++	pthread_mutex_lock(&music_lock);
++	delete player;
++	player = NULL;
++	p = new CcmfPlayer(opl);
++	if (p->load(seq, CProvider_Filesystem())) {
++		player = p;
++		next_ns = now_ns();
++		pthread_cond_signal(&music_cond);
++	} else {
++		fprintf(stderr, "xargon: %s: not a CMF song\n", seq);
++		delete p;
++	}
++	pthread_mutex_unlock(&music_lock);
++	free(seq);
++}
++
++int VOCPlaying(void)
++{
++	int playing;
++
++	if (!gus_ok) return 0;
++	__gus_lock();
++	if (voice_playing && gus.t1_ticks - voice_started >= 3 && !gus_get_voice_status(0))
++		voice_playing = 0;
++	playing = voice_playing;
++	__gus_unlock();
++	return playing;
++}
++
++/* One block of 8-bit samples (type 1), its length counting the rate and
++   packing bytes before them, as a Sound Blaster driver reads it */
++int PlayVOCBlock(char *voc, int volume)
++{
++	const uint8_t *v = (const uint8_t *)voc;
++	uint32_t len;
++	unsigned int rate;
++	sound_t *s;
++
++	if (!gus_ok) return -1;
++	if (memcmp(voc, "Creative Voice File\x1A", 20) != 0) return -1;
++	if (v[0x1a] != 1 || v[0x1f] != 0) return -1;
++	len = v[0x1b] | (v[0x1c] << 8) | (v[0x1d] << 16);
++	if (len <= 2) return -1;
++	len -= 2;
++	rate = 1000000 / (256 - v[0x1e]);
++
++	__gus_lock();
++	if (voice_playing) gus_do_voice_stop(0, 0);
++	voice_playing = 0;
++	s = load_sound(v + 0x20, len, rate);
++	if (s) {
++		s->last_used = ++use_counter;
++		gus_do_voice_start(0, s->program, rate, volume * 0x3fff / 127, 7 << 10);
++		voice_started = gus.t1_ticks;
++		voice_playing = 1;
++	}
++	gus_do_flush();
++	__gus_unlock();
++	return 0;
++}
++
++} /* extern "C" */
+diff --git a/src/_xargon.cpp b/src/_xargon.cpp
+index 42f7bfb..7b96ca6 100644
+--- a/src/_xargon.cpp
++++ b/src/_xargon.cpp
+@@ -30,6 +30,9 @@ extern unsigned _stklen=8192;
+ #include "include/xargon.h"
+ #include "include/x_snd.h"
+ 
++// The game's own getline, not POSIX's (stdio.h)
++#define getline xr_getline
++
+ wintype menu_win;
+ vptype gamevp, statvp, textvp, tempvp;
+ int scrnxs, scrnys;
+@@ -294,6 +297,36 @@ void savecfg (void) {
+ 	close (cfgfile);
+ 	};
+ 
++// An object as a board file has it: 31 bytes, its fields packed, the
++// 16-bit ones at odd offsets, little-endian
++#define OBJ_FILE_LEN 31
++
++static void obj_unpack (objtype *o, const uint8_t *b) {
++	int16_t *f[] = { &o->x, &o->y, &o->xd, &o->yd, &o->xl, &o->yl,
++		&o->state, &o->substate, &o->statecount, &o->counter };
++	int i;
++	o->objkind = b[0];
++	for (i = 0; i < 10; i++) *f[i] = (int16_t)(b[1+i*2] | (b[2+i*2] << 8));
++	o->objflags = (uint16_t)(b[21] | (b[22] << 8));
++	o->inside_val = (uint32_t)b[23] | ((uint32_t)b[24] << 8) |
++		((uint32_t)b[25] << 16) | ((uint32_t)b[26] << 24);
++	o->info1 = (int16_t)(b[27] | (b[28] << 8));
++	o->zaphold = (int16_t)(b[29] | (b[30] << 8));
++	};
++
++static void obj_pack (const objtype *o, uint8_t *b) {
++	const int16_t *f[] = { &o->x, &o->y, &o->xd, &o->yd, &o->xl, &o->yl,
++		&o->state, &o->substate, &o->statecount, &o->counter };
++	int i;
++	b[0] = o->objkind;
++	for (i = 0; i < 10; i++) { b[1+i*2] = *f[i]; b[2+i*2] = *f[i] >> 8; }
++	b[21] = o->objflags; b[22] = o->objflags >> 8;
++	b[23] = o->inside_val; b[24] = o->inside_val >> 8;
++	b[25] = o->inside_val >> 16; b[26] = o->inside_val >> 24;
++	b[27] = o->info1; b[28] = o->info1 >> 8;
++	b[29] = o->zaphold; b[30] = o->zaphold >> 8;
++	};
++
+ void loadboard (char *fname) {
+ 	int boardfile;
+ 	char dest[16];
+@@ -324,7 +357,9 @@ void loadboard (char *fname) {
+ 	if (!read (boardfile,&bd,sizeof(bd))) rexit(1);
+ 	if (!read (boardfile,&numobjs,sizeof(numobjs))) rexit(2);
+ 	for (int i = 0; i < numobjs; i++) {
+-		if (!read (boardfile,&objs[i], 31)) rexit(3);
++		uint8_t b[OBJ_FILE_LEN];
++		if (!read (boardfile,b,OBJ_FILE_LEN)) rexit(3);
++		obj_unpack (&objs[i], b);
+ 	}
+ 	if (!read (boardfile,&pl,sizeof(pl))) rexit(4);
+ 	if (!read (boardfile,&cnt_fruit,sizeof(cnt_fruit))) rexit(5);
+@@ -376,7 +411,9 @@ void saveboard (char *fname) {
+ 	write (boardfile,&numobjs,sizeof(numobjs));
+ 	//write (boardfile,&objs,numobjs*sizeof(objs[0]));
+ 	for (int i = 0; i < numobjs; i++) {
+-		write (boardfile, &objs[i], 31);
++		uint8_t b[OBJ_FILE_LEN];
++		obj_pack (&objs[i], b);
++		write (boardfile, b, OBJ_FILE_LEN);
+ 	}
+ 	write (boardfile,&pl,sizeof(pl));
+ 	write (boardfile,&cnt_fruit,sizeof(cnt_fruit));
+@@ -1383,6 +1420,7 @@ void dodemo (void) {
+ 	};
+ 
+ int main (int argc, char *argv[]) {
++	port_init();
+ //	cfg_getpath(argc,argv); strcpy (tempname,path);
+ 	strcpy (tempname,"board_t"); strcat (tempname,ext);
+ 	loadcfg();
+@@ -1442,6 +1480,7 @@ int main (int argc, char *argv[]) {
+ 
+ void rexit (int num) {
+ 	char errnum[12];
++	port_textout=1;
+ 
+ 	shm_exit();
+ 	gr_exit();
+@@ -1468,6 +1507,7 @@ void rexit (int num) {
+ 
+ void rexit2 (int n) {
+ 	char errnum[12];
++	port_textout=1;
+ 
+ 	if (n) {
+ 		gr_exit();
+diff --git a/src/config.cpp b/src/config.cpp
+index c747e82..e1ad720 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -172,8 +172,8 @@ int doconfig (void) {
+ 	cf.x_ourmode0=x_ourmode;
+ 	vocflag=cf.vocflag0; musicflag=cf.musicflag0;
+ */
+-	joyflag=false;
+-	vocflag=true;
+-	musicflag=true;
++	joyflag=0;
++	vocflag=1;
++	musicflag=1;
+ 	return 1;
+ 	};
+diff --git a/src/gamectrl.cpp b/src/gamectrl.cpp
+index 8f99d36..a6dae54 100644
+--- a/src/gamectrl.cpp
++++ b/src/gamectrl.cpp
+@@ -133,54 +133,14 @@ void checkctrl (int pollflag) {
+ 		getmac(); return;
+ 		};
+ 
+-	SDL_Event event;
+-
+ 	dx1=0; dy1=0;
+ 	fire1=0; flow1=0;
+ 	reloop:
+ 	key=0;
+-	//if (k_pressed()) {
+-getNextEvent:
+-	if (SDL_PollEvent(&event)) {
+-		//key=k_read();
+-		//if ((key==0)|(key==1)|(key==2)) key=k_read();
+-		int newkey, newscan = 0;
+-		switch (event.type) {
+-			case SDL_KEYUP:
+-			case SDL_KEYDOWN:
+-				switch (event.key.keysym.sym) {
+-					case SDLK_LEFT:     newkey = k_left;    newscan = scan_cursorleft; break;
+-					case SDLK_RIGHT:    newkey = k_right;   newscan = scan_cursorright; break;
+-					case SDLK_UP:       newkey = k_up;      newscan = scan_cursorup; break;
+-					case SDLK_DOWN:     newkey = k_down;    newscan = scan_cursordown; break;
+-					case SDLK_PAGEUP:   newkey = k_pgdown;  break;
+-					case SDLK_PAGEDOWN: newkey = k_pgup;    break;
+-					case SDLK_F1:       newkey = k_f1;      newscan = scan_f1; break;
+-					case SDLK_F7:       newkey = k_f7;      break;
+-					case SDLK_SPACE:    newkey = ' ';       newscan = scan_space; break;
+-					case SDLK_ESCAPE:   newkey = escape;    newscan = scan_esc; break;
+-					case SDLK_RSHIFT:   newscan = scan_rshift; break;
+-					case SDLK_LSHIFT:   newscan = scan_lshift; break;
+-					case SDLK_RCTRL:
+-					case SDLK_LCTRL:    newscan = scan_ctrl; break;
+-					case SDLK_RALT:
+-					case SDLK_LALT:     newscan = scan_alt; break;
+-					default: newkey = event.key.keysym.sym; break;
+-				}
+-				break;
+-			default:
+-				goto getNextEvent;
+-		}
+-		switch (event.type) {
+-			case SDL_KEYUP:
+-				keydown[0][newscan] = 0;
+-				break;
+-			case SDL_KEYDOWN:
+-				keydown[0][newscan] = 1;
+-				key = newkey;
+-				break;
+-		}
+-	};
++	if (k_pressed()) {
++		key=k_read();
++		if ((key==0)|(key==1)|(key==2)) key=k_read();
++		};
+ 	if (key!=0) {
+ 		switch (key) {
+ 			case k_up:
+diff --git a/src/graphics.cpp b/src/graphics.cpp
+index c7aab6f..f319522 100644
+--- a/src/graphics.cpp
++++ b/src/graphics.cpp
+@@ -7,6 +7,9 @@
+ #include <ctype.h>
+ #include "include/gr.h"
+ #include "include/keyboard.h"
++#include <string.h>
++
++#include "../skinkmax/fb.h"
+ 
+ #define Red 0
+ #define Green 1
+@@ -164,9 +167,18 @@ void plot (vptype *vp, int x, int y, int color) {
+ 		};
+ 	};
+ 
++// The DAC's 6-bit colours, onto the framebuffer's 8-bit palette
++static void dac_write(int first, int n, const unsigned char *pal6)
++{
++	uint8_t rgb[256 * 3];
++	for (int i = 0; i < n * 3; i++) rgb[i] = pal6to8(pal6[i] & 63);
++	SM_FbSetColors(first, n, rgb);
++}
++
++// Waiting for the VGA's vertical retrace: its next refresh, the screen
++// shown (port.cpp)
+ void waitsafe (void) {
+-return;
+-	do {} while (!(inportb(0x3da)&8));
++	vga_retrace();
+ 	};
+ 
+ void fontcolor_vga (int hi, int lo, int back) {
+@@ -211,147 +223,62 @@ void setpagemode (int mode) {
+ 		};
+ 	};
+ 
+-int getportnum (void) {
+-	return (*(int*)(0x00400063));
+-	};
+-
++// The page drawn shown, at the VGA's next retrace
+ void pageflip (void) {
+-	SDL_Flip(::screen);
+-return;
+-	int portnum;
+ 	pageshow=!pageshow;
+ 	pagedraw=!pagedraw;
+ 
+ 	setpages();
+-	portnum=getportnum();
+-	do {} while ((inportb(0x3da)&8));	// Wait for end of retrace
+-	outport (portnum,0x0c+(showofs&0xff00));
+-	outport (portnum,0x0d+((showofs&0x00ff)<<8));
+-	do {} while (!(inportb(0x3da)&8));	// Wait for next retrace start
++	vga_retrace();
+ 	};
+ 
+ void wait_vbi(void) {
+-return;
+-	do {} while ((inportb(0x3da)&8)!=0);
+-	do {} while ((inportb(0x3da)&8)==0);
++	vga_retrace();
+ 	};
+ 
+ void vga_setpal(void) {
+-	int start=0;
+-	int number=256;
+-	unsigned int i;
+-
+-	if ((start>256)||(start<0)||((start+number)>256)) return;
+ 	waitsafe();
+-	SDL_Color clr[256];
+-	/*
+-	for (i=start;i<(start+number);i++) {
+-		outportb(DacWrite,i);
+-		outportb(DacData,vgapal[i*3+Red]);
+-		outportb(DacData,vgapal[i*3+Green]);
+-		outportb(DacData,vgapal[i*3+Blue]);
+-		*/
+-	for (i=0;i<number-start;i++) {
+-		clr[i].r = pal6to8(vgapal[(start+i)*3+Red  ]);
+-		clr[i].g = pal6to8(vgapal[(start+i)*3+Green]);
+-		clr[i].b = pal6to8(vgapal[(start+i)*3+Blue ]);
+-		};
+-
+-	SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, clr, start, number);
+-	};
+-
+-void readpal(p_rec palette) {
+-	int start=0;
+-	int number=256;
+-	unsigned int i;
+-
+-	if ((start>256)|(start<0)|((start+number)>256)) return;
+-	for (i=start;i<(start+number);i++) {
+-		outportb(DacRead,i);
+-		palette[i*3+Red]=inportb(DacData);
+-		palette[i*3+Green]=inportb(DacData);
+-		palette[i*3+Blue]=inportb(DacData);
+-		};
++	dac_write(0, 256, vgapal);
+ 	};
+ 
+ void clrpal(void) {
+-	/*
+-	unsigned int i;
+-	int start=0;
+-	int number=256;
+-	if ((start>256)|(start<0)|((start+number)>256)) return;
+-	for (i=start;i<(start+number);i++) {
+-		outportb(DacWrite,i);
+-		outportb(DacData,0);
+-		outportb(DacData,0);
+-		outportb(DacData,0);
+-		};
+-	*/
+-	SDL_Color clr[256];
+-	memset(clr, 0, sizeof(clr));
+-	SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, clr, 0, 256);
++	unsigned char black[256 * 3];
++	memset(black, 0, sizeof(black));
++	dac_write(0, 256, black);
+ 	};
+ 
+ void fadein(void) {
+-	//p_rec currentpal;
+-	SDL_Color currentpal[256];
++	p_rec currentpal;
+ 	int temp, i, cycle;
+ 
+ 	for (cycle=0;cycle<64;cycle+=2) {
+-		//for (i=0;i<(256*3);i++){
+-		for (i=0;i<256;i++){
+-			//temp=vgapal[i];
+-			//temp=(temp*cycle)>>6;
+-			//currentpal[i]=temp;
+-			currentpal[i].r = (pal6to8(vgapal[i*3+Red  ]) * cycle) >> 6;
+-			currentpal[i].g = (pal6to8(vgapal[i*3+Green]) * cycle) >> 6;
+-			currentpal[i].b = (pal6to8(vgapal[i*3+Blue ]) * cycle) >> 6;
++		for (i=0;i<(256*3);i++){
++			temp=vgapal[i];
++			temp=(temp*cycle)>>6;
++			currentpal[i]=temp;
+ 			};
+ 		waitsafe();
+-		//outportb(DacWrite,0);
+-		//for (i=0;i<(256*3);i++) outportb(DacData,currentpal[i]);
+-		SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, currentpal, 0, 256);
+-		SDL_Flip(::screen);
+-		usleep(750/64*1000);
++		dac_write(0, 256, currentpal);
+ 		};
+ 	};
+ 
+ void setcolor (int c, int n1, int n2, int n3) {
+-	/*
+-	outportb (DacWrite,c);
+-	outportb (DacData, n1);
+-	outportb (DacData, n2);
+-	outportb (DacData, n3);
+-	*/
+-	SDL_Color n;
+-	n.r = pal6to8(n1);
+-	n.g = pal6to8(n2);
+-	n.b = pal6to8(n3);
+-	SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, &n, c, 1);
+-	SDL_Flip(::screen);
++	unsigned char n[3] = { (unsigned char)n1, (unsigned char)n2, (unsigned char)n3 };
++	dac_write(c, 1, n);
+ 	};
+ 
+ void fadeout(void) {
+-	//p_rec currentpal;
+-	SDL_Color currentpal[256];
++	p_rec currentpal;
+ 	int i, temp, cycle;
+ 
+ 	for (cycle=63;cycle>=0;cycle-=2) {
+-		//for (i=0;i<256*3;i++){
+-		for (i=0;i<256;i++){
+-			//temp=vgapal[i];
+-			//temp=(temp*cycle)>>6;
+-			//currentpal[i]=temp;
+-			currentpal[i].r = (pal6to8(vgapal[i*3+Red  ]) * cycle) >> 6;
+-			currentpal[i].g = (pal6to8(vgapal[i*3+Green]) * cycle) >> 6;
+-			currentpal[i].b = (pal6to8(vgapal[i*3+Blue ]) * cycle) >> 6;
++		for (i=0;i<256*3;i++){
++			temp=vgapal[i];
++			temp=(temp*cycle)>>6;
++			currentpal[i]=temp;
+ 			};
+ 		waitsafe();
+-		//outportb(DacWrite,0);
+-		//for (i=0;i<256*3;i++) outportb(DacData,currentpal[i]);
+-		SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, currentpal, 0, 256);
+-		SDL_Flip(::screen);
+-		usleep(750/64*1000);
++		dac_write(0, 256, currentpal);
+ 		};
+ 	};
+ 
+@@ -403,52 +330,32 @@ void gr_exit (void) {
+ 	intr (0x10,&preg);
+ 	};
+ 
+-//#if 0
+ void dim (void) {
+-	//p_rec currentpal;
+-	SDL_Color currentpal[256];
++	p_rec currentpal;
+ 	int temp,i,cycle;
+ 
+ 	for (cycle=63;cycle>=31;cycle-=6) {
+-		//for (i=0;i<256*3;i++) {
+-		for (i=0;i<256;i++){
+-			//temp=vgapal[i];
+-			//temp=(temp*cycle)>>6;
+-			//currentpal[i]=temp;
+-			currentpal[i].r = (pal6to8(vgapal[i*3+Red  ]) * cycle) >> 6;
+-			currentpal[i].g = (pal6to8(vgapal[i*3+Green]) * cycle) >> 6;
+-			currentpal[i].b = (pal6to8(vgapal[i*3+Blue ]) * cycle) >> 6;
++		for (i=0;i<256*3;i++) {
++			temp=vgapal[i];
++			temp=(temp*cycle)>>6;
++			currentpal[i]=temp;
+ 			};
+ 		waitsafe();
+-		//outportb(DacWrite,0);
+-		//for (i=0;i<256*3;i++) outportb(DacData,currentpal[i]);
+-		SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, currentpal, 0, 256);
+-		SDL_Flip(::screen);
+-		usleep(750/64*1000);
++		dac_write(0, 256, currentpal);
+ 		};
+ 	};
+ 
+ void undim (void) {
+-	//p_rec currentpal;
+-	SDL_Color currentpal[256];
++	p_rec currentpal;
+ 	int temp,i,cycle;
+ 
+ 	for (cycle=32;cycle<64;cycle+=6) {
+-		//for (i=0;i<(256*3);i++) {
+-		for (i=0;i<256;i++){
+-			//temp=vgapal[i];
+-			//temp=(temp*cycle)>>6;
+-			//currentpal[i]=temp;
+-			currentpal[i].r = (pal6to8(vgapal[i*3+Red  ]) * cycle) >> 6;
+-			currentpal[i].g = (pal6to8(vgapal[i*3+Green]) * cycle) >> 6;
+-			currentpal[i].b = (pal6to8(vgapal[i*3+Blue ]) * cycle) >> 6;
++		for (i=0;i<(256*3);i++) {
++			temp=vgapal[i];
++			temp=(temp*cycle)>>6;
++			currentpal[i]=temp;
+ 			};
+ 		waitsafe();
+-		//outportb(DacWrite,0);
+-		//for (i=0;i<(256*3);i++) outportb(DacData,currentpal[i]);
+-		SDL_SetPalette(::screen, SDL_LOGPAL | SDL_PHYSPAL, currentpal, 0, 256);
+-		SDL_Flip(::screen);
+-		usleep(750/64*1000);
++		dac_write(0, 256, currentpal);
+ 		};
+ 	};
+-//#endif
+diff --git a/src/include/xargon.h b/src/include/xargon.h
+index 808b942..25fb597 100644
+--- a/src/include/xargon.h
++++ b/src/include/xargon.h
+@@ -36,7 +36,7 @@ typedef struct {
+ 	int16_t sh;
+ 	int16_t flags;
+ 	char *na;
+-	} __attribute((packed)) infotype;
++	} infotype;
+ 
+ #define f_playerthru 1			// (blocks)
+ #define f_notstair 2				// (blocks)
+@@ -75,7 +75,7 @@ typedef struct {
+ 	int16_t ouched;
+ 	char pad[22];
+ 	uint32_t score;
+-	} __attribute((packed)) pltype;
++	} __attribute((packed, aligned(4))) pltype;	// its fields at their own alignments
+ 
+ // Inventory
+ #define inv_hero   0				// Hero, as in a life? NADA
+@@ -115,7 +115,7 @@ typedef struct {
+ 
+ 	// extras
+ 	char *inside;
+-	} __attribute((packed)) objtype;
++	} objtype;	// in board files as 31 packed bytes (_xargon.cpp)
+ 
+ #define maxobjs 256
+ #define maxscrnobjs 192
+diff --git a/src/port.cpp b/src/port.cpp
+index 94079e3..1de7a51 100644
+--- a/src/port.cpp
++++ b/src/port.cpp
+@@ -1,21 +1,26 @@
+ // Xargon SDL port
+ // Copyright 2011 Adam Nielsen <malvineous@shikadi.net>
++//
++// On Skink Max: SDL's parts in place of the DOS calls replaced by what's
++// under them on Skink Max, the screen VGA's mode 13h page as a 320x200
++// buffer shown on the framebuffer (skinkmax/fb.c), the clock the BIOS's
++// 18.2 Hz tick, the files the game's own in /usr/share/games/xargon with
++// the player's in ~/.local/share/xargon. The keyboard is in
++// skinkmax/keyboard.cpp, the Sound Blaster's music and sound effects in
++// skinkmax/worx.cpp.
+ 
+ #include "port.h"
+-#include "dbopl.h"
+-#include <vector>
+-#include <sstream>
+-#include <fstream>
+-#include <SDL_mutex.h>
+-
+-#ifdef USE_MUSIC
+-#include <camoto/gamemusic.hpp>
+-#include <camoto/stream_file.hpp>
+-#include <camoto/stream_string.hpp>
+-namespace gm = camoto::gamemusic;
+-#endif
++#include <errno.h>
++#include <fcntl.h>
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include <ctype.h>
++#include <sys/stat.h>
++
++#include "../skinkmax/sys.h"
++#include "../skinkmax/fb.h"
+ 
+-SDL_Surface *screen;
+ #define SCREEN_WIDTH 320
+ #define SCREEN_HEIGHT 200
+ 
+@@ -62,65 +67,170 @@ unsigned long coreleft(void)
+ 	return 1234;
+ }
+ 
+-void delay(int ms)
++// ------------------------------------------------------------------ files
++
++#define DATA_DIR "/usr/share/games/xargon"
++
++// The game's own files, read where none of the player's has the name
++static char data_dir[] = DATA_DIR;
++
++static void lower(char *to, const char *from, size_t len)
+ {
+-	usleep(ms * 1000);
+-	return;
++	size_t i;
++	for (i = 0; i + 1 < len && from[i]; i++) to[i] = tolower((unsigned char)from[i]);
++	to[i] = '\0';
++}
++
++int xr_open(const char *name, int flags, ...)
++{
++	char low[256], path[512];
++	int fd;
++	lower(low, name, sizeof(low));
++	if ((flags & O_ACCMODE) != O_RDONLY) {
++		va_list ap;
++		int mode;
++		va_start(ap, flags);
++		mode = (flags & O_CREAT) ? va_arg(ap, int) : 0644;
++		va_end(ap);
++		return open(low, flags, mode ? mode : 0644);
++	}
++	fd = open(low, flags);
++	if (fd >= 0 || errno != ENOENT) return fd;
++	snprintf(path, sizeof(path), "%s/%s", data_dir, low);
++	return open(path, flags);
++}
++
++// The game makes its files with DOS's attributes, 0: on Linux, read and
++// write for the player
++int xr_creat(const char *name, int mode)
++{
++	char low[256];
++	lower(low, name, sizeof(low));
++	return open(low, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++}
++
++// The path of one of the game's files to read, as xr_open finds it
++const char *xr_path(const char *name)
++{
++	static char path[512];
++	char low[256];
++	lower(low, name, sizeof(low));
++	if (access(low, R_OK) == 0) {
++		snprintf(path, sizeof(path), "%s", low);
++	} else {
++		snprintf(path, sizeof(path), "%s/%s", data_dir, low);
++	}
++	return path;
+ }
+ 
++static int mkdirs(char *path)
++{
++	char *p;
++	for (p = path + 1; *p; p++) {
++		if (*p != '/') continue;
++		*p = '\0';
++		if (mkdir(path, 0755) < 0 && errno != EEXIST) return -1;
++		*p = '/';
++	}
++	if (mkdir(path, 0755) < 0 && errno != EEXIST) return -1;
++	return 0;
++}
++
++// The player's folder, the game's working one: its settings, high
++// scores, saved games and the level being left
++void port_init(void)
++{
++	char dir[512];
++	const char *home = getenv("HOME");
++	const char *xdg = getenv("XDG_DATA_HOME");
++
++	if (xdg && *xdg) {
++		snprintf(dir, sizeof(dir), "%s/xargon", xdg);
++	} else if (home && *home) {
++		snprintf(dir, sizeof(dir), "%s/.local/share/xargon", home);
++	} else {
++		fprintf(stderr, "xargon: no HOME\n");
++		exit(1);
++	}
++	if (mkdirs(dir) < 0 || chdir(dir) < 0) {
++		fprintf(stderr, "xargon: %s: %s\n", dir, strerror(errno));
++		exit(1);
++	}
++}
++
++// ------------------------------------------------------------------ time
++
++// The BIOS's tick, 1193182 / 65536 a second: what the game counts frames
++// and waits by. Waiting on it, the game spins; each look that finds it
++// unchanged gives the CPU up a while, and shows the screen if it's due.
+ int getclock()
+ {
+-	return SDL_GetTicks() / 54.9450549;
++	static int last;
++	int now = (int)(SM_Micros() * 1193182ULL / 65536ULL / 1000000ULL);
++	if (now == last) {
++		vga_show();
++		SM_Sleep(1);
++		now = (int)(SM_Micros() * 1193182ULL / 65536ULL / 1000000ULL);
++	}
++	last = now;
++	return now;
+ }
+ 
++void delay(int ms)
++{
++	vga_show();
++	SM_Sleep(ms);
++	return;
++}
++
++// ------------------------------------------------------------ text mode
++
++// The DOS text screen's messages: the game draws only in graphics, and
++// those before it starts and as it ends are DOS's; errors go to stderr
++int port_textout = 0;
++
+ void cputs(const char *s)
+ {
+-	printf("%s", s);
+-	fflush(stdout);
++	if (port_textout) {
++		fputs(s, stderr);
++		fflush(stderr);
++	}
+ 	return;
+ }
+ 
+ void textcolor(int c)
+ {
+-//	printf("\033[%d;%dm", (c & 8) ? 1 : 22, 30 + (((c & 1) << 2) | ((c & 4) >> 2) | (c & 2)));
+ 	return;
+ }
+ 
+ void textbackground(int c)
+ {
+-//	printf("\033[%dm", 40 + ((c & 1) << 2) | ((c & 4) >> 2) | (c & 2));
+ 	return;
+ }
+ 
+ void enable(void)
+ {
+-	// ???
+ }
+ 
+ void disable(void)
+ {
+-	// ???
+ }
+ 
+ void window(int x, int y, int w, int h)
+ {
+-	// ???
+ }
+ 
+ void gotoxy(int x, int y)
+ {
+-//	printf("\033[%d;%dH", x, y);
+ 	return;
+ }
+ 
+ void clrscr(void)
+ {
+-//	printf("\033[2J");
+ 	return;
+ }
+ 
+ #include <stdlib.h>
+-#include <cstdlib>
+ int xr_random(int max)
+ {
+ 	return rand() / (RAND_MAX / max);
+@@ -133,6 +243,8 @@ void setmem(void *target, unsigned long len, char val)
+ 	return;
+ }
+ 
++// No joystick at the game port: a pad is read as the keyboard
++// (skinkmax/keyboard.cpp)
+ unsigned char inportb(unsigned int port)
+ {
+ 	switch (port) {
+@@ -147,9 +259,14 @@ unsigned char outportb(unsigned int port, unsigned char value)
+ {
+ 	switch (port) {
+ 		case 0x201: // joystick
+-			break;
+ 		case 0x3C8: // VGA
+ 		case 0x3C9:
++		// The timer chip: snd_exit puts the BIOS rate back, which the
++		// game only changes for PC speaker sound (unused here)
++		case 0x40:
++		case 0x41:
++		case 0x42:
++		case 0x43:
+ 			break;
+ 		default:
+ 			fprintf(stderr, "Write to unknown portb 0x%04X: 0x%02X\n", port, value);
+@@ -174,11 +291,21 @@ unsigned char outport(unsigned int port, unsigned int value)
+ 	return 0;
+ }
+ 
++// The BIOS's video calls: mode 13h is the framebuffer's 320x200 8-bit
++// mode, set as gr_init asks for it
+ void intr(int intnum, struct REGPACK *regs)
+ {
+ 	switch (intnum) {
+ 		case 0x10: // video
+-			printf("TODO: video int 10 ax %04X\n", regs->r_ax);
++			if (regs->r_ax == 0x0013) {
++				if (SM_FbSetMode(SCREEN_WIDTH, SCREEN_HEIGHT) != 0) {
++					port_textout = 1;
++					fprintf(stderr, "xargon: no 320x200 8-bit framebuffer mode\n");
++					exit(1);
++				}
++			} else if (regs->r_ax == 0x0f00) {
++				regs->r_ax = 0x0003;	// in text mode before
++			}
+ 			break;
+ 	}
+ 	return;
+@@ -195,7 +322,6 @@ void spkr_intr(void)
+ 
+ void setvect(int intnum, void (*handler)(void))
+ {
+-	// TODO
+ 	return;
+ }
+ 
+@@ -204,89 +330,91 @@ intfunc getvect(int interrupt)
+ 	return NULL;
+ }
+ 
+-int k_pressed(void)
++// --------------------------------------------------------------- screen
++
++// VGA's memory in the game's unchained mode: two 320x200 pages, the one
++// drawn into (drawofs) and the one shown (showofs), pagelen apart, as
++// gr_init lays them out. A word's more each, as SM_FbPresent reads a word
++// past the end.
++#include "include/gr.h"
++
++#define PAGE_LEN (SCREEN_WIDTH * SCREEN_HEIGHT)
++static _Alignas(8) uint8_t vga_pages[2][PAGE_LEN + 8];
++
++static uint8_t *page_drawn(void)
+ {
+-	SDL_Event ev;
+-	SDL_PumpEvents();
+-	return SDL_PeepEvents(&ev, 1, SDL_PEEKEVENT, SDL_KEYDOWNMASK);
++	return vga_pages[drawofs != 0];
+ }
+ 
+-int k_read(void)
++// VGA mode 13h's refresh, 70.086 Hz
++#define RETRACE_US 14268
++
++static int vga_dirty;
++static uint64_t vga_shown_at;
++
++// Drawn into the page shown: on the screen at the next wait, as the VGA
++// shows it at its next refresh
++void vga_modified(void)
+ {
+-	SDL_Event ev;
+-	while (SDL_WaitEvent(&ev)) {
+-		if (ev.type == SDL_KEYDOWN) {
+-			return ev.key.keysym.sym;
+-		}
+-	}
+-	return -1;
++	vga_dirty = 1;
+ }
+ 
+-char k_rshift, k_lshift, k_shift, k_ctrl, k_alt, k_numlock;
+-
+-void k_status(void)
++static void present(void)
+ {
+-	SDLMod state = SDL_GetModState();
+-	k_rshift = (state & KMOD_RSHIFT) ? 1 : 0;
+-	k_lshift = (state & KMOD_LSHIFT) ? 1 : 0;
+-	k_shift = (state & KMOD_SHIFT) ? 1 : 0;
+-	k_ctrl = (state & KMOD_CTRL) ? 1 : 0;
+-	k_alt = (state & KMOD_ALT) ? 1 : 0;
+-	k_numlock = (state & KMOD_NUM) ? 1 : 0;
+-	return;
++	SM_FbPresent(vga_pages[showofs != 0], SCREEN_WIDTH);
++	vga_shown_at = SM_Micros();
++	vga_dirty = 0;
+ }
+ 
+-unsigned char keydown[2][256];
++void vga_show(void)
++{
++	if (!vga_dirty) return;
++	if (SM_Micros() - vga_shown_at < RETRACE_US) return;
++	present();
++}
+ 
+-void installhandler(unsigned char status)
++// The VGA's next vertical retrace, at its 70 Hz, the page shown then on
++// the screen
++void vga_retrace(void)
+ {
+-	// no op
+-	return;
++	uint64_t now = SM_Micros();
++	uint64_t next = (now / RETRACE_US + 1) * RETRACE_US;
++	SM_Sleep((int)((next - now + 999) / 1000));
++	present();
+ }
+ 
+-void removehandler(void)
++static void drawn(void)
+ {
+-	// no op
+-	return;
++	if (drawofs == showofs) vga_modified();
+ }
+ 
+-#include "include/gr.h"
+ void clrvp (vptype *vp,byte col)
+ {
+-	if (SDL_MUSTLOCK(::screen)) {
+-		if (SDL_LockSurface(::screen) < 0) return;
+-	}
+-
+-	// TODO: optimise by incrementing shape ptr instead
++	uint8_t *page = page_drawn();
+ 	for (int y = 0; y < vp->vpyl; y++) {
+-		for (int x = 0; x < vp->vpxl; x++) {
+-			((char *)::screen->pixels)[(vp->vpy + y) * SCREEN_WIDTH + (vp->vpx + x)] = col;
+-		}
++		memset(&page[(vp->vpy + y) * SCREEN_WIDTH + vp->vpx], col, vp->vpxl);
+ 	}
+-
+-	if (SDL_MUSTLOCK(::screen)) SDL_UnlockSurface(::screen);
++	drawn();
+ 	return;
+ }
+ 
+ void scrollvp (vptype *vp,int xd,int yd)
+ {
+-	// TODO: This function is required to scroll message boxes, but it doesn't
+-	// seem to be needed for in-game scrolling, and seems to slow things down.
+-	printf("todo: scrollvp(%d,%d)\n", xd, yd);
+-
+-	if (SDL_MUSTLOCK(::screen)) {
+-		if (SDL_LockSurface(::screen) < 0) return;
+-	}
+-
++	/* Only the rows and columns that stay inside the viewport move;
++	   the ones uncovered are redrawn by the caller */
+ 	int ydir, ystart, yend;
++	if (abs(xd) >= vp->vpxl || abs(yd) >= vp->vpyl) {
++		drawn();
++		return;
++	}
+ 	if (yd < 0) {
+ 		ydir = 1;
+ 		ystart = vp->vpy;
+-		yend = ystart + vp->vpyl;
++		yend = vp->vpy + vp->vpyl + yd;
+ 	} else {
+ 		ydir = -1;
+-		yend = vp->vpy - 1;
+-		ystart = yend + vp->vpyl;
++		ystart = vp->vpy + vp->vpyl - 1;
++		yend = vp->vpy + yd - 1;
+ 	}
+ 	int xsrc, xdest, xlen;
+ 	if (xd < 0) {
+@@ -298,43 +426,31 @@ void scrollvp (vptype *vp,int xd,int yd)
+ 		xdest = vp->vpx + xd;
+ 		xlen = vp->vpxl - xd;
+ 	}
+-	uint8_t *s = (uint8_t *)::screen->pixels;
++	uint8_t *s = page_drawn();
+ 	for (int y = ystart; (yd < 0) ? (y < yend) : (y > yend); y += ydir) {
+-		memcpy(
++		memmove(
+ 			&s[y * SCREEN_WIDTH + xdest],
+ 			&s[(y - yd) * SCREEN_WIDTH + xsrc],
+ 			xlen
+ 		);
+ 	}
+ 
+-	if (SDL_MUSTLOCK(::screen)) SDL_UnlockSurface(::screen);
+-
+-	if (drawofs == showofs) SDL_Flip(::screen);
++	drawn();
+ 	return;
+ }
+ 
+ void scroll (vptype *vp,int x0,int y0,int x1,int y1,int xd,int yd)
+ {
+-	// TODO
+-	printf("todo: scroll\n");
+ 	return;
+ }
+ 
+ void plot_vga (int x, int y, byte color)
+ {
+-	if (SDL_MUSTLOCK(::screen)) {
+-		if (SDL_LockSurface(::screen) < 0) return;
+-	}
+-
+-	((char *)::screen->pixels)[y * SCREEN_WIDTH + x] = color;
+-
+-	if (SDL_MUSTLOCK(::screen)) SDL_UnlockSurface(::screen);
+-
+-	if (drawofs == showofs) SDL_Flip(::screen);
++	page_drawn()[y * SCREEN_WIDTH + x] = color;
++	drawn();
+ 	return;
+ }
+ 
+-#include <fcntl.h>
+ void ldrawsh_vga (vptype *vp, int draw_x, int draw_y, int sh_xlb, int sh_yl,
+ 	char far *shape, int cmtable)
+ {
+@@ -357,392 +473,40 @@ void ldrawsh_vga (vptype *vp, int draw_x, int draw_y, int sh_xlb, int sh_yl,
+ 	draw_x += vp->vpx;
+ 	draw_y += vp->vpy;
+ 	if ((draw_x+startx < 0) || (draw_y+y < 0)) {
+-		printf("Tried to draw at negative screen coordinates! (%d,%d)\n", draw_x, draw_y);
+ 		return;
+ 	}
+ 
+-	if (SDL_MUSTLOCK(::screen)) {
+-		if (SDL_LockSurface(::screen) < 0) return;
+-	}
+-
+-	// TODO: optimise by incrementing shape ptr instead
++	const unsigned int *cm = cmtab[cmtable];
++	uint8_t *page = page_drawn();
+ 	for (; y < sh_yl; y++) {
++		const uint8_t *from = (const uint8_t *)shape + y * sh_xlb;
++		uint8_t *to = &page[(draw_y + y) * SCREEN_WIDTH + draw_x];
+ 		for (int x = startx; x < actual_width; x++) {
+-			uint8_t pixel = shape[y * sh_xlb + x];
+-			pixel = cmtab[cmtable][pixel];
++			unsigned int pixel = cm[from[x]];
+ 			if (pixel == 255) continue; // transparent
+-			((char *)::screen->pixels)[(draw_y + y) * SCREEN_WIDTH + (draw_x + x)] = pixel;
++			to[x] = pixel;
+ 		}
+ 	}
+ 
+-	if (SDL_MUSTLOCK(::screen)) SDL_UnlockSurface(::screen);
+-
+-	if (drawofs == showofs) SDL_Flip(::screen);
++	drawn();
+ 	return;
+ }
+ 
++// The page shown copied into the page drawn (GRL's, through the VGA's
++// latches), as page flipping begins
+ void lcopypage(void)
+ {
+-	SDL_Flip(::screen);
++	if (drawofs != showofs)
++		memcpy(page_drawn(), vga_pages[showofs != 0], PAGE_LEN);
+ 	return;
+ }
+ 
++// TheDraw's crunched text screens, for DOS's text mode: not shown
+ void uncrunch (char *sourceptr, char *destptr, int length)
+ {
+-	// TODO
+-	if (destptr == (char *)0xb8000000) {
+-		printf("decrunch to text screen\n");
+-	} else {
+-		memset(destptr, 0, length);
+-	}
+ 	return;
+ }
+ 
+ void WorxBugInt8(void)
+ {
+ }
+-
+-// Clipping function to prevent integer wraparound after amplification
+-#define SAMPLE_SIZE 2
+-#define SAMP_BITS (SAMPLE_SIZE << 3)
+-#define SAMP_MAX ((1 << (SAMP_BITS-1)) - 1)
+-#define SAMP_MIN -((1 << (SAMP_BITS-1)))
+-#define CLIP(v) (((v) > SAMP_MAX) ? SAMP_MAX : (((v) < SAMP_MIN) ? SAMP_MIN : (v)))
+-
+-class SampleHandler: public MixerChannel {
+-	public:
+-		uint8_t *buf;
+-
+-		virtual void AddSamples_m32(Bitu samples, Bit32s *buffer)
+-		{
+-			// Convert samples from mono s32 to s16
+-			int16_t *out = (int16_t *)this->buf;
+-			for (int i = 0; i < samples; i++) {
+-				*out++ = CLIP(buffer[i]);
+-				*out++ = CLIP(buffer[i]);
+-			}
+-			return;
+-		}
+-
+-		virtual void AddSamples_s32(Bitu samples, Bit32s *buffer)
+-		{
+-			// Convert samples from stereo s32 to s16
+-			int16_t *out = (int16_t *)this->buf;
+-			for (int i = 0; i < samples * 2; i++) {
+-				*out++ = CLIP(buffer[i]);
+-			}
+-			return;
+-		}
+-};
+-
+-extern "C" {
+-
+-struct oplinfo {
+-	SampleHandler *sh;
+-	DBOPL::Handler *chip;
+-	uint8_t *cur_song;     // pointer to start of song file
+-	int song_pos;          // current file pointer in cur_song
+-	int song_len;          // length of song in bytes
+-	int delay_remaining;   // delay until next music event in number of audio buffers
+-	SDL_mutex *mutex;
+-	int chipIndex;
+-} opl;
+-
+-struct sounddata {
+-	uint8_t *data;
+-	int len;
+-	int samplerate;
+-	int vol;
+-	int pos;
+-} sound;
+-
+-/// Mix two PCM samples and return the new combined sample
+-inline long pcm_mix_s16(long a, long b)
+-{
+-	a += 32768;
+-	b += 32768;
+-	unsigned long m;
+-	if ((a < 32768) && (b < 32768)) {
+-		m = (long long)a * b / 32768LL;
+-	} else {
+-		m = 2 * ((long long)a + b) - ((long long)a * b) / 32768LL - 65536;
+-	}
+-	if (m == 65536) m = 65535;
+-	return -32768 + m;
+-}
+-
+-#define min(a, b) (((a) < (b)) ? (a) : (b))
+-int16_t sound_buffer[4096];//2048];
+-void fillAudioBuffer(void *udata, Uint8 *stream, int len)
+-{
+-	int bufvalid_bytes = min(len, sizeof(sound_buffer));
+-	int bufvalid_samples = bufvalid_bytes / sizeof(int16_t) / 2;
+-
+-	// Mix in the music
+-	SDL_mutexP(::opl.mutex);
+-	if (::opl.cur_song) {
+-		::opl.sh->buf = (uint8_t *)sound_buffer;
+-		int opl_samples = bufvalid_samples;
+-		do {
+-#ifdef USE_MUSIC
+-			while (::opl.delay_remaining == 0) {
+-				// No more delay, process song data until next delay
+-				uint8_t reg = ::opl.cur_song[::opl.song_pos];
+-				uint16_t nextDelay = 0;
+-				switch (reg) {
+-					case 0x00:
+-						nextDelay = ::opl.cur_song[::opl.song_pos + 1];
+-						::opl.song_pos += 2;
+-						break;
+-					case 0x01:
+-						nextDelay = ::opl.cur_song[::opl.song_pos + 1] | (::opl.cur_song[::opl.song_pos + 2] << 8);
+-						::opl.song_pos += 3;
+-						break;
+-					case 0x02:
+-						::opl.chipIndex = 0;
+-						::opl.song_pos++;
+-						break;
+-					case 0x03:
+-						::opl.chipIndex = 0x100;
+-						::opl.song_pos++;
+-						break;
+-					case 0x04:
+-						::opl.song_pos++;
+-						reg = ::opl.cur_song[::opl.song_pos];
+-						// fall through
+-					default:
+-						::opl.chip->WriteReg(::opl.chipIndex + reg, ::opl.cur_song[::opl.song_pos + 1]);
+-						::opl.song_pos += 2;
+-						break;
+-				}
+-				::opl.delay_remaining = nextDelay * (48000/512) / 1000;
+-				if (::opl.song_pos >= ::opl.song_len) ::opl.song_pos = 0; // loop
+-			}
+-#endif
+-			::opl.chip->Generate(::opl.sh, min(512, bufvalid_samples));
+-			opl_samples -= 512;
+-			::opl.sh->buf += 512 * sizeof(int16_t) * 2;
+-			::opl.delay_remaining--;
+-		} while (opl_samples >= 512);
+-	} else {
+-		// No music
+-		memset(sound_buffer, 0, bufvalid_bytes);
+-	}
+-	SDL_mutexV(::opl.mutex);
+-
+-	// Play the next bit of the sound effect if needed
+-	if (::sound.len > 0) {
+-		// Take U8 sound at any rate, convert to S16 48kHz and mix with music
+-		double ratio = sound.samplerate / 48000.0;
+-		for (int i = 0; i < bufvalid_samples; i++) {
+-			int j = ::sound.pos + (int)(i * ratio);
+-			if (j >= ::sound.len) break;
+-			int16_t b = CLIP((::sound.data[j] - 127) * (254/2));
+-			sound_buffer[i*2] = pcm_mix_s16(sound_buffer[i*2], b);
+-			sound_buffer[i*2+1] = pcm_mix_s16(sound_buffer[i*2+1], b);
+-		}
+-		::sound.pos += bufvalid_samples * ratio; // TODO: might drop a sample or two...
+-		if (::sound.pos >= ::sound.len) ::sound.len = 0; // end of sound
+-	}
+-	SDL_MixAudio(stream, (Uint8 *)sound_buffer, bufvalid_bytes, SDL_MIX_MAXVOLUME);
+-
+-	return;
+-}
+-
+-// Cache a loaded music file so we don't have to reconvert it on each song change
+-typedef struct {
+-	char name[13];
+-	uint8_t *data;
+-} music_file;
+-
+-std::vector<music_file> music_data;
+-
+-void StartWorx(void)
+-{
+-	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+-	::screen = SDL_SetVideoMode(SCREEN_WIDTH, SCREEN_HEIGHT, 8, SDL_HWPALETTE | SDL_DOUBLEBUF);
+-
+-	::opl.cur_song = NULL;
+-	::sound.len = 0;
+-
+-	::opl.mutex = SDL_CreateMutex();
+-
+-	SDL_AudioSpec wanted;
+-	wanted.freq = 48000;
+-	wanted.format = AUDIO_S16;
+-	wanted.channels = 2;
+-	wanted.samples = 2048;
+-	wanted.callback = fillAudioBuffer;
+-	wanted.userdata = NULL;
+-	if (SDL_OpenAudio(&wanted, NULL) < 0) {
+-		printf("Couldn't open sound device in given audio format - no sound!\n");
+-		//::vocflag = 0;
+-		//::musicflag = 0;
+-	}
+-
+-	::opl.sh = new SampleHandler();
+-	::opl.chip = new DBOPL::Handler();
+-	::opl.chip->Init(48000);
+-	SDL_PauseAudio(0);
+-
+-	return;
+-}
+-
+-void CloseWorx(void)
+-{
+-	SDL_DestroyMutex(::opl.mutex);
+-
+-	// Release any CMF files that were loaded
+-	for (std::vector<music_file>::iterator i = ::music_data.begin(); i != ::music_data.end(); i++) {
+-		delete[] i->data;
+-	}
+-	SDL_Quit();
+-
+-	delete ::opl.chip;
+-	delete ::opl.sh;
+-}
+-
+-int AdlibDetect(void)
+-{
+-	return 1;
+-}
+-
+-int SetFMVolume(unsigned char left, unsigned char right)
+-{
+-	return 0;
+-}
+-
+-int DSPReset(void)
+-{
+-	return 1; // DSP present
+-}
+-
+-void DSPClose(void)
+-{
+-	SDL_CloseAudio();
+-	return;
+-}
+-
+-int SetMasterVolume(unsigned char left, unsigned char right)
+-{
+-	return 0;
+-}
+-
+-void StopSequence(void)
+-{
+-	SDL_mutexP(::opl.mutex);
+-
+-	::opl.cur_song = NULL;
+-	// Silence the OPL chip
+-	::opl.chip->WriteReg(0xBD, 0x00);
+-	for (int i = 0; i < 9; i++) ::opl.chip->WriteReg(0xB0 + i, 0x00);
+-
+-	SDL_mutexV(::opl.mutex);
+-	return;
+-}
+-
+-char *GetSequence(char *f_name)
+-{
+-#ifdef USE_MUSIC
+-	for (std::vector<music_file>::iterator i = ::music_data.begin(); i != ::music_data.end(); i++) {
+-		// If the file has already been loaded, return the existing data
+-		if (strcmp(f_name, i->name) == 0) return (char *)i->data;
+-	}
+-
+-	// File hasn't been loaded, do that now
+-	gm::ManagerPtr pManager(gm::getManager());
+-	camoto::stream::input_file_sptr psMusic(new camoto::stream::input_file());
+-	try {
+-		psMusic->open(f_name);
+-	} catch (const camoto::stream::open_error& e) {
+-		fprintf(stderr, "Error opening %s\n", f_name);
+-		return NULL;
+-	}
+-	gm::MusicTypePtr pMusicType(pManager->getMusicTypeByCode("cmf-creativelabs"));
+-	if (!pMusicType->isInstance(psMusic)) {
+-		printf("File %s is not in CMF format!\n", f_name);
+-		return NULL;
+-	}
+-	camoto::SuppData suppData;
+-	gm::MusicPtr pMusic(pMusicType->read(psMusic, suppData));
+-	assert(pMusic);
+-
+-	camoto::stream::string_sptr pss(new camoto::stream::string());
+-	gm::MusicTypePtr pMusicOutType(pManager->getMusicTypeByCode("dro-dosbox-v1"));
+-	pMusicOutType->write(pss, suppData, pMusic, gm::MusicType::Default);
+-
+-	music_file cmf;
+-	strcpy(cmf.name, f_name);
+-	std::string imfdata = *pss->str();
+-	int len = imfdata.length();
+-	cmf.data = new uint8_t[len];
+-	memcpy(cmf.data, imfdata.data(), len);
+-	::music_data.push_back(cmf);
+-	printf("Loaded CMF file %s\n", cmf.name);
+-	return (char *)cmf.data;
+-#else
+-	return NULL;
+-#endif
+-}
+-
+-void SetLoopMode(int m)
+-{
+-	// Always called with m=1 to loop music
+-	return;
+-}
+-
+-int VOCPlaying(void)
+-{
+-	return ::sound.len > 0;
+-}
+-
+-#define SND_CROP 2 // cut this many bytes off the start of the sound
+-int PlayVOCBlock(char *voc, int volume)
+-{
+-	uint8_t *vocdata = (uint8_t *)voc;
+-	if (strncmp(voc, "Creative Voice File\x1A", 20) != 0) {
+-		printf("Tried to play non-VOC file\n");
+-		return -1;
+-	}
+-
+-	::sound.data = vocdata + 0x20 + SND_CROP; // TODO: use correct offset (only if nonstandard files are used?)
+-	switch (vocdata[0x1A]) {
+-		case 1: // normal sound
+-			if (vocdata[0x1F] != 0) {
+-				printf("Packed VOC data not implemented, ignoring sound\n");
+-				break;
+-			}
+-			::sound.len = (vocdata[0x1B] | (vocdata[0x1C] << 8) | (vocdata[0x1D] << 16)) - SND_CROP;
+-			::sound.vol = volume;
+-			::sound.pos = 0;
+-			::sound.samplerate = 1000000 / (256 - vocdata[0x1E]);
+-			//printf("Sample rate is %dHz (byte val %u)\n", ::sound.samplerate, vocdata[0x1E]);
+-			break;
+-		default:
+-			printf("VOC sound has unknown block type %d, ignoring\n", vocdata[0x1A]);
+-			break;
+-	}
+-	return 0;
+-}
+-
+-void PlayCMFBlock(char *seq)
+-{
+-	SDL_mutexP(::opl.mutex);
+-
+-	// Init the OPL chip
+-	::opl.chip->WriteReg(0x01, 0x20);
+-	::opl.chip->WriteReg(0xBD, 0x00);
+-	for (int i = 0; i < 9; i++) ::opl.chip->WriteReg(0xB0 + i, 0x00);
+-
+-	uint8_t *s = (uint8_t *)seq;
+-	::opl.cur_song = s + 24; // 24 is to skip DROv1 header
+-	::opl.song_pos = 0;
+-	::opl.song_len = (s[16] | (s[17] << 8) | (s[18] << 16) | (s[19] << 24));
+-	::opl.delay_remaining = 0;
+-	::opl.chipIndex = 0;
+-
+-	SDL_mutexV(::opl.mutex);
+-	return;
+-}
+-
+-} // extern C
+diff --git a/src/port.h b/src/port.h
+index ecf3042..aa80761 100644
+--- a/src/port.h
++++ b/src/port.h
+@@ -15,9 +15,16 @@ unsigned long filelength(int fd);
+ #define O_BINARY  0 // unused on POSIX
+ #endif
+ 
+-#define _creat creat
++// Skink Max: the game's files by their names in any case, read from the
++// player's folder or else the game's, written to the player's (port.cpp)
++int xr_open(const char *name, int flags, ...);
++int xr_creat(const char *name, int mode);
++void port_init(void);
++extern int port_textout;
++
++#define _creat xr_creat
+ #define _close close
+-#define _open open
++#define _open xr_open
+ #define _read read
+ #define _write write
+ 
+@@ -76,8 +83,11 @@ typedef void (*intfunc)(void);
+ void setvect(int interrupt, void (*handler)(void));
+ intfunc getvect(int interrupt);
+ 
+-// SDL stuff
+-#include <SDL.h>
+-extern SDL_Surface *screen;
++// Skink Max: VGA's two 320x200 pages, the one shown on the screen as the
++// game flips to it or waits (port.cpp)
++#include <stdint.h>
++void vga_modified(void);
++void vga_show(void);
++void vga_retrace(void);
+ 
+ #endif // _PORT_H_
+diff --git a/src/x_info.cpp b/src/x_info.cpp
+index 6de65dc..d041738 100644
+--- a/src/x_info.cpp
++++ b/src/x_info.cpp
+@@ -27,7 +27,7 @@ void init_info (void) {
+ 		info [c].flags=flagsdef;
+ 		};
+ 
+-	blockfile=open (tilefile,O_BINARY);
++	blockfile=_open (tilefile,O_BINARY);
+ 	while (read(blockfile,&c,2)>0) {
+ 		read (blockfile,&info[c].sh,2);
+ 		read (blockfile,&temp,2);

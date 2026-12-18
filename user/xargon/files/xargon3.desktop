@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xargon 3: Xargon's Fury
+GenericName=Platform Game
+Comment=Epic MegaGames' Xargon, episode 3
+TryExec=xargon3
+Exec=xargon3
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;xargon;epic megagames;

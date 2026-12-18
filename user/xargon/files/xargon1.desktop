@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xargon 1: Beyond Reality
+GenericName=Platform Game
+Comment=Epic MegaGames' Xargon, episode 1
+TryExec=xargon1
+Exec=xargon1
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;xargon;epic megagames;

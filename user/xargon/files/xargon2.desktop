@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Xargon 2: The Secret Chamber
+GenericName=Platform Game
+Comment=Epic MegaGames' Xargon, episode 2
+TryExec=xargon2
+Exec=xargon2
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;xargon;epic megagames;

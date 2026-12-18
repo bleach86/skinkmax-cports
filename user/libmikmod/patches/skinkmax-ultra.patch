@@ -1,0 +1,1084 @@
+diff -ruN a/configure.ac b/configure.ac
+--- a/configure.ac	2026-12-18 12:01:03.311657399 -0600
++++ b/configure.ac	2026-12-18 12:01:03.320666280 -0600
+@@ -1179,12 +1179,8 @@
+ then
+ 	libmikmod_driverlist="ultra $libmikmod_driverlist"
+ 	AC_DEFINE([DRV_ULTRA], 1, [Define if the Linux Ultra driver is compiled])
+-	if test $libmikmod_dynload = no
+-	then
+-		LIBRARY_LIB="-lgus $LIBRARY_LIB"
+-	else
+-		libmikmod_dynload_used=yes
+-	fi
++	dnl Skink Max: the driver links libgus, which it doesn't load at run time
++	LIBRARY_LIB="-lgus $LIBRARY_LIB"
+ fi
+ 
+ if test $libmikmod_debug = yes
+diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
+--- a/drivers/drv_ultra.c	2026-12-18 11:56:49.139410264 -0600
++++ b/drivers/drv_ultra.c	2026-12-18 11:57:57.397432513 -0600
+@@ -34,6 +34,26 @@
+ 	+ Samples are no longer kept in normal memory.
+ 	+ Removed sample 'unclick' logic... libGUS does unclick internally.
+ 
++	Skink Max: the driver as on DOS, on libgus (DOS's libGUS subset,
++	ported to Skink Max's /dev/gus), in place of the Linux one, whose
++	libGUS (the old ALSA driver's) is long gone:
++	+ The player ticks on the GF1's timer 1, as on DOS; the IRQ thread
++	  only wakes a player thread, which runs MikMod_Update, so that
++	  mikmod's lock is always taken before the card's. The thread is
++	  Init's and Exit's, as the card is.
++	+ The voice limits the right way round: a hardware driver's voices
++	  are its HardVoiceLimit, which was 0.
++	+ The card plays as many voices as the music needs, set again when
++	  that changes: up to 14 play at 44.1 kHz, more at a lower rate. The
++	  "voices" option fixes them for as long as the card is open, and
++	  the "music" option keeps the music to the first ones, for a
++	  program that plays its own sounds on the rest.
++	+ Coming out of a pause, every voice gets its volume, frequency and
++	  panning again, not just the first.
++	+ The space for samples is given in KB, which mikmod multiplies by
++	  1024, so that it fits a module too big for the card's memory into
++	  it; it was given in bytes.
++
+ ==============================================================================*/
+ 
+ #ifdef HAVE_CONFIG_H
+@@ -44,195 +64,38 @@
+ 
+ #ifdef DRV_ULTRA
+ 
+-#ifdef HAVE_UNISTD_H
+-#include <unistd.h>
+-#endif
+-#ifdef HAVE_MEMORY_H
+-#include <memory.h>
+-#endif
+-
+-#ifdef MIKMOD_DYNAMIC
+-#include <dlfcn.h>
+-#endif
+ #include <errno.h>
++#include <pthread.h>
++#include <semaphore.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include <libgus.h>
+-
+-#if !defined(GUS_INSTR_SIMPLE) || !defined(GUS_WAVE_BIDIR)
+-#error libgus version is too old
+-#endif
+-/* just in case */
+-#ifndef LIBGUS_VERSION_MAJOR
+-#define LIBGUS_VERSION_MAJOR 0x0003
+-#endif
+-
+-/* DOS/DJGPP and OS/2 libGUS'es have gus_get_voice_status() */
+-#if defined(__EMX__) || defined(__DJGPP__) || defined(_DOS)
+-#define HAVE_VOICE_STATUS
+-#else
+-#include <time.h>
+-#endif
+-
+-
+-#ifdef MIKMOD_DYNAMIC
+-/* runtime link with libgus */
+-static int (*_libgus_cards) (void);
+-
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-static int (*_libgus_close) (int);
+-static int (*_libgus_do_flush) (void);
+-static void (*_libgus_do_tempo) (unsigned int);
+-static void (*_libgus_do_voice_frequency) (unsigned char, unsigned int);
+-static void (*_libgus_do_voice_pan) (unsigned char, unsigned short);
+-static void (*_libgus_do_voice_start) (unsigned char, unsigned int,
+-					unsigned int, unsigned short,
+-					unsigned short);
+-static void (*_libgus_do_voice_start_position) (unsigned char, unsigned int,
+-						unsigned int, unsigned short,
+-						unsigned short, unsigned int);
+-static void (*_libgus_do_voice_stop) (unsigned char, unsigned char);
+-static void (*_libgus_do_voice_volume) (unsigned char, unsigned short);
+-static void (*_libgus_do_wait) (unsigned int);
+-static int (*_libgus_get_handle) (void);
+-static int (*_libgus_info) (gus_info_t *, int);
+-static int (*_libgus_memory_alloc) (gus_instrument_t *);
+-static int (*_libgus_memory_free) (gus_instrument_t *);
+-static int (*_libgus_memory_free_size) (void);
+-static int (*_libgus_memory_pack) (void);
+-static int (*_libgus_open) (int, size_t, int);
+-static int (*_libgus_queue_flush) (void);
+-static int (*_libgus_queue_read_set_size) (int);
+-static int (*_libgus_queue_write_set_size) (int);
+-static int (*_libgus_reset) (int, unsigned int);
+-static int (*_libgus_select) (int);
+-static int (*_libgus_timer_start) (void);
+-static int (*_libgus_timer_stop) (void);
+-static int (*_libgus_timer_tempo) (int);
+-#else
+-static int (*_libgus_close) (void*);
+-static int (*_libgus_do_flush) (void*);
+-static void (*_libgus_do_tempo) (void*, unsigned int);
+-static void (*_libgus_do_voice_frequency) (void*, unsigned char, unsigned int);
+-static void (*_libgus_do_voice_pan) (void*, unsigned char,unsigned short);
+-static void (*_libgus_do_voice_start) (void*, unsigned char, unsigned int,
+-					unsigned int, unsigned short,
+-					unsigned short);
+-static void (*_libgus_do_voice_start_position) (void*, unsigned char, unsigned int,
+-						unsigned int,unsigned short,
+-						unsigned short, unsigned int);
+-static void (*_libgus_do_voice_stop) (void*, unsigned char, unsigned char);
+-static void (*_libgus_do_voice_volume) (void*, unsigned char, unsigned short);
+-static void (*_libgus_do_wait) (void*, unsigned int);
+-static int (*_libgus_get_file_descriptor) (void*);
+-static int (*_libgus_info) (void*, gus_info_t*, int);
+-static int (*_libgus_memory_alloc) (void*, gus_instrument_t*);
+-static int (*_libgus_memory_free) (void*, gus_instrument_t*);
+-static int (*_libgus_memory_free_size) (void*);
+-static int (*_libgus_memory_pack) (void*);
+-static int (*_libgus_open) (void**, int, int, size_t, int);
+-static int (*_libgus_queue_flush) (void*);
+-static int (*_libgus_queue_read_set_size) (void*, int);
+-static int (*_libgus_queue_write_set_size) (void*, int);
+-static int (*_libgus_reset) (void*, int, unsigned int);
+-static int (*_libgus_timer_start)(void*);
+-static int (*_libgus_timer_stop) (void*);
+-static int (*_libgus_timer_tempo) (void*, int);
+-#endif
+-#ifndef RTLD_GLOBAL
+-#define RTLD_GLOBAL (0)
+-#endif
+-static void *libgus = NULL;
+-
+-#else
+-/* compile-time link with libgus */
+-#define _libgus_cards				gus_cards
+-#define _libgus_close				gus_close
+-#define _libgus_do_flush			gus_do_flush
+-#define _libgus_do_tempo			gus_do_tempo
+-#define _libgus_do_voice_frequency		gus_do_voice_frequency
+-#define _libgus_do_voice_pan			gus_do_voice_pan
+-#define _libgus_do_voice_start			gus_do_voice_start
+-#define _libgus_do_voice_start_position		gus_do_voice_start_position
+-#define _libgus_do_voice_stop			gus_do_voice_stop
+-#define _libgus_do_voice_volume			gus_do_voice_volume
+-#define _libgus_do_wait				gus_do_wait
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-#define _libgus_get_handle			gus_get_handle
+-#else
+-#define _libgus_get_file_descriptor		gus_get_file_descriptor
+-#endif
+-#define _libgus_info				gus_info
+-#define _libgus_memory_alloc			gus_memory_alloc
+-#define _libgus_memory_free			gus_memory_free
+-#define _libgus_memory_free_size		gus_memory_free_size
+-#define _libgus_memory_pack			gus_memory_pack
+-#define _libgus_open				gus_open
+-#define _libgus_queue_flush			gus_queue_flush
+-#define _libgus_queue_read_set_size		gus_queue_read_set_size
+-#define _libgus_queue_write_set_size		gus_queue_write_set_size
+-#define _libgus_reset				gus_reset
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-#define _libgus_select				gus_select
+-#endif
+-#define _libgus_timer_start			gus_timer_start
+-#define _libgus_timer_stop			gus_timer_stop
+-#define _libgus_timer_tempo			gus_timer_tempo
+-#endif
++#include <dosgus.h>
+ 
+-#define libgus_cards				_libgus_cards	/* same between v3 and v4 */
+-#define libgus_open				_libgus_open	/* different between v3 and v4: must use #ifdef */
+-#define libgus_close				_libgus_close	/* different between v3 and v4: must use #ifdef */
+-/* the following can be handled easily by macros: v4 only adds them the handle as the first param */
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-#define libgus_get_handle			_libgus_get_handle /* only in v3 */
+-#define libgus_do_flush				_libgus_do_flush
+-#define libgus_do_tempo				_libgus_do_tempo
+-#define libgus_do_voice_frequency		_libgus_do_voice_frequency
+-#define libgus_do_voice_pan			_libgus_do_voice_pan
+-#define libgus_do_voice_start			_libgus_do_voice_start
+-#define libgus_do_voice_start_position		_libgus_do_voice_start_position
+-#define libgus_do_voice_stop			_libgus_do_voice_stop
+-#define libgus_do_voice_volume			_libgus_do_voice_volume
+-#define libgus_do_wait				_libgus_do_wait
+-#define libgus_info				_libgus_info
+-#define libgus_memory_alloc			_libgus_memory_alloc
+-#define libgus_memory_free			_libgus_memory_free
+-#define libgus_memory_free_size			_libgus_memory_free_size
+-#define libgus_memory_pack			_libgus_memory_pack
+-#define libgus_queue_flush			_libgus_queue_flush
+-#define libgus_queue_read_set_size		_libgus_queue_read_set_size
+-#define libgus_queue_write_set_size		_libgus_queue_write_set_size
+-#define libgus_reset				_libgus_reset
+-#define libgus_select				_libgus_select
+-#define libgus_timer_start			_libgus_timer_start
+-#define libgus_timer_stop			_libgus_timer_stop
+-#define libgus_timer_tempo			_libgus_timer_tempo
+-#else
+-#define libgus_get_file_descriptor		_libgus_get_file_descriptor /* only in v4 */
+-#define libgus_do_flush()			_libgus_do_flush(ultra_h)
+-#define libgus_do_tempo(t)			_libgus_do_tempo(ultra_h,t)
+-#define libgus_do_voice_frequency(a,b)		_libgus_do_voice_frequency(ultra_h,a,b)
+-#define libgus_do_voice_pan(a,b)		_libgus_do_voice_pan(ultra_h,a,b)
+-#define libgus_do_voice_start(a,b,c,d,e)	_libgus_do_voice_start(ultra_h,a,b,c,d,e)
+-#define libgus_do_voice_start_position(a,b,c,d,e,f) _libgus_do_voice_start_position(ultra_h,a,b,c,d,e,f)
+-#define libgus_do_voice_stop(a,b)		_libgus_do_voice_stop(ultra_h,a,b)
+-#define libgus_do_voice_volume(a,b)		_libgus_do_voice_volume(ultra_h,a,b)
+-#define libgus_do_wait(a)			_libgus_do_wait(ultra_h,a)
+-#define libgus_info(a,b)			_libgus_info(ultra_h,a,b)
+-#define libgus_memory_alloc(a)			_libgus_memory_alloc(ultra_h,a)
+-#define libgus_memory_free(a)			_libgus_memory_free(ultra_h,a)
+-#define libgus_memory_free_size()		_libgus_memory_free_size(ultra_h)
+-#define libgus_memory_pack()			_libgus_memory_pack(ultra_h)
+-#define libgus_queue_flush()			_libgus_queue_flush(ultra_h)
+-#define libgus_queue_read_set_size(a)		_libgus_queue_read_set_size(ultra_h,a)
+-#define libgus_queue_write_set_size(a)		_libgus_queue_write_set_size(ultra_h,a)
+-#define libgus_reset(a,b)			_libgus_reset(ultra_h,a,b)
+-#define libgus_timer_start()			_libgus_timer_start(ultra_h)
+-#define libgus_timer_stop()			_libgus_timer_stop(ultra_h)
+-#define libgus_timer_tempo(a)			_libgus_timer_tempo(ultra_h,a)
+-#endif
++/* libgus, under the card's lock */
++static int __ultra_r;
++#define LOCKED(call) (__gus_lock(), __ultra_r = (call), __gus_unlock(), __ultra_r)
++#define LOCKED_VOID(call) do { __gus_lock(); call; __gus_unlock(); } while (0)
++
++#define libgus_cards()				LOCKED(gus_cards())
++#define libgus_open(a,b,c)			gus_open(a,b,c)
++#define libgus_close(a)				gus_close(a)
++#define libgus_select(a)			LOCKED(gus_select(a))
++#define libgus_do_flush()			LOCKED(gus_do_flush())
++#define libgus_do_tempo(a)			LOCKED_VOID(gus_do_tempo(a))
++#define libgus_do_voice_frequency(a,b)		LOCKED_VOID(gus_do_voice_frequency(a,b))
++#define libgus_do_voice_pan(a,b)		LOCKED_VOID(gus_do_voice_pan(a,b))
++#define libgus_do_voice_start(a,b,c,d,e)	LOCKED_VOID(gus_do_voice_start(a,b,c,d,e))
++#define libgus_do_voice_start_position(a,b,c,d,e,f) LOCKED_VOID(gus_do_voice_start_position(a,b,c,d,e,f))
++#define libgus_do_voice_stop(a,b)		LOCKED_VOID(gus_do_voice_stop(a,b))
++#define libgus_do_voice_volume(a,b)		LOCKED_VOID(gus_do_voice_volume(a,b))
++#define libgus_info(a,b)			LOCKED(gus_info(a,b))
++#define libgus_memory_alloc(a)			LOCKED(gus_memory_alloc(a))
++#define libgus_memory_free(a)			LOCKED(gus_memory_free(a))
++#define libgus_memory_free_size()		LOCKED(gus_memory_free_size())
++#define libgus_memory_pack()			LOCKED(gus_memory_pack())
++#define libgus_reset(a,b)			LOCKED(gus_reset(a,b))
++#define libgus_get_voice_status(a)		LOCKED(gus_get_voice_status(a))
+ 
+ #define GUS_SAMPLES			256	/* Max. GUS samples loadable */
+ #define GUS_CHANNELS			32	/* Max. GUS channels available */
+@@ -257,11 +120,7 @@
+ 	int vol;
+ 	int decvol;
+ 	int pan;
+-
+ 	int changes;
+-#ifndef HAVE_VOICE_STATUS
+-	time_t started;
+-#endif
+ } GUS_VOICE;
+ 
+ /* Global declarations follow */
+@@ -270,169 +129,58 @@
+ static GUS_VOICE voices[GUS_CHANNELS];	/* channel status */
+ 
+ static int ultra_dev = 0;	/* GUS index, if more than one card */
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+ static int ultra_card = -1;	/* returned by gus_open(ultra_dev,,) - must be same as ultra_dev */
+-#else
+-static void* ultra_h = NULL;	/* GUS handle */
+-#endif
+-static int ultra_fd = -1;	/* GUS file descriptor */
+-
+-
+-#ifdef MIKMOD_DYNAMIC
+-static int Ultra_Link(void)
+-{
+-	if (libgus)
+-		return 0;
+ 
+-	/* load libgus.so */
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-	libgus = dlopen("libgus.so.3", RTLD_LAZY | RTLD_GLOBAL);
+-#else
+-	libgus = dlopen("libgus.so.4", RTLD_LAZY | RTLD_GLOBAL);
+-#endif
+-	if (!libgus) /* then this won't succeed either, but whatever.. */
+-		libgus = dlopen("libgus.so", RTLD_LAZY | RTLD_GLOBAL);
+-	if (!libgus)
+-		return 1;
++/* The card's voices: 0, as many as the music needs; or fixed, from the
++   "voices" option */
++static int ultra_voices = 0;
++/* The card's voices now */
++static int ultra_card_voices = 0;
++
++/* The player: a thread that timer 1's IRQ wakes, from Init to Exit. It
++   frees its own state when it ends, which can be after Exit (waiting
++   for mikmod's lock, which Exit holds) and after the next Init */
++struct ultra_player {
++	sem_t tick;
++	volatile int quit;
++};
+ 
+-	/* resolve function references */
+-#define IMPORT_SYMBOL(x,ret,params) \
+-	if (!(_lib##x = (ret (*)params) dlsym(libgus, #x))) return 1
+-
+-	IMPORT_SYMBOL(gus_cards, int, (void));
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-	IMPORT_SYMBOL(gus_close, int, (int));
+-	IMPORT_SYMBOL(gus_do_flush, int, (void));
+-	IMPORT_SYMBOL(gus_do_tempo, void, (unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_frequency, void, (unsigned char, unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_pan, void, (unsigned char, unsigned short));
+-	IMPORT_SYMBOL(gus_do_voice_start, void, (unsigned char, unsigned int, unsigned int, unsigned short, unsigned short));
+-	IMPORT_SYMBOL(gus_do_voice_start_position, void, (unsigned char, unsigned int, unsigned int, unsigned short, unsigned short, unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_stop, void, (unsigned char, unsigned char));
+-	IMPORT_SYMBOL(gus_do_voice_volume, void, (unsigned char, unsigned short));
+-	IMPORT_SYMBOL(gus_do_wait, void, (unsigned int));
+-	IMPORT_SYMBOL(gus_get_handle, int, (void));
+-	IMPORT_SYMBOL(gus_info, int, (gus_info_t *, int));
+-	IMPORT_SYMBOL(gus_memory_alloc, int, (gus_instrument_t *));
+-	IMPORT_SYMBOL(gus_memory_free, int, (gus_instrument_t *));
+-	IMPORT_SYMBOL(gus_memory_free_size, int, (void));
+-	IMPORT_SYMBOL(gus_memory_pack, int, (void));
+-	IMPORT_SYMBOL(gus_open, int, (int, size_t, int));
+-	IMPORT_SYMBOL(gus_queue_flush, int, (void));
+-	IMPORT_SYMBOL(gus_queue_read_set_size, int, (int));
+-	IMPORT_SYMBOL(gus_queue_write_set_size, int, (int));
+-	IMPORT_SYMBOL(gus_reset, int, (int, unsigned int));
+-	IMPORT_SYMBOL(gus_select, int, (int));
+-	IMPORT_SYMBOL(gus_timer_start, int, (void));
+-	IMPORT_SYMBOL(gus_timer_stop, int, (void));
+-	IMPORT_SYMBOL(gus_timer_tempo, int, (int));
+-#else
+-	IMPORT_SYMBOL(gus_close, int, (void*));
+-	IMPORT_SYMBOL(gus_do_flush, int, (void*));
+-	IMPORT_SYMBOL(gus_do_tempo, void, (void*, unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_frequency, void, (void*, unsigned char, unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_pan, void, (void*, unsigned char, unsigned short));
+-	IMPORT_SYMBOL(gus_do_voice_start, void, (void*, unsigned char, unsigned int, unsigned int, unsigned short, unsigned short));
+-	IMPORT_SYMBOL(gus_do_voice_start_position, void, (void*, unsigned char, unsigned int, unsigned int, unsigned short, unsigned short, unsigned int));
+-	IMPORT_SYMBOL(gus_do_voice_stop, void, (void*, unsigned char, unsigned char));
+-	IMPORT_SYMBOL(gus_do_voice_volume, void, (void*, unsigned char, unsigned short));
+-	IMPORT_SYMBOL(gus_do_wait, void, (void*, unsigned int));
+-	IMPORT_SYMBOL(gus_get_file_descriptor, int, (void*));
+-	IMPORT_SYMBOL(gus_info, int, (void*, gus_info_t *, int));
+-	IMPORT_SYMBOL(gus_memory_alloc, int, (void*, gus_instrument_t *));
+-	IMPORT_SYMBOL(gus_memory_free, int, (void*, gus_instrument_t *));
+-	IMPORT_SYMBOL(gus_memory_free_size, int, (void*));
+-	IMPORT_SYMBOL(gus_memory_pack, int, (void*));
+-	IMPORT_SYMBOL(gus_open, int, (void**, int, int, size_t, int));
+-	IMPORT_SYMBOL(gus_queue_flush, int, (void*));
+-	IMPORT_SYMBOL(gus_queue_read_set_size, int, (void*, int));
+-	IMPORT_SYMBOL(gus_queue_write_set_size, int, (void*, int));
+-	IMPORT_SYMBOL(gus_reset, int, (void*, int, unsigned int));
+-	IMPORT_SYMBOL(gus_timer_start, int, (void*));
+-	IMPORT_SYMBOL(gus_timer_stop, int, (void*));
+-	IMPORT_SYMBOL(gus_timer_tempo, int, (void*, int));
+-#endif
+-#undef IMPORT_SYMBOL
++static struct ultra_player *ultra_player;
+ 
+-	return 0;
+-}
+-
+-static void Ultra_Unlink(void)
++/* The music's voices */
++static int ultra_numchn(void)
+ {
+-	_libgus_cards = NULL;
+-	_libgus_close = NULL;
+-	_libgus_do_flush = NULL;
+-	_libgus_do_tempo = NULL;
+-	_libgus_do_voice_frequency = NULL;
+-	_libgus_do_voice_pan = NULL;
+-	_libgus_do_voice_start = NULL;
+-	_libgus_do_voice_start_position = NULL;
+-	_libgus_do_voice_stop = NULL;
+-	_libgus_do_voice_volume = NULL;
+-	_libgus_do_wait = NULL;
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-	_libgus_get_handle = NULL;
+-#else
+-	_libgus_get_file_descriptor = NULL;
+-#endif
+-	_libgus_info = NULL;
+-	_libgus_memory_alloc = NULL;
+-	_libgus_memory_free = NULL;
+-	_libgus_memory_free_size = NULL;
+-	_libgus_memory_pack = NULL;
+-	_libgus_open = NULL;
+-	_libgus_queue_flush = NULL;
+-	_libgus_queue_read_set_size = NULL;
+-	_libgus_queue_write_set_size = NULL;
+-	_libgus_reset = NULL;
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-	_libgus_select = NULL;
+-#endif
+-	_libgus_timer_start = NULL;
+-	_libgus_timer_stop = NULL;
+-	_libgus_timer_tempo = NULL;
+-
+-	if (libgus) {
+-		dlclose(libgus);
+-		libgus = NULL;
+-	}
++	return md_numchn < GUS_CHANNELS ? md_numchn : GUS_CHANNELS;
+ }
+-#endif
+ 
+ static void Ultra_CommandLine(const CHAR *cmdline)
+ {
+-	CHAR *ptr = MD_GetAtom("card", cmdline, 0);
+-
+-	if (ptr) {
+-		int buf = atoi(ptr);
++	CHAR *ptr;
++	int n;
+ 
+-		if (buf >= 0 && buf <= 8)
+-			ultra_dev = buf;
++	if ((ptr = MD_GetAtom("card", cmdline, 0)) != NULL) {
++		ultra_dev = atoi(ptr);
+ 		MikMod_free(ptr);
+ 	}
+-#if defined(__DJGPP__) || defined(_DOS)
+-	ptr = MD_GetAtom("dma", cmdline, 0);
+-	if (ptr) {
+-		gus_dma_usage (atoi(ptr));
++	ultra_voices = 0;
++	if ((ptr = MD_GetAtom("voices", cmdline, 0)) != NULL) {
++		n = atoi(ptr);
++		ultra_voices = (n >= 14 && n <= GUS_CHANNELS) ? n : 0;
++		MikMod_free(ptr);
++	}
++	drv_ultra.HardVoiceLimit = GUS_CHANNELS;
++	if ((ptr = MD_GetAtom("music", cmdline, 0)) != NULL) {
++		n = atoi(ptr);
++		if (n >= 1 && n <= GUS_CHANNELS)
++			drv_ultra.HardVoiceLimit = n;
+ 		MikMod_free(ptr);
+ 	}
+-#endif
+ }
+ 
+ /* Checks for the presence of GUS cards */
+ static BOOL Ultra_IsThere(void)
+ {
+-	BOOL retval;
+-
+-#ifdef MIKMOD_DYNAMIC
+-	if (Ultra_Link())
+-		return 0;
+-#endif
+-	retval = libgus_cards()? 1 : 0;
+-#ifdef MIKMOD_DYNAMIC
+-	Ultra_Unlink();
+-#endif
+-	return retval;
++	return libgus_cards()? 1 : 0;
+ }
+ 
+ /* Load a new sample directly into GUS DRAM and return a handle */
+@@ -446,8 +194,9 @@
+ 	unsigned char *buffer;
+ 	unsigned int length, loopstart, loopend;
+ 
++	(void)type;
+ 	if (s->length > MAX_SAMPLE_SIZE) {
+-		_mm_errno = MMERR_NOT_A_STREAM;/* better error? */
++		MikMod_errno = MMERR_NOT_A_STREAM;/* better error? */
+ 		return -1;
+ 	}
+ 
+@@ -457,7 +206,7 @@
+ 			break;
+ 
+ 	if (handle == GUS_SAMPLES) {
+-		_mm_errno = MMERR_OUT_OF_HANDLES;
++		MikMod_errno = MMERR_OUT_OF_HANDLES;
+ 		return -1;
+ 	}
+ 
+@@ -482,7 +231,7 @@
+ 
+ 	/* Load sample into normal memory */
+ 	if (!(buffer = (unsigned char *) MikMod_malloc(length))) {
+-		_mm_errno = MMERR_SAMPLE_TOO_BIG;
++		MikMod_errno = MMERR_SAMPLE_TOO_BIG;
+ 		return -1;
+ 	}
+ 
+@@ -517,7 +266,8 @@
+ 	/* Download the sample to GUS RAM */
+ 	if (libgus_memory_alloc(&instrument)) {
+ 		MikMod_free(buffer);
+-		_mm_errno = MMERR_SAMPLE_TOO_BIG;
++		samples[handle] = NULL;
++		MikMod_errno = MMERR_SAMPLE_TOO_BIG;
+ 		return -1;
+ 	}
+ 
+@@ -540,16 +290,20 @@
+ 	samples[handle] = NULL;
+ }
+ 
+-/* Reports available sample space */
++/* Reports available sample space, in KB, as mikmod takes it: a module
++   bigger is made to fit, its 16-bit samples made 8-bit and then its
++   fastest halved, as a DOS player fitted one into a card's memory */
+ static ULONG Ultra_SampleSpace(int type)
+ {
++	(void)type;
+ 	libgus_memory_pack();
+-	return (libgus_memory_free_size());
++	return (libgus_memory_free_size() / 1024);
+ }
+ 
+ /* Reports the size of a sample */
+ static ULONG Ultra_SampleLength(int type, SAMPLE *s)
+ {
++	(void)type;
+ 	if (!s)
+ 		return 0;
+ 
+@@ -559,139 +313,159 @@
+ 		return ( s->length       + 15) & ~15;
+ }
+ 
+-/* Initializes the driver */
+-static int Ultra_Init_internal(void)
++/* The player thread: a tick each time timer 1's IRQ wakes it */
++static void *Ultra_Thread(void *arg)
++{
++	struct ultra_player *player = arg;
++
++	for (;;) {
++		while (sem_wait(&player->tick) != 0)
++			;
++		if (player->quit)
++			break;
++		MikMod_Update();
++	}
++	sem_destroy(&player->tick);
++	MikMod_free(player);
++	return NULL;
++}
++
++/* From the IRQ thread, with the card's lock held */
++static void Ultra_Callback(void)
++{
++	sem_post(&ultra_player->tick);
++}
++
++/* Sets the card's voices, and the mixing rate that comes with them */
++static int Ultra_SetCardVoices(int n)
+ {
+ 	gus_info_t info;
+ 
+-#if LIBGUS_VERSION_MAJOR < 0x0004
++	if (n < 14)
++		n = 14;
++	if (n == ultra_card_voices)
++		return 0;
++	if (libgus_reset(n, 0) < 0) {
++		MikMod_errno = MMERR_GUS_RESET;
++		return 1;
++	}
++	ultra_card_voices = n;
++	libgus_info(&info, 0);
++	md_mixfreq = info.mixing_freq;
++	return 0;
++}
++
++/* Initializes the driver */
++static int Ultra_Init(void)
++{
++	pthread_t thread;
++	int t;
++
+ 	if ((ultra_card = libgus_open(ultra_dev, SIZE_OF_SEQBUF, 0)) < 0) {
+-		_mm_errno = (errno == ENOMEM)? MMERR_OUT_OF_MEMORY : MMERR_INVALID_DEVICE;
++		MikMod_errno = (errno == ENOMEM)? MMERR_OUT_OF_MEMORY : MMERR_INVALID_DEVICE;
+ 		return 1;
+ 	}
+ 	libgus_select(ultra_card);
+-	ultra_fd = libgus_get_handle();
+-#else
+-	if (libgus_open(&ultra_h, ultra_dev, 0, SIZE_OF_SEQBUF, GUS_OPEN_FLAG_NONE) < 0) {
+-		_mm_errno = (errno == ENOMEM)? MMERR_OUT_OF_MEMORY : MMERR_INVALID_DEVICE;
++
++	/* The "voices" option's, or 14, so 44.1 kHz, until the music needs
++	   more */
++	ultra_card_voices = 0;
++	if (Ultra_SetCardVoices(ultra_voices)) {
++		libgus_close(ultra_dev);
++		ultra_card = -1;
+ 		return 1;
+ 	}
+-	ultra_fd = libgus_get_file_descriptor(ultra_h);
+-#endif
+ 
+-	/* We support only 16-bit stereo with 44K mixing frequency. On UltraSound
+-	   Classic mixing frequency depends on number of channels, on Interwave it
+-	   is always 44KHz. */
++	/* The card mixes: mikmod mixes nothing in software. We support only
++	   16-bit stereo with 44K mixing frequency. On UltraSound Classic
++	   mixing frequency depends on number of channels, on Interwave it is
++	   always 44KHz. */
++	md_mode &= ~(DMODE_SOFT_MUSIC | DMODE_SOFT_SNDFX);
+ 	md_mode |= DMODE_16BITS | DMODE_STEREO;
+-	md_mixfreq = info.mixing_freq;
+-
+-	libgus_info(&info, 0);
+-#ifdef MIKMOD_DEBUG
+-	switch (info.version) {
+-	  case 0x24:
+-		fputs("GUS 2.4", stderr);
+-		break;
+-	  case 0x35:
+-		fputs("GUS 3.7 (flipped)", stderr);
+-		break;
+-	  case 0x37:
+-		fputs("GUS 3.7", stderr);
+-		break;
+-	  case 0x90:
+-		fputs("GUS ACE", stderr);
+-		break;
+-	  case 0xa0:
+-		fputs("GUS MAX 10", stderr);
+-		break;
+-	  case 0xa1:
+-		fputs("GUS MAX 11", stderr);
+-		break;
+-	  case 0x100:
+-		fputs("Interwave/GUS PnP", stderr);
+-		break;
+-	  default:
+-		fprintf(stderr, "Unknown GUS type %x", info.version);
+-		break;
+-	}
+-	fprintf(stderr, " with %dKb RAM on board\n", info.memory_size >> 10);
+-#endif
+ 
+ 	/* Zero the voice states and sample handles */
+ 	memset(voices, 0, sizeof (voices));
+ 	memset(samples, 0, sizeof (samples));
++	for (t = 0; t < GUS_CHANNELS; t++) {
++		voices[t].frq = 10000;
++		voices[t].pan = ULTRA_PAN_MIDDLE;
++	}
+ 
+-	return 0;
+-}
+-
+-static int Ultra_Init(void)
+-{
+-#ifdef MIKMOD_DYNAMIC
+-	if (Ultra_Link()) {
+-		_mm_errno = MMERR_DYNAMIC_LINKING;
++	ultra_player = (struct ultra_player *) MikMod_calloc(1, sizeof(*ultra_player));
++	if (ultra_player)
++		sem_init(&ultra_player->tick, 0, 0);
++	if (!ultra_player ||
++	    pthread_create(&thread, NULL, Ultra_Thread, ultra_player) != 0) {
++		if (ultra_player) {
++			sem_destroy(&ultra_player->tick);
++			MikMod_free(ultra_player);
++			ultra_player = NULL;
++		}
++		MikMod_errno = MMERR_GUS_TIMER;
++		libgus_close(ultra_dev);
++		ultra_card = -1;
+ 		return 1;
+ 	}
+-#endif
+-	return Ultra_Init_internal();
++	pthread_detach(thread);
++
++	LOCKED_VOID(gus_timer_callback(Ultra_Callback));
++	libgus_do_tempo(50);
++
++	return 0;
+ }
+ 
+ /* Closes the driver */
+-static void Ultra_Exit_internal(void)
++static void Ultra_Exit(void)
+ {
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+ 	if (ultra_card >= 0) {
++		LOCKED_VOID(gus_timer_callback(NULL));
+ 		ultra_card = -1;
+ 		libgus_close(ultra_dev);
++		/* No more ticks come: the player thread ends */
++		ultra_player->quit = 1;
++		sem_post(&ultra_player->tick);
++		ultra_player = NULL;
+ 	}
+-#else
+-	if (ultra_h) {
+-		libgus_close(ultra_h);
+-		ultra_h = NULL;
+-	}
+-#endif
+-	ultra_fd = -1;
+ }
+ 
+-static void Ultra_Exit(void)
+-{
+-	Ultra_Exit_internal();
+-#ifdef MIKMOD_DYNAMIC
+-	Ultra_Unlink();
+-#endif
+-}
+-
+-/* Poor man's reset function */
++/* Set up by Init, and by SetNumVoices */
+ static int Ultra_Reset(void)
+ {
+-	Ultra_Exit_internal();
+-	return Ultra_Init_internal();
++	return 0;
+ }
+ 
++/* The music's voices changed (output stopped meanwhile): the card's
++   follow them, unless the "voices" option fixed them */
+ static int Ultra_SetNumVoices(void)
+ {
+-	return 0;
++	if (ultra_voices)
++		return 0;
++	return Ultra_SetCardVoices(ultra_numchn());
+ }
+ 
+ /* Module player tick function */
+ static void UltraPlayer(void)
+ {
+-	int channel, panning;
++	int channel, panning, numchn = ultra_numchn();
+ 	struct GUS_VOICE *voice;
+ 	static BOOL ultra_pause = 1;	/* paused status */
++	/* Player_Paused() would take mikmod's lock again, which is held */
++	BOOL paused = Player_Paused_internal();
+ 
+ 	md_player();
+ 
+-	if (ultra_pause != Player_Paused())
+-		if ((ultra_pause = Player_Paused()))
+-			for (channel = 0, voice = voices; channel < md_numchn;
++	if (ultra_pause != paused)
++		if ((ultra_pause = paused))
++			for (channel = 0, voice = voices; channel < numchn;
+ 			     channel++, voice++) {
+ 				libgus_do_voice_volume (channel, 0);
+-				voices->changes |= (CH_VOL | CH_FREQ | CH_PAN);
++				voice->changes |= (CH_VOL | CH_FREQ | CH_PAN);
+ 			}
+ 
+ 	if (ultra_pause)
+ 		return;
+ 
+-	for (channel = 0, voice = voices; channel < md_numchn; channel++, voice++) {
++	for (channel = 0, voice = voices; channel < numchn; channel++, voice++) {
+ 		panning = (voice->pan == PAN_SURROUND) ?
+ 			       ULTRA_PAN_MIDDLE : (voice->pan << 6);
+ 
+@@ -699,11 +473,13 @@
+ 			voice->kick = 0;
+ 			voice->decvol = voice->vol;
+ 			if (voice->start > 0)
+-				libgus_do_voice_start_position(channel, voice->handle,
+-				      voice->frq, voice->vol << 6, panning, voice->start << 4);
++				libgus_do_voice_start_position(channel,
++				      voice->handle, voice->frq,
++				      voice->vol << 6, panning, voice->start << 4);
+ 			else
+-				libgus_do_voice_start(channel, voice->handle, voice->frq,
+-			                                 voice->vol << 6, voice->pan << 6);
++				libgus_do_voice_start(channel,
++				      voice->handle, voice->frq,
++				      voice->vol << 6, voice->pan << 6);
+ 		} else {
+ 			if (voice->changes & CH_FREQ)
+ 				libgus_do_voice_frequency(channel, voice->frq);
+@@ -718,61 +494,34 @@
+ 	}
+ }
+ 
+-/* Play sound */
+-#if defined(__DJGPP__) || defined(_DOS) || defined(__EMX__)
+-static void Ultra_Callback(void)
+-{
+-	UltraPlayer();
+-	libgus_do_flush();
+-}
+-
++/* Play sound: a tick, from MikMod_Update in the player thread */
+ static void Ultra_Update(void)
+ {
+ 	static UWORD ultra_bpm = 0;		/* current GUS tempo */
+ 
+-	/* All real work is done during GF1 timer 1 interrupt */
+-	if (ultra_bpm != md_bpm) {
+-		libgus_do_tempo((md_bpm * 50) / 125);
+-		ultra_bpm = md_bpm;
+-	}
+-}
+-#else
+-static void Ultra_Update(void)
+-{
+-	fd_set write_fds;
+-	int need_write;
+-	static UWORD ultra_bpm = 0;	/* current GUS tempo */
+-
+ 	if (ultra_bpm != md_bpm) {
+ 		libgus_do_tempo((md_bpm * 50) / 125);
+ 		ultra_bpm = md_bpm;
+ 	}
+ 
+ 	UltraPlayer();
++	libgus_do_flush();
++}
+ 
+-	do {
+-		need_write = libgus_do_flush();
+-
+-		FD_ZERO(&write_fds);
+-		do {
+-			FD_SET(ultra_fd, &write_fds);
+-
+-			select(ultra_fd + 1, NULL, &write_fds, NULL, NULL);
+-		} while (!FD_ISSET(ultra_fd, &write_fds));
+-	} while(need_write > 0);
+-
+-	/* Wait so that all voice commands gets executed */
+-	libgus_do_wait (1);
++/* MikMod_Update's call while the module is paused: UltraPlayer silences
++   the music's voices */
++static void Ultra_Pause(void)
++{
++	UltraPlayer();
++	libgus_do_flush();
+ }
+-#endif
+ 
+ /* Start playback */
+ static int Ultra_PlayStart(void)
+ {
+-	int t;
+-	gus_info_t info;
++	int t, numchn = ultra_numchn();
+ 
+-	for (t = 0; t < md_numchn; t++) {
++	for (t = 0; t < GUS_CHANNELS; t++) {
+ 		voices[t].flags = 0;
+ 		voices[t].handle = 0;
+ 		voices[t].size = 0;
+@@ -787,65 +536,29 @@
+ 		voices[t].active = 0;
+ 	}
+ 
+-#if LIBGUS_VERSION_MAJOR < 0x0004
+-	libgus_select(ultra_card);
+-#endif
+-	if (libgus_reset(md_numchn, 0) < 0) {
+-		_mm_errno = MMERR_GUS_RESET;
+-		return 1;
+-	}
+-
+-	/* Query mixing frequency */
+-	libgus_info(&info, 0);
+-	md_mixfreq = info.mixing_freq;
+-
+-	libgus_queue_write_set_size(1024);
+-	libgus_queue_read_set_size(128);
+-
+-	if (libgus_timer_start() < 0) {
+-		_mm_errno = MMERR_GUS_TIMER;
+-		return 1;
+-	}
+-
+-#if defined(__DJGPP__) || defined(_DOS) || defined(__EMX__)
+-	gus_timer_callback(Ultra_Callback);
+-#endif
+-
+-	libgus_timer_tempo(50);
+-
+-	for (t = 0; t < md_numchn; t++) {
++	for (t = 0; t < numchn; t++) {
+ 		libgus_do_voice_pan(t, ULTRA_PAN_MIDDLE);
+ 		libgus_do_voice_volume(t, 0 << 8);
+ 	}
+-
+ 	libgus_do_flush();
+ 
+ 	return 0;
+ }
+ 
+-/* Stop playback */
++/* Stop playback: the music's voices, the timer going on */
+ static void Ultra_PlayStop(void)
+ {
+-	int voice;
++	int voice, numchn = ultra_numchn();
+ 
+-	libgus_queue_flush();
+-	libgus_timer_stop();
+-	libgus_queue_write_set_size(0);
+-	libgus_queue_read_set_size(0);
+-	for(voice = 0; voice < md_numchn; voice++)
++	for (voice = 0; voice < numchn; voice++)
+ 		libgus_do_voice_stop(voice, 0);
+-
+-#if defined(__DJGPP__) || defined(_DOS) || defined(__EMX__)
+-	gus_timer_callback(NULL);
+-#endif
+-
+ 	libgus_do_flush();
+ }
+ 
+ /* Set the volume for the given voice */
+ static void Ultra_VoiceSetVolume(UBYTE voice, UWORD vol)
+ {
+-	if (voice < md_numchn)
++	if (voice < GUS_CHANNELS)
+ 		if (vol != voices[voice].vol) {
+ 			voices[voice].decvol =
+ 			voices[voice].vol = vol;
+@@ -856,13 +569,13 @@
+ /* Returns the volume of the given voice */
+ static UWORD Ultra_VoiceGetVolume(UBYTE voice)
+ {
+-	return (voice < md_numchn) ? voices[voice].vol : 0;
++	return (voice < GUS_CHANNELS) ? voices[voice].vol : 0;
+ }
+ 
+ /* Set the pitch for the given voice */
+ static void Ultra_VoiceSetFrequency(UBYTE voice, ULONG frq)
+ {
+-	if (voice < md_numchn)
++	if (voice < GUS_CHANNELS)
+ 		if (frq != voices[voice].frq) {
+ 			voices[voice].frq = frq;
+ 			voices[voice].changes |= CH_FREQ;
+@@ -872,13 +585,13 @@
+ /* Returns the frequency of the given voice */
+ static ULONG Ultra_VoiceGetFrequency(UBYTE voice)
+ {
+-	return (voice < md_numchn) ? voices[voice].frq : 0;
++	return (voice < GUS_CHANNELS) ? voices[voice].frq : 0;
+ }
+ 
+ /* Set the panning position for the given voice */
+ static void Ultra_VoiceSetPanning(UBYTE voice, ULONG pan)
+ {
+-	if (voice < md_numchn)
++	if (voice < GUS_CHANNELS)
+ 		if (pan != voices[voice].pan) {
+ 			voices[voice].pan = pan;
+ 			voices[voice].changes |= CH_PAN;
+@@ -888,7 +601,7 @@
+ /* Returns the panning of the given voice */
+ static ULONG Ultra_VoiceGetPanning(UBYTE voice)
+ {
+-	return (voice < md_numchn) ? voices[voice].pan : 0;
++	return (voice < GUS_CHANNELS) ? voices[voice].pan : 0;
+ }
+ 
+ /* Start a new sample on a voice */
+@@ -896,7 +609,7 @@
+ 							ULONG size, ULONG reppos, ULONG repend,
+ 							UWORD flags)
+ {
+-	if ((voice >= md_numchn) || (start >= size))
++	if ((voice >= GUS_CHANNELS) || (start >= size))
+ 		return;
+ 
+ 	if (flags & SF_LOOP)
+@@ -911,51 +624,31 @@
+ 	voices[voice].repend = repend;
+ 	voices[voice].kick = 1;
+ 	voices[voice].active = 1;
+-#ifndef HAVE_VOICE_STATUS
+-	voices[voice].started = time(NULL);
+-#endif
+ }
+ 
+ /* Stops a voice */
+ static void Ultra_VoiceStop(UBYTE voice)
+ {
+-	if (voice < md_numchn)
++	if (voice < GUS_CHANNELS)
+ 		voices[voice].active = 0;
+ }
+ 
+ /* Returns whether a voice is stopped */
+ static BOOL Ultra_VoiceStopped(UBYTE voice)
+ {
+-	if (voice >= md_numchn)
++	if (voice >= GUS_CHANNELS)
+ 		return 1;
+-
+-#ifdef HAVE_VOICE_STATUS
+ 	if (voices[voice].active)
+-		return gus_get_voice_status(voice) ? 0 : 1;
++		return libgus_get_voice_status(voice) ? 0 : 1;
+ 	else
+ 		return 1;
+-#else
+-	if (voices[voice].active) {
+-		/* is sample looping ? */
+-		if (voices[voice].flags & (SF_LOOP | SF_BIDI))
+-			return 0;
+-		else
+-		  if (time(NULL) - voices[voice].started >=
+-			  ((voices[voice].size - voices[voice].start + md_mixfreq -1)
+-			  / md_mixfreq)) {
+-			voices[voice].active = 0;
+-			return 1;
+-		}
+-		return 0;
+-	} else
+-		return 1;
+-#endif
+ }
+ 
+ /* Returns current voice position */
+ static SLONG Ultra_VoiceGetPosition(UBYTE voice)
+ {
+ 	/* NOTE This information can not be determined. */
++	(void)voice;
+ 	return -1;
+ }
+ 
+@@ -975,12 +668,11 @@
+ 	NULL,
+ 	"Gravis Ultrasound native mode",
+ 	"Gravis Ultrasound native mode driver v1.2",
+-	0, (GUS_CHANNELS)-1,
++	GUS_CHANNELS, 0,
+ 	"ultra",
+-#if defined(__DJGPP__) || defined(_DOS)
+-        "dma:b:1:Use DMA for transferring samples into GUS DRAM\n"
+-#endif
+-	"card:r:0,8,0:Soundcard number\n",
++	"card:r:0,8,0:Soundcard number\n"
++	"voices:r:0,32,0:The card's voices, fixed (0: as many as the music needs)\n"
++	"music:r:1,32,32:The voices the music may use, from the first\n",
+ 
+ 	Ultra_CommandLine,
+ 	Ultra_IsThere,
+@@ -995,7 +687,7 @@
+ 	Ultra_PlayStart,
+ 	Ultra_PlayStop,
+ 	Ultra_Update,
+-	NULL,
++	Ultra_Pause,
+ 	Ultra_VoiceSetVolume,
+ 	Ultra_VoiceGetVolume,
+ 	Ultra_VoiceSetFrequency,

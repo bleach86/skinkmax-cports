@@ -1,0 +1,208 @@
+diff --git a/configure.ac b/configure.ac
+index 6b1721f..8bac808 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -101,6 +101,7 @@ AC_ARG_ENABLE([output-qsa],AS_HELP_STRING([--disable-output-qsa],[Disable QSA ou
+ AC_ARG_ENABLE([output-sdl],AS_HELP_STRING([--disable-output-sdl],[Disable SDL output]))
+ AC_ARG_ENABLE([output-alsa],AS_HELP_STRING([--disable-output-alsa],[Disable ALSA output]))
+ AC_ARG_ENABLE([output-ao],AS_HELP_STRING([--disable-output-ao],[Disable AO output]))
++AC_ARG_ENABLE([output-opl3],AS_HELP_STRING([--disable-output-opl3],[Disable output to a real OPL3 (Linux /dev/opl3)]))
+ # Check if we can compile the enabled drivers:
+ # OSS driver
+ if test ${enable_output_oss:=yes} = yes; then
+@@ -220,6 +221,16 @@ fi
+ 
+ AC_SUBST([drivers])
+ 
++# Real OPL3 output, through AdPlug's CRealopl on Linux /dev/opl3
++if test ${enable_output_opl3:=yes} = yes; then
++   case "$host_os" in
++   linux*)
++      AC_DEFINE(DRIVER_OPL3,1,[Build real OPL3 output]) ;;
++   *)
++      enable_output_opl3=no ;;
++   esac
++fi
++
+ AC_OUTPUT
+ 
+ # Display user informative configuration output
+@@ -237,3 +248,4 @@ echo "QSA output (qsa):         ${enable_output_qsa}"
+ echo "SDL output (sdl):         ${enable_output_sdl}"
+ echo "ALSA output (alsa):       ${enable_output_alsa}"
+ echo "Libao output (ao):        ${enable_output_ao}"
++echo "Real OPL3 output (opl3):  ${enable_output_opl3}"
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 57254fa..862ae1c 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -4,7 +4,7 @@ adplay_SOURCES = adplay.cc output.cc output.h players.h defines.h
+ 
+ EXTRA_adplay_SOURCES = oss.cc oss.h null.h disk.cc disk.h esound.cc esound.h \
+ 	qsa.cc qsa.h sdl.cc sdl_driver.h alsa.cc alsa.h ao.cc ao.h getopt.c \
+-	getopt1.c getopt.h diskraw.h
++	getopt1.c getopt.h diskraw.h opl3.h
+ 
+ adplay_LDADD = $(drivers) $(adplug_LIBS) @ESD_LIBS@ @QSA_LIBS@ @SDL_LIBS@ \
+ 	@ALSA_LIBS@ @AO_LIBS@ $(GETOPT_SOURCES)
+diff --git a/src/adplay.cc b/src/adplay.cc
+index f1cdf47..828b122 100644
+--- a/src/adplay.cc
++++ b/src/adplay.cc
+@@ -221,6 +221,9 @@ static void usage()
+ #endif
+ #ifdef DRIVER_RAW
+ 	 " raw"
++#endif
++#ifdef DRIVER_OPL3
++	 " opl3"
+ #endif
+ 	 "\n");
+ }
+@@ -316,6 +319,10 @@ static int decode_switches(int argc, char **argv)
+ 	if(!strcmp(optarg,"ao")) cfg.output = ao;
+ 	else
+ #endif
++#ifdef DRIVER_OPL3
++	if(!strcmp(optarg,"opl3")) cfg.output = opl3;
++	else
++#endif
+ #ifdef DRIVER_RAW
+ 	if(!strcmp(optarg,"raw")) {
+ 	  cfg.output = raw;
+@@ -610,6 +617,11 @@ int main(int argc, char **argv)
+   case raw:
+     player = new DiskRawWriter(new CDiskopl(cfg.device));
+     break;
++#endif
++#ifdef DRIVER_OPL3
++  case opl3:
++    player = new OPL3Player();
++    break;
+ #endif
+   default:
+     message(MSG_ERROR, "output method not available");
+diff --git a/src/config.h.in b/src/config.h.in
+index 7593636..d3af3cc 100644
+--- a/src/config.h.in
++++ b/src/config.h.in
+@@ -15,6 +15,9 @@
+ /* Build null output */
+ #undef DRIVER_NULL
+ 
++/* Build real OPL3 output */
++#undef DRIVER_OPL3
++
+ /* Build OSS driver */
+ #undef DRIVER_OSS
+ 
+diff --git a/src/opl3.h b/src/opl3.h
+new file mode 100644
+index 0000000..e8a4d45
+--- /dev/null
++++ b/src/opl3.h
+@@ -0,0 +1,79 @@
++/*
++ * AdPlay/UNIX - OPL2 audio player
++ * Copyright (C) 2001 - 2003 Simon Peter <dn.tlp@gmx.net>
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2, or (at your option)
++ * any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, write to the Free Software Foundation,
++ * Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
++ *
++ * opl3.h - A real OPL3, through AdPlug's real hardware OPL (CRealopl),
++ * on Linux /dev/opl3 (Skink Max's). The song is updated at its own
++ * refresh rate, each update a refresh's time after the one before, as a
++ * timer interrupt would update it; no emulator and no sound output.
++ */
++
++#ifndef H_OPL3
++#define H_OPL3
++
++#include <time.h>
++#include <adplug/realopl.h>
++
++#include "output.h"
++
++class OPL3Player: public Player
++{
++public:
++  OPL3Player()
++    { reset(); }
++
++  virtual ~OPL3Player()
++    { opl.init(); }	// every key off
++
++  virtual void frame() {
++    struct timespec now;
++    float refresh;
++
++    playing = p->update();
++
++    refresh = p->getrefresh();
++    if(refresh <= 0) refresh = 70;
++    next_ns += (long long)(1000000000.0 / refresh);
++
++    // Fallen far behind (stopped, say): from now on
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    if(ns(now) - next_ns > 50000000LL) next_ns = ns(now);
++
++    now.tv_sec = (time_t)(next_ns / 1000000000LL);
++    now.tv_nsec = (long)(next_ns % 1000000000LL);
++    while(clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &now, NULL) != 0) ;
++  }
++
++  virtual Copl *get_opl()
++    { return &opl; }
++
++  virtual void reset() {
++    struct timespec now;
++
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    next_ns = ns(now);
++  }
++
++private:
++  CRealopl opl;
++  long long next_ns;
++
++  static long long ns(const struct timespec &t)
++    { return (long long)t.tv_sec * 1000000000LL + t.tv_nsec; }
++};
++
++#endif
+diff --git a/src/players.h b/src/players.h
+index d3b1d21..0fb1152 100644
+--- a/src/players.h
++++ b/src/players.h
+@@ -28,7 +28,7 @@
+ #include "config.h"
+ 
+ // Enumerate ALL outputs (regardless of availability)
+-enum Outputs {none, null, ao, oss, disk, esound, qsa, sdl, alsa, raw};
++enum Outputs {none, null, ao, oss, disk, esound, qsa, sdl, alsa, raw, opl3};
+ 
+ #define DEFAULT_DRIVER none
+ 
+@@ -95,4 +95,11 @@ enum Outputs {none, null, ao, oss, disk, esound, qsa, sdl, alsa, raw};
+ #define DEFAULT_DRIVER qsa
+ #endif
+ 
++// A real OPL3 (/dev/opl3)
++#ifdef DRIVER_OPL3
++#include "opl3.h"
++#undef DEFAULT_DRIVER
++#define DEFAULT_DRIVER opl3
++#endif
++
+ #endif

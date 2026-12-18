@@ -1,0 +1,99 @@
+diff --git a/src/realopl.cpp b/src/realopl.cpp
+index fb2add1..1a24c1a 100644
+--- a/src/realopl.cpp
++++ b/src/realopl.cpp
+@@ -41,6 +41,85 @@
+   # include <pc.h>
+   # define INP  inportb
+   # define OUTP outportb
++#elif defined(__linux__) && !defined(__i386__) && !defined(__x86_64__)
++  // Linux without x86's port I/O: /dev/opl3
++  /*
++   * An OPL3 whose four ports a driver maps, as Skink Max's /dev/opl3 does:
++   * the page's first four bytes, as a card has them at 0x388 to 0x38b. A
++   * port is the base port's plus 0 to 3. Each access takes at least the
++   * shortest ISA bus cycle (2 clocks at 8.33 MHz), as it did on a card, so
++   * the port reads after each write wait as they did there.
++   */
++  # include <fcntl.h>
++  # include <stdio.h>
++  # include <string.h>
++  # include <errno.h>
++  # include <time.h>
++  # include <unistd.h>
++  # include <sys/mman.h>
++
++  # define ISA_ACCESS_NS 240
++
++  static volatile unsigned char *opl3_ports;
++
++  static bool opl3_map() {
++    static bool tried;
++
++    if (opl3_ports || tried)
++      return opl3_ports != 0;
++    tried = true;
++
++    int fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
++    if (fd < 0) {
++      fprintf(stderr, "/dev/opl3: %s\n", strerror(errno));
++      return false;
++    }
++    void *p = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    close(fd);
++    if (p == MAP_FAILED) {
++      fprintf(stderr, "mmap /dev/opl3: %s\n", strerror(errno));
++      return false;
++    }
++    opl3_ports = (volatile unsigned char *)p;
++    return true;
++  }
++
++  // Waits until an access's time after start
++  static void isa_wait(const struct timespec *start) {
++    struct timespec end = *start, now;
++
++    end.tv_nsec += ISA_ACCESS_NS;
++    if (end.tv_nsec >= 1000000000) {
++      end.tv_nsec -= 1000000000;
++      end.tv_sec++;
++    }
++    do
++      clock_gettime(CLOCK_MONOTONIC, &now);
++    while (now.tv_sec < end.tv_sec ||
++           (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
++  }
++
++  static inline int INP(int reg) {
++    struct timespec t;
++    int val;
++
++    if (!opl3_map())
++      return 0xff;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    val = opl3_ports[reg & 3];
++    isa_wait(&t);
++    return val;
++  }
++
++  static inline void OUTP(int reg, int val) {
++    struct timespec t;
++
++    if (!opl3_map())
++      return;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    opl3_ports[reg & 3] = (unsigned char)val;
++    isa_wait(&t);
++  }
+ #elif defined(linux) && defined(HAVE_SYS_IO_H)
+   # include <sys/io.h>
+   # define INP inb
+@@ -165,7 +244,7 @@ void CRealopl::hardwrite(int reg, int val) {
+   if (nowrite)
+     return;
+ 
+-#if defined(linux) && defined(HAVE_SYS_IO_H) // see whether we can access the port
++#if defined(linux) && defined(HAVE_SYS_IO_H) && (defined(__i386__) || defined(__x86_64__)) // see whether we can access the port
+   if (!gotperms) {
+     if ((ioperm(adlport, 2, 1) != 0) || (ioperm(adlport + 2, 2, 1) != 0)) {
+       return;

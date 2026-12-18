@@ -1,16 +1,16 @@
 diff -ruN uqm-orig/sc2/skinkmax/audiodrv_gus.c uqm/sc2/skinkmax/audiodrv_gus.c
 --- uqm-orig/sc2/skinkmax/audiodrv_gus.c	1969-12-31 18:00:00.000000000 -0600
-+++ uqm/sc2/skinkmax/audiodrv_gus.c	2026-12-14 19:38:29.829855325 -0600
-@@ -0,0 +1,589 @@
++++ uqm/sc2/skinkmax/audiodrv_gus.c	2026-12-18 12:06:38.845629528 -0600
+@@ -0,0 +1,590 @@
 +/*
 + * The Ur-Quan Masters on Skink Max: the game's audio driver (audiocore's
 + * audio_Driver, in place of audiodrv_sdl.c's software mixer, under its
 + * entry's name) on the GUS, as the DOS game played its sound effects:
 + * each effect's samples loaded into the card's memory, and a voice of
 + * the card's playing them. The music is MikMod's player on the same card
-+ * (drv_gus.c); the music source's gain is its volume. Streamed sound
-+ * (speech, which the base content hasn't, or Ogg music) the GUS can't
-+ * play: its buffers go by as if played, in silence.
++ * (its GUS driver, drv_ultra); the music source's gain is its volume.
++ * Streamed sound (speech, which the base content hasn't, or Ogg music)
++ * the GUS can't play: its buffers go by as if played, in silence.
 + *
 + * This program is free software; you can redistribute it and/or modify
 + * it under the terms of the GNU General Public License as published by
@@ -31,7 +31,8 @@ diff -ruN uqm-orig/sc2/skinkmax/audiodrv_gus.c uqm/sc2/skinkmax/audiodrv_gus.c
 +#include "libs/memlib.h"
 +
 +#include <dosgus.h>
-+#include "drv_gus.h"
++#include <mikmod.h>
++#include "ultra.h"
 +
 +#define MAX_QUEUED 64
 +
@@ -533,7 +534,7 @@ diff -ruN uqm-orig/sc2/skinkmax/audiodrv_gus.c uqm/sc2/skinkmax/audiodrv_gus.c
 +		gus_Driver.EnumLookup[i] = i;
 +
 +	log_add (log_Info, "Initializing sound decoders, and the GUS.");
-+	/* MikMod's module, with drv_gus: it opens the card */
++	/* MikMod's module, with drv_ultra: it opens the card */
 +	if (SoundDecoder_Init (flags, &formats))
 +	{
 +		log_add (log_Error, "Sound decoders initialization failed.");
@@ -591,790 +592,10 @@ diff -ruN uqm-orig/sc2/skinkmax/audiodrv_gus.c uqm/sc2/skinkmax/audiodrv_gus.c
 +
 +	SoundDecoder_Uninit ();
 +}
-diff -ruN uqm-orig/sc2/skinkmax/drv_gus.c uqm/sc2/skinkmax/drv_gus.c
---- uqm-orig/sc2/skinkmax/drv_gus.c	1969-12-31 18:00:00.000000000 -0600
-+++ uqm/sc2/skinkmax/drv_gus.c	2026-12-14 18:46:09.900254940 -0600
-@@ -0,0 +1,742 @@
-+/*	MikMod sound library
-+	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
-+	complete list.
-+
-+	This library is free software; you can redistribute it and/or modify
-+	it under the terms of the GNU Library General Public License as
-+	published by the Free Software Foundation; either version 2 of
-+	the License, or (at your option) any later version.
-+
-+	This program is distributed in the hope that it will be useful,
-+	but WITHOUT ANY WARRANTY; without even the implied warranty of
-+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+	GNU Library General Public License for more details.
-+
-+	You should have received a copy of the GNU Library General Public
-+	License along with this library; if not, write to the Free Software
-+	Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA
-+	02111-1307, USA.
-+*/
-+
-+/*==============================================================================
-+
-+	Driver for Gravis Ultrasound cards using libGUS.
-+	A subset of libGUS is provided for DOS/DJGPP and OS/2
-+
-+	Written by Andy Lo A Foe <andy@alsa-project.org>
-+
-+	Updated to work with later versions of both the ultrasound driver and
-+	libmikmod by C. Ray C. <crayc@pyro.net>
-+
-+	Major fixes by Andrew Zabolotny <bit@eltech.ru>
-+	+ Ported to OS/2 and DOS.
-+	+ Eight-bit samples are not converted to 16-bit anymore.
-+	+ Samples are no longer kept in normal memory.
-+	+ Removed sample 'unclick' logic... libGUS does unclick internally.
-+
-+	The Ur-Quan Masters on Skink Max: MikMod's drivers/drv_ultra.c, from
-+	libmikmod 3.3.13, as on DOS, on libgus (DOS's libGUS subset, for
-+	/dev/gus), built into the game against the system's libmikmod:
-+	+ The player ticks on the GF1's timer 1, as on DOS; the IRQ thread
-+	  only wakes a player thread, which runs MikMod_Update, so that
-+	  mikmod's lock is always taken before the card's.
-+	+ The card is shared with the game's sound effects (audiodrv_gus.c,
-+	  on the voices after the music's): it is set up once, by Init, and
-+	  starting and stopping the music touches only the music's voices and
-+	  never stops the timer.
-+	+ The voice limits the right way round: mikmod gives a hardware
-+	  driver's music no more voices than HardVoiceLimit, which was 0.
-+	+ What the shared library doesn't export is had another way: SL_Load
-+	  is copied below, md_player comes from MikMod_RegisterPlayer, and
-+	  md_numchn and md_bpm are the playing module's numvoices and bpm
-+	  (ultra_module, set by the game before Player_Start).
-+
-+==============================================================================*/
-+
-+#include <errno.h>
-+#include <pthread.h>
-+#include <semaphore.h>
-+#include <stdlib.h>
-+#include <string.h>
-+
-+#include <mikmod.h>
-+
-+#include <dosgus.h>
-+#include "drv_gus.h"
-+
-+/* mikmod_internals.h's */
-+#define MAX_SAMPLE_SIZE 0x10000000 /* a sane value guaranteed to not overflow an SLONG */
-+
-+typedef struct SAMPLOAD {
-+	struct SAMPLOAD *next;
-+
-+	ULONG    length;       /* length of sample (in samples!) */
-+	ULONG    loopstart;    /* repeat position (relative to start, in samples) */
-+	ULONG    loopend;      /* repeat end */
-+	UWORD    infmt,outfmt;
-+	int      scalefactor;
-+	SAMPLE*  sample;
-+	MREADER* reader;
-+} SAMPLOAD;
-+
-+/* libgus, under the card's lock */
-+static int __ultra_r;
-+#define LOCKED(call) (__gus_lock(), __ultra_r = (call), __gus_unlock(), __ultra_r)
-+#define LOCKED_VOID(call) do { __gus_lock(); call; __gus_unlock(); } while (0)
-+
-+#define libgus_cards()				LOCKED(gus_cards())
-+#define libgus_open(a,b,c)			gus_open(a,b,c)
-+#define libgus_close(a)				gus_close(a)
-+#define libgus_select(a)			LOCKED(gus_select(a))
-+#define libgus_do_flush()			LOCKED(gus_do_flush())
-+#define libgus_do_tempo(a)			LOCKED_VOID(gus_do_tempo(a))
-+#define libgus_do_voice_frequency(a,b)		LOCKED_VOID(gus_do_voice_frequency(a,b))
-+#define libgus_do_voice_pan(a,b)		LOCKED_VOID(gus_do_voice_pan(a,b))
-+#define libgus_do_voice_start(a,b,c,d,e)	LOCKED_VOID(gus_do_voice_start(a,b,c,d,e))
-+#define libgus_do_voice_start_position(a,b,c,d,e,f) LOCKED_VOID(gus_do_voice_start_position(a,b,c,d,e,f))
-+#define libgus_do_voice_stop(a,b)		LOCKED_VOID(gus_do_voice_stop(a,b))
-+#define libgus_do_voice_volume(a,b)		LOCKED_VOID(gus_do_voice_volume(a,b))
-+#define libgus_info(a,b)			LOCKED(gus_info(a,b))
-+#define libgus_memory_alloc(a)			LOCKED(gus_memory_alloc(a))
-+#define libgus_memory_free(a)			LOCKED(gus_memory_free(a))
-+#define libgus_memory_free_size()		LOCKED(gus_memory_free_size())
-+#define libgus_memory_pack()			LOCKED(gus_memory_pack())
-+#define libgus_reset(a,b)			LOCKED(gus_reset(a,b))
-+#define libgus_get_voice_status(a)		LOCKED(gus_get_voice_status(a))
-+
-+/*========== SL_Load, from playercode/sloader.c: its plain samples' path */
-+
-+/* size of the loader buffer in words */
-+#define SLBUFSIZE 2048
-+
-+static int SL_Load(void* buffer,SAMPLOAD *smp,ULONG length)
-+{
-+	UWORD infmt = smp->infmt, outfmt = smp->outfmt;
-+	int scalefactor = smp->scalefactor;
-+	MREADER *reader = smp->reader;
-+	SBYTE *bptr = (SBYTE*)buffer;
-+	SWORD *wptr = (SWORD*)buffer;
-+	SWORD sl_buffer[SLBUFSIZE];
-+	SWORD sl_old = 0;
-+	ULONG skip;
-+	int stodo,t,u;
-+
-+	/* What mikmod's SL_Exit skips after this, its own count of what's
-+	   left to read being untouched: gone back over at the end */
-+	skip = smp->length;
-+	if(infmt & SF_16BITS) skip>>=1;
-+
-+	if(infmt&(SF_ITPACKED|SF_ADPCM4)) {
-+		MikMod_errno = MMERR_NOT_A_STREAM;
-+		return 1;
-+	}
-+
-+	while(length) {
-+		stodo=(length<SLBUFSIZE)?length:SLBUFSIZE;
-+
-+		if(infmt&SF_16BITS) {
-+			UBYTE *b = (UBYTE*)sl_buffer;
-+			if(reader->Eof(reader) ||
-+			   !reader->Read(reader,sl_buffer,sizeof(SWORD)*stodo)) {
-+				MikMod_errno=MMERR_NOT_A_STREAM;/* better error? */
-+				return 1;
-+			}
-+			for(t=0;t<stodo;t++)
-+				sl_buffer[t] = (infmt&SF_BIG_ENDIAN) ?
-+					(SWORD)(b[2*t]<<8 | b[2*t+1]) :
-+					(SWORD)(b[2*t+1]<<8 | b[2*t]);
-+		} else {
-+			SBYTE *src;
-+			SWORD *dest;
-+
-+			if(reader->Eof(reader)) {
-+				MikMod_errno=MMERR_NOT_A_STREAM;/* better error? */
-+				return 1;
-+			}
-+			reader->Read(reader,sl_buffer,sizeof(SBYTE)*stodo);
-+			src = (SBYTE*)sl_buffer;
-+			dest  = sl_buffer;
-+			src += stodo;dest += stodo;
-+
-+			for(t=0;t<stodo;t++) {
-+				src--;dest--;
-+				*dest = (*src)<<8;
-+			}
-+		}
-+
-+		if(infmt & SF_DELTA)
-+			for(t=0;t<stodo;t++) {
-+				sl_buffer[t] += sl_old;
-+				sl_old = sl_buffer[t];
-+			}
-+
-+		if((infmt^outfmt) & SF_SIGNED)
-+			for(t=0;t<stodo;t++)
-+				sl_buffer[t]^= 0x8000;
-+
-+		if(scalefactor) {
-+			int idx = 0;
-+			SLONG scaleval;
-+
-+			/* Sample Scaling... average values for better results. */
-+			t= 0;
-+			while(t<stodo && length) {
-+				scaleval = 0;
-+				for(u=scalefactor;u && t<stodo;u--,t++)
-+					scaleval+=sl_buffer[t];
-+				sl_buffer[idx++]=(UWORD)(scaleval/(scalefactor-u));
-+				length--;
-+			}
-+			stodo = idx;
-+		} else
-+			length -= stodo;
-+
-+		if(outfmt & SF_16BITS) {
-+			for(t=0;t<stodo;t++)
-+				*(wptr++)=sl_buffer[t];
-+		} else {
-+			for(t=0;t<stodo;t++)
-+				*(bptr++)=sl_buffer[t]>>8;
-+		}
-+	}
-+	reader->Seek(reader,-(long)skip,SEEK_CUR);
-+	return 0;
-+}
-+
-+/*========== The driver */
-+
-+#define GUS_SAMPLES			256	/* Max. GUS samples loadable */
-+#define GUS_CHANNELS			ULTRA_MUSIC_VOICES /* Max. GUS channels available */
-+#define SIZE_OF_SEQBUF		(8 * 1024)	/* Size of the sequence buffer */
-+#define ULTRA_PAN_MIDDLE	(16383 >> 1)	/* Middle balance position */
-+
-+#define CH_FREQ	1
-+#define CH_VOL	2
-+#define CH_PAN	4
-+
-+/*	This structure holds the current state of a GUS voice channel. */
-+typedef struct GUS_VOICE {
-+	UBYTE kick;
-+	UBYTE active;
-+	UWORD flags;
-+	SWORD handle;
-+	ULONG start;
-+	ULONG size;
-+	ULONG reppos;
-+	ULONG repend;
-+	ULONG frq;
-+	int vol;
-+	int decvol;
-+	int pan;
-+	int changes;
-+} GUS_VOICE;
-+
-+/* Global declarations follow */
-+
-+static SAMPLE *samples[GUS_SAMPLES];	/* sample handles */
-+static GUS_VOICE voices[GUS_CHANNELS];	/* channel status */
-+
-+static int ultra_dev = 0;	/* GUS index, if more than one card */
-+static int ultra_card = -1;	/* returned by gus_open(ultra_dev,,) - must be same as ultra_dev */
-+
-+/* The module playing, set by the game: md_numchn's and md_bpm's place */
-+MODULE *ultra_module;
-+
-+/* The player: a thread that timer 1's IRQ wakes */
-+static MikMod_player_t ultra_tick;
-+static sem_t ultra_tick_sem;
-+static pthread_t ultra_thread;
-+
-+static int ultra_numchn(void)
-+{
-+	int n = ultra_module ? ultra_module->numvoices : 0;
-+	return n < GUS_CHANNELS ? n : GUS_CHANNELS;
-+}
-+
-+static void Ultra_CommandLine(const CHAR *cmdline)
-+{
-+	(void)cmdline;
-+}
-+
-+/* Checks for the presence of GUS cards */
-+static BOOL Ultra_IsThere(void)
-+{
-+	return libgus_cards()? 1 : 0;
-+}
-+
-+/* Load a new sample directly into GUS DRAM and return a handle */
-+static SWORD Ultra_SampleLoad(struct SAMPLOAD *sload, int type)
-+{
-+	int handle;
-+	SAMPLE *s = sload->sample;
-+	gus_instrument_t instrument;
-+	gus_layer_t layer;
-+	gus_wave_t wave;
-+	unsigned char *buffer;
-+	unsigned int length, loopstart, loopend;
-+
-+	(void)type;
-+	if (s->length > MAX_SAMPLE_SIZE) {
-+		MikMod_errno = MMERR_NOT_A_STREAM;/* better error? */
-+		return -1;
-+	}
-+
-+	/* Find empty slot to put sample in */
-+	for (handle = 0; handle < GUS_SAMPLES; handle++)
-+		if (!samples[handle])
-+			break;
-+
-+	if (handle == GUS_SAMPLES) {
-+		MikMod_errno = MMERR_OUT_OF_HANDLES;
-+		return -1;
-+	}
-+
-+	/* Fill an gus_instrument_t structure and feed it to libgus. We can
-+	   download 8 and 16 bit, both signed and unsigned samples into GUS, so
-+	   don't bother much about formats here. */
-+
-+	/* convert position/length data from samples to bytes */
-+	length = s->length;
-+	loopstart = s->loopstart;
-+	loopend = s->loopend ? s->loopend : length;
-+	/* sanity checks */
-+	if (loopend > length)
-+		loopend = length;
-+	if (loopstart > loopend)
-+		loopstart = loopend;
-+	if (s->flags & SF_16BITS) {
-+		length <<= 1;
-+		loopstart <<= 1;
-+		loopend <<= 1;
-+	}
-+
-+	/* Load sample into normal memory */
-+	if (!(buffer = (unsigned char *) MikMod_malloc(length))) {
-+		MikMod_errno = MMERR_SAMPLE_TOO_BIG;
-+		return -1;
-+	}
-+
-+	if (SL_Load(buffer, sload, s->length)) {
-+		MikMod_free(buffer);
-+		return -1;
-+	}
-+
-+	samples[handle] = s;
-+
-+	memset(&wave, 0, sizeof(wave));
-+	memset(&layer, 0, sizeof(layer));
-+	memset(&instrument, 0, sizeof(instrument));
-+
-+	wave.format =
-+		((s->flags & SF_SIGNED) ? 0 : GUS_WAVE_INVERT) |
-+		((s->flags & SF_16BITS) ? GUS_WAVE_16BIT : 0) |
-+		((s->flags & SF_DELTA ) ? GUS_WAVE_DELTA : 0) |
-+		((s->flags & SF_LOOP  ) ? GUS_WAVE_LOOP  : 0) |
-+		((s->flags & SF_BIDI  ) ? GUS_WAVE_BIDIR : 0);
-+	wave.begin.ptr = buffer;
-+	wave.loop_start = loopstart << 4;
-+	wave.loop_end = loopend << 4;
-+	wave.size = length;
-+
-+	layer.wave = &wave;
-+
-+	instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
-+	instrument.number.instrument = ULTRA_MUSIC_PROGRAM(handle);
-+	instrument.info.layer = &layer;
-+
-+	/* Download the sample to GUS RAM */
-+	if (libgus_memory_alloc(&instrument)) {
-+		MikMod_free(buffer);
-+		samples[handle] = NULL;
-+		MikMod_errno = MMERR_SAMPLE_TOO_BIG;
-+		return -1;
-+	}
-+
-+	MikMod_free(buffer);
-+	return handle;
-+}
-+
-+/* Discards a sample from the GUS memory and mark handle as free */
-+static void Ultra_SampleUnload(SWORD handle)
-+{
-+	gus_instrument_t instrument;
-+
-+	if (handle >= GUS_SAMPLES || handle < 0 || !samples[handle])
-+		return;
-+
-+	memset(&instrument, 0, sizeof(instrument));
-+	instrument.mode = GUS_INSTR_SIMPLE;
-+	instrument.number.instrument = ULTRA_MUSIC_PROGRAM(handle);
-+	libgus_memory_free(&instrument);
-+	samples[handle] = NULL;
-+}
-+
-+/* Reports available sample space */
-+static ULONG Ultra_SampleSpace(int type)
-+{
-+	(void)type;
-+	libgus_memory_pack();
-+	return (libgus_memory_free_size());
-+}
-+
-+/* Reports the size of a sample */
-+static ULONG Ultra_SampleLength(int type, SAMPLE *s)
-+{
-+	(void)type;
-+	if (!s)
-+		return 0;
-+
-+	if (s->flags & SF_16BITS)
-+		return ((s->length << 1) + 31) & ~31;
-+	else
-+		return ( s->length       + 15) & ~15;
-+}
-+
-+/* The player thread: a tick each time timer 1's IRQ wakes it */
-+static void *Ultra_Thread(void *arg)
-+{
-+	(void)arg;
-+	/* md_player, read without mikmod's lock held */
-+	ultra_tick = MikMod_RegisterPlayer(NULL);
-+	MikMod_RegisterPlayer(ultra_tick);
-+	for (;;) {
-+		while (sem_wait(&ultra_tick_sem) != 0)
-+			;
-+		MikMod_Update();
-+	}
-+	return NULL;
-+}
-+
-+/* From the IRQ thread, with the card's lock held */
-+static void Ultra_Callback(void)
-+{
-+	sem_post(&ultra_tick_sem);
-+}
-+
-+/* Initializes the driver */
-+static int Ultra_Init(void)
-+{
-+	gus_info_t info;
-+	int t;
-+
-+	if ((ultra_card = libgus_open(ultra_dev, SIZE_OF_SEQBUF, 0)) < 0) {
-+		MikMod_errno = (errno == ENOMEM)? MMERR_OUT_OF_MEMORY : MMERR_INVALID_DEVICE;
-+		return 1;
-+	}
-+	libgus_select(ultra_card);
-+
-+	/* Once, for the music and the game's sound effects together: 14
-+	   voices, so 44.1 kHz, the music's first */
-+	if (libgus_reset(ULTRA_VOICES, 0) < 0) {
-+		MikMod_errno = MMERR_GUS_RESET;
-+		libgus_close(ultra_dev);
-+		ultra_card = -1;
-+		return 1;
-+	}
-+
-+	/* We support only 16-bit stereo with 44K mixing frequency. On UltraSound
-+	   Classic mixing frequency depends on number of channels, on Interwave it
-+	   is always 44KHz. */
-+	md_mode |= DMODE_16BITS | DMODE_STEREO;
-+	libgus_info(&info, 0);
-+	md_mixfreq = info.mixing_freq;
-+
-+	/* Zero the voice states and sample handles */
-+	memset(voices, 0, sizeof (voices));
-+	memset(samples, 0, sizeof (samples));
-+	for (t = 0; t < GUS_CHANNELS; t++) {
-+		voices[t].frq = 10000;
-+		voices[t].pan = ULTRA_PAN_MIDDLE;
-+	}
-+
-+	sem_init(&ultra_tick_sem, 0, 0);
-+	if (pthread_create(&ultra_thread, NULL, Ultra_Thread, NULL) != 0) {
-+		MikMod_errno = MMERR_GUS_TIMER;
-+		libgus_close(ultra_dev);
-+		ultra_card = -1;
-+		return 1;
-+	}
-+	pthread_detach(ultra_thread);
-+
-+	LOCKED_VOID(gus_timer_callback(Ultra_Callback));
-+	libgus_do_tempo(50);
-+
-+	return 0;
-+}
-+
-+/* Closes the driver */
-+static void Ultra_Exit(void)
-+{
-+	if (ultra_card >= 0) {
-+		LOCKED_VOID(gus_timer_callback(NULL));
-+		ultra_card = -1;
-+		libgus_close(ultra_dev);
-+	}
-+}
-+
-+/* Set up once, by Init */
-+static int Ultra_Reset(void)
-+{
-+	return 0;
-+}
-+
-+static int Ultra_SetNumVoices(void)
-+{
-+	return 0;
-+}
-+
-+/* Module player tick function */
-+static void UltraPlayer(void)
-+{
-+	int channel, panning, numchn = ultra_numchn();
-+	struct GUS_VOICE *voice;
-+	static BOOL ultra_pause = 1;	/* paused status */
-+	/* Player_Paused() would take mikmod's lock again: the flag it reads */
-+	BOOL paused = ultra_module ? ultra_module->forbid : 1;
-+
-+	ultra_tick();
-+
-+	if (ultra_pause != paused)
-+		if ((ultra_pause = paused))
-+			for (channel = 0, voice = voices; channel < numchn;
-+			     channel++, voice++) {
-+				libgus_do_voice_volume (channel, 0);
-+				voices->changes |= (CH_VOL | CH_FREQ | CH_PAN);
-+			}
-+
-+	if (ultra_pause)
-+		return;
-+
-+	for (channel = 0, voice = voices; channel < numchn; channel++, voice++) {
-+		panning = (voice->pan == PAN_SURROUND) ?
-+			       ULTRA_PAN_MIDDLE : (voice->pan << 6);
-+
-+		if (voice->kick) {
-+			voice->kick = 0;
-+			voice->decvol = voice->vol;
-+			if (voice->start > 0)
-+				libgus_do_voice_start_position(channel,
-+				      ULTRA_MUSIC_PROGRAM(voice->handle), voice->frq,
-+				      voice->vol << 6, panning, voice->start << 4);
-+			else
-+				libgus_do_voice_start(channel,
-+				      ULTRA_MUSIC_PROGRAM(voice->handle), voice->frq,
-+				      voice->vol << 6, voice->pan << 6);
-+		} else {
-+			if (voice->changes & CH_FREQ)
-+				libgus_do_voice_frequency(channel, voice->frq);
-+			if (voice->changes & CH_VOL)
-+				libgus_do_voice_volume(channel, voice->vol << 6);
-+			if (voice->changes & CH_PAN)
-+				libgus_do_voice_pan(channel, panning);
-+			if (voice->decvol)
-+				voice->decvol -= 4;
-+		}
-+		voice->changes = 0;
-+	}
-+}
-+
-+/* Play sound: a tick, from MikMod_Update in the player thread */
-+static void Ultra_Update(void)
-+{
-+	static UWORD ultra_bpm = 0;		/* current GUS tempo */
-+	UWORD bpm = ultra_module ? ultra_module->bpm : 125;
-+
-+	if (ultra_bpm != bpm) {
-+		libgus_do_tempo((bpm * 50) / 125);
-+		ultra_bpm = bpm;
-+	}
-+
-+	UltraPlayer();
-+	libgus_do_flush();
-+}
-+
-+/* MikMod_Update's call while the module is paused: UltraPlayer silences
-+   the music's voices */
-+static void Ultra_Pause(void)
-+{
-+	UltraPlayer();
-+	libgus_do_flush();
-+}
-+
-+/* Start playback */
-+static int Ultra_PlayStart(void)
-+{
-+	int t;
-+
-+	for (t = 0; t < GUS_CHANNELS; t++) {
-+		voices[t].flags = 0;
-+		voices[t].handle = 0;
-+		voices[t].size = 0;
-+		voices[t].start = 0;
-+		voices[t].reppos = 0;
-+		voices[t].repend = 0;
-+		voices[t].changes = 0;
-+		voices[t].kick = 0;
-+		voices[t].frq = 10000;
-+		voices[t].vol = 0;
-+		voices[t].pan = ULTRA_PAN_MIDDLE;
-+		voices[t].active = 0;
-+	}
-+
-+	for (t = 0; t < GUS_CHANNELS; t++) {
-+		libgus_do_voice_pan(t, ULTRA_PAN_MIDDLE);
-+		libgus_do_voice_volume(t, 0 << 8);
-+	}
-+	libgus_do_flush();
-+
-+	return 0;
-+}
-+
-+/* Stop playback: the music's voices, the timer going on */
-+static void Ultra_PlayStop(void)
-+{
-+	int voice;
-+
-+	for(voice = 0; voice < GUS_CHANNELS; voice++)
-+		libgus_do_voice_stop(voice, 0);
-+	libgus_do_flush();
-+}
-+
-+/* Set the volume for the given voice */
-+static void Ultra_VoiceSetVolume(UBYTE voice, UWORD vol)
-+{
-+	if (voice < GUS_CHANNELS)
-+		if (vol != voices[voice].vol) {
-+			voices[voice].decvol =
-+			voices[voice].vol = vol;
-+			voices[voice].changes |= CH_VOL;
-+		}
-+}
-+
-+/* Returns the volume of the given voice */
-+static UWORD Ultra_VoiceGetVolume(UBYTE voice)
-+{
-+	return (voice < GUS_CHANNELS) ? voices[voice].vol : 0;
-+}
-+
-+/* Set the pitch for the given voice */
-+static void Ultra_VoiceSetFrequency(UBYTE voice, ULONG frq)
-+{
-+	if (voice < GUS_CHANNELS)
-+		if (frq != voices[voice].frq) {
-+			voices[voice].frq = frq;
-+			voices[voice].changes |= CH_FREQ;
-+		}
-+}
-+
-+/* Returns the frequency of the given voice */
-+static ULONG Ultra_VoiceGetFrequency(UBYTE voice)
-+{
-+	return (voice < GUS_CHANNELS) ? voices[voice].frq : 0;
-+}
-+
-+/* Set the panning position for the given voice */
-+static void Ultra_VoiceSetPanning(UBYTE voice, ULONG pan)
-+{
-+	if (voice < GUS_CHANNELS)
-+		if (pan != voices[voice].pan) {
-+			voices[voice].pan = pan;
-+			voices[voice].changes |= CH_PAN;
-+		}
-+}
-+
-+/* Returns the panning of the given voice */
-+static ULONG Ultra_VoiceGetPanning(UBYTE voice)
-+{
-+	return (voice < GUS_CHANNELS) ? voices[voice].pan : 0;
-+}
-+
-+/* Start a new sample on a voice */
-+static void Ultra_VoicePlay(UBYTE voice, SWORD handle, ULONG start,
-+							ULONG size, ULONG reppos, ULONG repend,
-+							UWORD flags)
-+{
-+	if ((voice >= GUS_CHANNELS) || (start >= size))
-+		return;
-+
-+	if (flags & SF_LOOP)
-+		if (repend > size)
-+			repend = size;
-+
-+	voices[voice].flags = flags;
-+	voices[voice].handle = handle;
-+	voices[voice].start = start;
-+	voices[voice].size = size;
-+	voices[voice].reppos = reppos;
-+	voices[voice].repend = repend;
-+	voices[voice].kick = 1;
-+	voices[voice].active = 1;
-+}
-+
-+/* Stops a voice */
-+static void Ultra_VoiceStop(UBYTE voice)
-+{
-+	if (voice < GUS_CHANNELS)
-+		voices[voice].active = 0;
-+}
-+
-+/* Returns whether a voice is stopped */
-+static BOOL Ultra_VoiceStopped(UBYTE voice)
-+{
-+	if (voice >= GUS_CHANNELS)
-+		return 1;
-+	if (voices[voice].active)
-+		return libgus_get_voice_status(voice) ? 0 : 1;
-+	else
-+		return 1;
-+}
-+
-+/* Returns current voice position */
-+static SLONG Ultra_VoiceGetPosition(UBYTE voice)
-+{
-+	/* NOTE This information can not be determined. */
-+	(void)voice;
-+	return -1;
-+}
-+
-+/* Returns voice real volume */
-+static ULONG Ultra_VoiceRealVolume(UBYTE voice)
-+{
-+	int retval = 0;
-+	if (!Ultra_VoiceStopped (voice)) {
-+		/* NOTE This information can not be accurately determined. */
-+		retval = (voices [voice].decvol) << 8;
-+		if (retval > 0xffff) retval = 0xffff;
-+	}
-+	return retval;
-+}
-+
-+MDRIVER drv_gus = {
-+	NULL,
-+	"Gravis Ultrasound native mode",
-+	"Gravis Ultrasound native mode driver v1.2",
-+	GUS_CHANNELS, 0,
-+	"ultra",
-+	"",
-+	Ultra_CommandLine,
-+	Ultra_IsThere,
-+	Ultra_SampleLoad,
-+	Ultra_SampleUnload,
-+	Ultra_SampleSpace,
-+	Ultra_SampleLength,
-+	Ultra_Init,
-+	Ultra_Exit,
-+	Ultra_Reset,
-+	Ultra_SetNumVoices,
-+	Ultra_PlayStart,
-+	Ultra_PlayStop,
-+	Ultra_Update,
-+	Ultra_Pause,
-+	Ultra_VoiceSetVolume,
-+	Ultra_VoiceGetVolume,
-+	Ultra_VoiceSetFrequency,
-+	Ultra_VoiceGetFrequency,
-+	Ultra_VoiceSetPanning,
-+	Ultra_VoiceGetPanning,
-+	Ultra_VoicePlay,
-+	Ultra_VoiceStop,
-+	Ultra_VoiceStopped,
-+	Ultra_VoiceGetPosition,
-+	Ultra_VoiceRealVolume
-+};
-diff -ruN uqm-orig/sc2/skinkmax/drv_gus.h uqm/sc2/skinkmax/drv_gus.h
---- uqm-orig/sc2/skinkmax/drv_gus.h	1969-12-31 18:00:00.000000000 -0600
-+++ uqm/sc2/skinkmax/drv_gus.h	2026-12-14 18:43:35.301085843 -0600
-@@ -0,0 +1,30 @@
-+/*
-+ * The Ur-Quan Masters on Skink Max: the GUS, shared between the music
-+ * (MikMod's player on drv_gus, drv_gus.c) and the game's sound effects
-+ * (audiodrv_gus.c). The card plays 14 voices at 44.1 kHz: the music has
-+ * the first eight, the effects the rest. Instruments in the card's
-+ * memory are numbered apart: the music's by MikMod's sample handles, the
-+ * effects' from 256.
-+ *
-+ * This program is free software; you can redistribute it and/or modify
-+ * it under the terms of the GNU General Public License as published by
-+ * the Free Software Foundation; either version 2 of the License, or
-+ * (at your option) any later version.
-+ */
-+
-+#ifndef SKINKMAX_DRV_GUS_H
-+#define SKINKMAX_DRV_GUS_H
-+
-+#include <mikmod.h>
-+
-+#define ULTRA_VOICES		14
-+#define ULTRA_MUSIC_VOICES	8
-+#define ULTRA_MUSIC_PROGRAM(handle)	((unsigned int)(handle))
-+#define ULTRA_SFX_PROGRAM_FIRST	256
-+
-+extern MDRIVER drv_gus;
-+
-+/* The module playing, or NULL; set with MikMod_Lock held */
-+extern MODULE *ultra_module;
-+
-+#endif
 diff -ruN uqm-orig/sc2/skinkmax/Makefile uqm/sc2/skinkmax/Makefile
 --- uqm-orig/sc2/skinkmax/Makefile	1969-12-31 18:00:00.000000000 -0600
-+++ uqm/sc2/skinkmax/Makefile	2026-12-14 18:45:50.253771321 -0600
-@@ -0,0 +1,62 @@
++++ uqm/sc2/skinkmax/Makefile	2026-12-18 12:04:50.916456976 -0600
+@@ -0,0 +1,61 @@
 +# The Ur-Quan Masters for Skink Max: the game, with skinkmax/ in place of
 +# SDL 2. Run from sc2/:
 +#   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
@@ -1396,8 +617,7 @@ diff -ruN uqm-orig/sc2/skinkmax/Makefile uqm/sc2/skinkmax/Makefile
 +	src/libs/threads/sdl/sdlthreads.c \
 +	src/libs/sound/mixer/sdl/audiodrv_sdl.c, \
 +	$(shell sed -n "/^sources = \[/,/^\]/s/.*'\(src\/[^']*\)'.*/\1/p" meson.build))
-+PORT_SRCS := sys sdl_skinkmax sdl_tables surface video \
-+	drv_gus audiodrv_gus
++PORT_SRCS := sys sdl_skinkmax sdl_tables surface video audiodrv_gus
 +
 +# meson.build's defines, with the game's POSIX threads for SDL's, and the
 +# GUS's music (SKINKMAX_GUS); skinkmax/'s SDL headers found first
@@ -5253,6 +4473,38 @@ diff -ruN uqm-orig/sc2/skinkmax/sys.h uqm/sc2/skinkmax/sys.h
 +int SM_HasBit(const unsigned long *bits, int bit);
 +
 +#endif
+diff -ruN uqm-orig/sc2/skinkmax/ultra.h uqm/sc2/skinkmax/ultra.h
+--- uqm-orig/sc2/skinkmax/ultra.h	1969-12-31 18:00:00.000000000 -0600
++++ uqm/sc2/skinkmax/ultra.h	2026-12-18 12:04:50.904291180 -0600
+@@ -0,0 +1,28 @@
++/*
++ * The Ur-Quan Masters on Skink Max: the GUS, shared between the music
++ * (MikMod's player on its GUS driver, drv_ultra, which opens the card)
++ * and the game's sound effects (audiodrv_gus.c). The card plays 14
++ * voices at 44.1 kHz: the music has the first eight, the effects the
++ * rest. Instruments in the card's memory are numbered apart: the music's
++ * by MikMod's sample handles, below 256, the effects' from 256.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License, or
++ * (at your option) any later version.
++ */
++
++#ifndef SKINKMAX_ULTRA_H
++#define SKINKMAX_ULTRA_H
++
++#define ULTRA_VOICES		14
++#define ULTRA_MUSIC_VOICES	8
++#define ULTRA_SFX_PROGRAM_FIRST	256
++
++/* drv_ultra's options for them, MikMod_Init's */
++#define ULTRA_STR_(n)		#n
++#define ULTRA_STR(n)		ULTRA_STR_(n)
++#define ULTRA_OPTIONS		"voices=" ULTRA_STR (ULTRA_VOICES) \
++				",music=" ULTRA_STR (ULTRA_MUSIC_VOICES)
++
++#endif
 diff -ruN uqm-orig/sc2/skinkmax/video.c uqm/sc2/skinkmax/video.c
 --- uqm-orig/sc2/skinkmax/video.c	1969-12-31 18:00:00.000000000 -0600
 +++ uqm/sc2/skinkmax/video.c	2026-12-14 20:37:58.773449101 -0600
@@ -5764,13 +5016,13 @@ diff -ruN uqm-orig/sc2/src/libs/graphics/sdl/canvas.c uqm/sc2/src/libs/graphics/
  			// Optimization: speed is criticial on larger images;
 diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/decoders/modaud.c
 --- uqm-orig/sc2/src/libs/sound/decoders/modaud.c	2024-06-10 14:06:21.000000000 -0500
-+++ uqm/sc2/src/libs/sound/decoders/modaud.c	2026-12-14 18:45:19.574603906 -0600
++++ uqm/sc2/src/libs/sound/decoders/modaud.c	2026-12-18 12:05:07.322182956 -0600
 @@ -29,6 +29,9 @@
  #include "libs/sound/audiocore.h"
  #include "libs/log.h"
  #include "modaud.h"
 +#ifdef SKINKMAX_GUS
-+#	include "drv_gus.h"
++#	include "ultra.h"
 +#endif
  
  #ifdef USE_INTERNAL_MIKMOD
@@ -5799,7 +5051,7 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
 +#ifdef SKINKMAX_GUS
 +	// Skink Max: MikMod plays the modules on the GUS itself, the card's
 +	// voices mixing them, as the DOS game played its music
-+	MikMod_RegisterDriver (&drv_gus);
++	MikMod_RegisterDriver (&drv_ultra);
 +	MikMod_RegisterAllLoaders ();
 +	md_mode = DMODE_STEREO|DMODE_16BITS;
 +	md_mixfreq = 44100;
@@ -5809,7 +5061,7 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
      MikMod_RegisterDriver (&moda_mmout_drv);
      MikMod_RegisterAllLoaders ();
  
-@@ -279,6 +295,7 @@
+@@ -279,10 +295,15 @@
  		md_mixfreq = 44100;
  		md_reverb = 0;
  	}
@@ -5817,17 +5069,14 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
  	
  	md_pansep = 64;
  
-@@ -387,6 +404,10 @@
- 	
- 	if (moda->module)
- 	{
 +#ifdef SKINKMAX_GUS
-+		if (moda->module == ultra_module)
-+			moda_StopModule ();
++	if (MikMod_Init (ULTRA_OPTIONS))
++#else
+ 	if (MikMod_Init (NULL))
 +#endif
- 		Player_Free (moda->module);
- 		moda->module = NULL;
- 	}
+ 	{
+ 		log_add (log_Error, "MikMod_Init() failed, %s", 
+ 			MikMod_strerror (MikMod_errno));
 @@ -395,6 +416,13 @@
  static int
  moda_Decode (THIS_PTR, void* buf, sint32 bufsize)
@@ -5870,7 +5119,7 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
  
  	return 0;
  }
-@@ -428,3 +465,70 @@
+@@ -428,3 +465,60 @@
  	TFB_ModSoundDecoder* moda = (TFB_ModSoundDecoder*) This;
  	return moda->module->sngpos;
  }
@@ -5886,14 +5135,6 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
 +			((TFB_ModSoundDecoder*) decoder)->module;
 +}
 +
-+static void
-+moda_SetPlaying (MODULE *mod)
-+{
-+	MikMod_Lock ();
-+	ultra_module = mod;
-+	MikMod_Unlock ();
-+}
-+
 +void
 +moda_PlayModule (TFB_SoundDecoder *decoder, bool looping)
 +{
@@ -5903,7 +5144,6 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
 +	// Once through, or round again from the start, as the stream's
 +	// decoder would be rewound
 +	mod->wrap = looping;
-+	moda_SetPlaying (mod);
 +	Player_Start (mod);
 +	Player_SetPosition (0);
 +}
@@ -5912,7 +5152,6 @@ diff -ruN uqm-orig/sc2/src/libs/sound/decoders/modaud.c uqm/sc2/src/libs/sound/d
 +moda_StopModule (void)
 +{
 +	Player_Stop ();
-+	moda_SetPlaying (NULL);
 +}
 +
 +bool

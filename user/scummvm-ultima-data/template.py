@@ -1,6 +1,8 @@
 pkgname = "scummvm-ultima-data"
 pkgver = "2026.4.0"
-pkgrel = 3
+# r4: the r3 it replaces was scummvm's subpackage, which needed scummvm
+# 2026.4.0-r3 exactly
+pkgrel = 4
 depends = ["scummvm"]
 pkgdesc = "ScummVM: Ultima engine data"
 license = "GPL-3.0-or-later"

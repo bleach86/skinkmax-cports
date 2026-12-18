@@ -34,7 +34,6 @@
 */
 
 #include "soundio_skinkmax.h"
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +41,7 @@
 
 extern "C" {
 #include <dosgus.h>
+#include <gusvoice.h>
 }
 
 enum
@@ -121,20 +121,6 @@ static unsigned Slot_Address(SampleTrackerTypeImp* st, int slot)
 static unsigned short Frequency(int rate)
 {
     return (unsigned short)(((((unsigned)rate << 9) + (MIX_RATE >> 1)) / MIX_RATE) << 1);
-}
-
-/*
-** A volume of 0 to 65536, linear, as the GF1's: logarithmic, an octave
-** in each 0x1000.
-*/
-static unsigned short Gus_Volume(unsigned volume)
-{
-    if (volume == 0) {
-        return 0;
-    }
-
-    int v = (int)(4096.0f * (16.0f + log2f(volume / 65536.0f)));
-    return v < 0 ? 0 : v > 0xfff0 ? 0xfff0 : (unsigned short)(v & 0xfff0);
 }
 
 static void Set_Voice_Volume(SampleTrackerTypeImp* st)
@@ -477,7 +463,7 @@ SampleTrackerTypeImp* SoundImp_Init_Sample(int bits_per_sample, bool stereo, int
                 st->Rate = rate;
                 st->SlotSamples = SLOT_SAMPLES;
                 st->UnusedBufferCount = BUFFER_COUNT;
-                st->Volume = Gus_Volume(65536);
+                st->Volume = gus_voice_gvol(65535);
                 st->Fresh = true;
                 voices[v] = st;
             }
@@ -503,7 +489,7 @@ void SoundImp_Set_Sample_Attributes(SampleTrackerTypeImp* st, int bits_per_sampl
 void SoundImp_Set_Sample_Volume(SampleTrackerTypeImp* st, unsigned int volume)
 {
     __gus_lock();
-    st->Volume = Gus_Volume(volume);
+    st->Volume = gus_voice_gvol(volume);
     Set_Voice_Volume(st);
     __gus_unlock();
 }

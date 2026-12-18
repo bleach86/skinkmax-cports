@@ -1,0 +1,9 @@
+prefix=/usr
+libdir=${prefix}/lib
+includedir=${prefix}/include/jfaudiolib
+
+Name: jfaudiolib
+Description: Apogee Sound System, as Jonathon Fowler's ports have it
+Version: 0
+Cflags: -I${includedir}
+Libs: -L${libdir} -ljfaudiolib

@@ -1,6 +1,6 @@
 pkgname = "scummvm"
 pkgver = "2026.4.0"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "configure"
 # ScummVM's own configure, not autoconf's: the Skink Max backend

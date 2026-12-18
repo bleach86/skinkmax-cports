@@ -1192,7 +1192,7 @@ new file mode 100644
 index 0000000..8b0136d
 --- /dev/null
 +++ b/backends/platform/skinkmax/skinkmax-opl.cpp
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,224 @@
 +/* ScummVM - Graphic Adventure Engine
 + *
 + * ScummVM is the legal property of its developers, whose names
@@ -1217,8 +1217,9 @@ index 0000000..8b0136d
 +/*
 + * Skink Max's OPL3: the chip itself, its four ports mapped from
 + * /dev/opl3 as bytes 0 to 3, laid out as an ISA card's at 0x388 (0 the
-+ * index, 1 the data, 2 the second bank's index, 3 its data). The core
-+ * holds a write until the chip has taken it, so no delays.
++ * index, 1 the data, 2 the second bank's index, 3 its data). Each write
++ * waits as ScummVM's driver for a real chip on the parallel port does
++ * (audio/opl2lpt.cpp): 4 us after the index, 23 us after the data.
 + *
 + * The callbacks run on a thread of their own at the rate asked for,
 + * not through the timer manager, which RealChip limits to 100 a second
@@ -1350,7 +1351,9 @@ index 0000000..8b0136d
 +		return;
 +	const int bank = (r >> 7) & 2;
 +	_ports[bank] = r & 0xff;
++	usleep(4);		// 3.3 us
 +	_ports[bank + 1] = v;
++	usleep(23);
 +}
 +
 +void OPL::setCallbackFrequency(int timerFrequency) {

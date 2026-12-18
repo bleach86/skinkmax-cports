@@ -1,11 +1,11 @@
 pkgname = "scummvm"
 pkgver = "2026.4.0"
-pkgrel = 3
+pkgrel = 5
 archs = ["riscv64"]
 build_style = "configure"
 # ScummVM's own configure, not autoconf's: the Skink Max backend
-# (patches/01-skinkmax.patch) in place of SDL, its engines as plugins
-# loaded as a game starts. MT-32 emulation and the scalers are left out:
+# (patches/01-skinkmax.patch) in place of SDL, its engines as plugins.
+# MT-32 emulation and the scalers are left out:
 # the first is far beyond a 70 MHz CPU, the second only SDL's backend uses.
 # So are the engines no game of which can run here: the 3D ones, and those
 # whose games all need a screen bigger than the framebuffer's 640x480
@@ -49,6 +49,7 @@ makedepends = [
     "giflib-devel",
     "libjpeg-turbo-devel",
     "libmikmod-devel",
+    "libopl3-devel",
     "libpng-devel",
     "libtheora-devel",
     "libvorbis-devel",

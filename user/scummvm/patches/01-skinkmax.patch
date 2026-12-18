@@ -1189,10 +1189,9 @@ index 0000000..9226ef2
 +#endif
 diff --git a/backends/platform/skinkmax/skinkmax-opl.cpp b/backends/platform/skinkmax/skinkmax-opl.cpp
 new file mode 100644
-index 0000000..8b0136d
 --- /dev/null
 +++ b/backends/platform/skinkmax/skinkmax-opl.cpp
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,213 @@
 +/* ScummVM - Graphic Adventure Engine
 + *
 + * ScummVM is the legal property of its developers, whose names
@@ -1215,11 +1214,14 @@ index 0000000..8b0136d
 + */
 +
 +/*
-+ * Skink Max's OPL3: the chip itself, its four ports mapped from
-+ * /dev/opl3 as bytes 0 to 3, laid out as an ISA card's at 0x388 (0 the
-+ * index, 1 the data, 2 the second bank's index, 3 its data). Each write
-+ * waits as ScummVM's driver for a real chip on the parallel port does
-+ * (audio/opl2lpt.cpp): 4 us after the index, 23 us after the data.
++ * Skink Max's OPL3: the chip itself, through libopl3. Each write waits as
++ * ScummVM's driver for a real chip on the parallel port does
++ * (audio/opl2lpt.cpp): 4 us after the index, 23 us after the data, 17
++ * and 96 ISA accesses' time, the port's write and 16 or 95 more, spun on
++ * the clock by libopl3 (a sleep would take the timer slack's 50 us more),
++ * under its lock, as the callback thread and the engine's both write.
++ * One instance has the chip at a time, as one program has /dev/opl3; the
++ * kernel resets it as it's closed.
 + *
 + * The callbacks run on a thread of their own at the rate asked for,
 + * not through the timer manager, which RealChip limits to 100 a second
@@ -1233,12 +1235,11 @@ index 0000000..8b0136d
 +#include "audio/fmopl.h"
 +
 +#include <errno.h>
-+#include <fcntl.h>
 +#include <pthread.h>
 +#include <string.h>
 +#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
++
++#include <libopl3.h>
 +
 +namespace OPL {
 +namespace SkinkMax {
@@ -1265,8 +1266,7 @@ index 0000000..8b0136d
 +	void out(int r, int v);
 +
 +	Config::OplType _type;
-+	int _fd;
-+	volatile uint8 *_ports;
++	bool _open;
 +	int _index;
 +
 +	pthread_t _thread;
@@ -1276,33 +1276,26 @@ index 0000000..8b0136d
 +};
 +
 +OPL::OPL(Config::OplType type) :
-+	_type(type), _fd(-1), _ports(nullptr), _index(0), _threadRunning(false),
++	_type(type), _open(false), _index(0), _threadRunning(false),
 +	_threadStop(false), _freq(0) {
 +}
 +
 +OPL::~OPL() {
 +	stop();
-+	if (_ports) {
-+		reset();
-+		munmap((void *)_ports, 4096);
-+		close(_fd);
-+	}
++	if (_open)
++		opl3_close();
 +}
 +
 +bool OPL::init() {
-+	_fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+	if (_fd < 0) {
++	if (opl3_is_open()) {
++		warning("/dev/opl3: %s", strerror(EBUSY));
++		return false;
++	}
++	if (opl3_open() < 0) {
 +		warning("/dev/opl3: %s", strerror(errno));
 +		return false;
 +	}
-+	void *ports = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, _fd, 0);
-+	if (ports == MAP_FAILED) {
-+		warning("mmap /dev/opl3: %s", strerror(errno));
-+		close(_fd);
-+		_fd = -1;
-+		return false;
-+	}
-+	_ports = (volatile uint8 *)ports;
++	_open = true;
 +	reset();
 +	return true;
 +}
@@ -1347,13 +1340,8 @@ index 0000000..8b0136d
 +}
 +
 +void OPL::out(int r, int v) {
-+	if (!_ports)
-+		return;
-+	const int bank = (r >> 7) & 2;
-+	_ports[bank] = r & 0xff;
-+	usleep(4);		// 3.3 us
-+	_ports[bank + 1] = v;
-+	usleep(23);
++	if (_open)
++		opl3_write(r & 0x1ff, v, 16, 95);
 +}
 +
 +void OPL::setCallbackFrequency(int timerFrequency) {
@@ -2563,22 +2551,18 @@ index ff45575..236e1fd 100755
  _sdlconfig=sdl2-config
  _prefer_sdl3=no
  _libcurlconfig=curl-config
-@@ -4369,6 +4369,14 @@ case $_backend in
+@@ -4369,6 +4369,10 @@ case $_backend in
  		append_var DEFINES "-DUSE_NULL_DRIVER"
  		_text_console=yes
  		;;
 +	skinkmax)
-+		# the engine plugins loaded one at a time, as a game starts, not
-+		# all of them as ScummVM does: loading them all took 12 seconds
-+		# at 70 MHz before the launcher showed, and the detection is
-+		# built into the executable
-+		append_var DEFINES "-DSKINKMAX -DUNCACHED_PLUGINS"
-+		append_var LIBS "-lasound -lpthread"
++		append_var DEFINES "-DSKINKMAX"
++		append_var LIBS "-lopl3 -lasound -lpthread"
 +		;;
  	opendingux | miyoo | miyoomini | sailfish)
  		_sdlconfig=sdl-config
  		_sdl=auto
-@@ -4864,7 +4872,7 @@ fi
+@@ -4864,7 +4868,7 @@ fi
  # Enable 16bit support only for backends which support it
  #
  case $_backend in

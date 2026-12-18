@@ -1,6 +1,6 @@
 pkgname = "abuse"
 pkgver = "0.9.1"
-pkgrel = 5
+pkgrel = 6
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -16,13 +16,11 @@ sha256 = "73d41d11a1d3681d32a2073182a4132fe4cf92bf45db344b516aa915259bee09"
 # The Skink Max layer (files/skinkmax/, on libskinkmax) in place of
 # src/sdlport's SDL 2: the 320x200 picture on the framebuffer, the
 # keyboard from the virtual terminal, the mouse and pads from their event
-# devices (the pads as upstream's SDL game controllers), the sound
-# effects through ALSA, the music (the HMI files as MIDI, upstream's
-# hmi.cpp) on the OPL3 by Apogee's AL_MIDI: jfaudiolib, the shared library
-# duke3d's also on. ABUSE_FPS=n gives the frame rate every n seconds,
-# ABUSE_BENCH=from,to the frames between those seconds, then quits.
-# The data, public domain, in /usr/share/games/abuse, with abuse-sfx's
-# sfx and music; each player's settings and saves in ~/.abuse
+# devices (the pads as upstream's SDL game controllers), the sound effects
+# through ALSA, the music (the HMI files as MIDI, upstream's hmi.cpp) on
+# the OPL3 by Apogee's AL_MIDI: jfaudiolib, the shared library duke3d's
+# also on. The data, public domain, in /usr/share/games/abuse, with
+# abuse-sfx's sfx and music; each player's settings and saves in ~/.abuse
 tool_flags = {
     "CFLAGS": ["-O3", "-flto"],
     "CXXFLAGS": ["-O3", "-flto"],

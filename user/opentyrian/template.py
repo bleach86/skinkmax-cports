@@ -1,6 +1,6 @@
 pkgname = "opentyrian"
 pkgver = "2.1.20260913"
-pkgrel = 6
+pkgrel = 7
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -26,13 +26,9 @@ sha256 = "dbcd96383d4fa571137242c36bd7eca054cf5a08a9bf2eec15ef230d6e60680d"
 # (patches/01-skinkmax.patch) writing the chip's registers as on DOS, its
 # volume and silence set on the chip. No network game, which needs
 # SDL_net. SDL's window gets the focus as it's shown, and the game, as it
-# plays, waits for it: the focus is sent at the start. TYRIAN_FPS=n gives
-# the frame rate every n seconds, TYRIAN_BENCH=from,to the frames between
-# those seconds, then quits: with --no-xmas and left alone, the title
-# screen plays demo.1 from 43 s on, and 45,145 gives 34.78 fps against the
-# game's 34.8 (its 69.57 Hz timer, a frame every 2 ticks); 32.6 at -O2.
-# The data in /usr/share/games/tyrian, tyrian-data's; each player's
-# settings and saves in ~/.config/opentyrian
+# plays, waits for it: the focus is sent at the start. The data in
+# /usr/share/games/tyrian, tyrian-data's; each player's settings and saves
+# in ~/.config/opentyrian
 tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 # no tests
 options = ["!check"]

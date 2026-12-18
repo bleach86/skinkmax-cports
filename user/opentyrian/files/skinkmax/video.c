@@ -51,9 +51,6 @@ SDL_Window *main_window = NULL;
 static SDL_PixelFormat rgb888 = { 0, 32, 4 };
 SDL_PixelFormat *main_window_tex_format = &rgb888;
 
-static void count_init(void);
-static void count_frame(void);
-
 /* ---------------------------------------------------------------- surfaces */
 
 static SDL_PixelFormat format_8bit = { 0, 8, 1 };
@@ -228,7 +225,6 @@ void init_video(void)
 
 	JE_clr256(VGAScreen);
 	init_scaler(scaler);
-	count_init();
 }
 
 void deinit_video(void)
@@ -281,7 +277,6 @@ void JE_clr256(SDL_Surface *screen)
 
 void JE_showVGA(void)
 {
-	count_frame();
 	put_palette();
 	SM_FbPresent((const uint8_t *)VGAScreen->pixels, VGAScreen->pitch);
 }
@@ -303,63 +298,4 @@ void scaleWindowDistanceToScreen(Sint32 *const inout_x, Sint32 *const inout_y)
 {
 	(void)inout_x;
 	(void)inout_y;
-}
-
-/* ------------------------------------------------------------- frame rate */
-
-/* With TYRIAN_FPS=n, the frame rate every n seconds. A benchmark: with
- * TYRIAN_BENCH=from,to, the frames shown between those seconds after
- * the start, and the game quits after them */
-static uint64_t fps_every, fps_start;
-static long fps_frames;
-static uint64_t bench_start, bench_from, bench_to;
-static long bench_frames;
-
-static void count_init(void)
-{
-	const char *env;
-	int from, to;
-
-	env = getenv("TYRIAN_FPS");
-	if (env && atoi(env) > 0)
-		fps_every = (uint64_t)atoi(env) * 1000000u;
-	env = getenv("TYRIAN_BENCH");
-	if (env && sscanf(env, "%d,%d", &from, &to) == 2 && from >= 0 && to > from)
-	{
-		bench_start = SM_Micros();
-		bench_from = (uint64_t)from * 1000000u;
-		bench_to = (uint64_t)to * 1000000u;
-	}
-}
-
-static void count_frame(void)
-{
-	uint64_t t;
-
-	if (bench_to)
-	{
-		t = SM_Micros() - bench_start;
-		if (t >= bench_from && t < bench_to)
-			bench_frames++;
-		if (t >= bench_to)
-		{
-			fprintf(stderr, "opentyrian: bench: %ld frames from %.0f to %.0f s, %.2f fps\n",
-					bench_frames, bench_from / 1e6, bench_to / 1e6,
-					bench_frames * 1e6 / (bench_to - bench_from));
-			exit(EXIT_SUCCESS);
-		}
-	}
-	if (!fps_every)
-		return;
-	t = SM_Micros();
-	if (!fps_start)
-		fps_start = t;
-	fps_frames++;
-	if (t - fps_start >= fps_every)
-	{
-		fprintf(stderr, "opentyrian: %ld frames in %.2f s, %.2f fps\n", fps_frames,
-				(t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
-		fps_start = t;
-		fps_frames = 0;
-	}
 }

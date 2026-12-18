@@ -44,7 +44,6 @@ byte *displayofs;
 boolean graphicsmode = false;
 
 void DrawCenterAim();
-static void count_init(void);
 
 #define SRC_W 320
 #define SRC_H 200
@@ -109,7 +108,6 @@ void GraphicsMode(void)
 		frame = calloc(1, SRC_W * SRC_H);
 		if (!frame)
 			Error("Out of memory for the screen\n");
-		count_init();
 	}
 
 	VL_PutHWPalette(hw_palette);
@@ -258,72 +256,11 @@ void VL_ClearVideo(byte color)
 	memset(frame, color, SRC_W * SRC_H);
 }
 
-/* With ROTT_FPS=n, the frame rate every n seconds. A benchmark: with
- * ROTT_BENCH=from,to, the frames shown between those seconds after the
- * start, and the game quits after them. Started with DEMOEXIT and left
- * alone, the game plays its demos, in real time, so every run draws the
- * same scenes */
-static uint64_t fps_every, fps_start;
-static long fps_frames;
-static uint64_t bench_start, bench_from, bench_to;
-static long bench_frames;
-
-static void count_init(void)
-{
-	const char *env;
-	int from, to;
-
-	env = getenv("ROTT_FPS");
-	if (env && atoi(env) > 0)
-		fps_every = (uint64_t)atoi(env) * 1000000u;
-	env = getenv("ROTT_BENCH");
-	if (env && sscanf(env, "%d,%d", &from, &to) == 2 && from >= 0 && to > from)
-	{
-		bench_start = SM_Micros();
-		bench_from = (uint64_t)from * 1000000u;
-		bench_to = (uint64_t)to * 1000000u;
-	}
-}
-
-static void count_frame(void)
-{
-	uint64_t t;
-
-	if (bench_to)
-	{
-		t = SM_Micros() - bench_start;
-		if (t >= bench_from && t < bench_to)
-			bench_frames++;
-		if (t >= bench_to)
-		{
-			fprintf(stderr, "rott: bench: %ld frames from %.0f to %.0f s, %.2f fps\n",
-					bench_frames, bench_from / 1e6, bench_to / 1e6,
-					bench_frames * 1e6 / (bench_to - bench_from));
-			bench_to = 0;
-			QuitGame();
-		}
-	}
-	if (!fps_every)
-		return;
-	t = SM_Micros();
-	if (!fps_start)
-		fps_start = t;
-	fps_frames++;
-	if (t - fps_start >= fps_every)
-	{
-		fprintf(stderr, "rott: %ld frames in %.2f s, %.2f fps\n", fps_frames,
-				(t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
-		fps_start = t;
-		fps_frames = 0;
-	}
-}
-
 /* The frame into the page not shown, then shown */
 static void show_frame(void)
 {
 	if (!frame || !fb_ready)
 		return;
-	count_frame();
 	SM_FbPresent(frame, SRC_W);
 }
 

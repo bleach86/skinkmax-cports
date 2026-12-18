@@ -27,9 +27,6 @@ CPPFLAGS += -DDATADIR=\"/usr/share/games/jfduke3d\"
 CPPFLAGS += $(shell $(PKG_CONFIG) --cflags jfaudiolib)
 UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
 LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lskinkmax -lpthread -lm
-# The layer's environment variables, DUKE3D_FPS and DUKE3D_BENCH; the
-# benchmark quits by the game's gameexit
-PORT_CPPFLAGS := -DGAME_ENV=\"DUKE3D\" -DBENCH_GAMEEXIT
 
 ENGINE_SRCS := a-c asmprot baselayer cache1d compat crc32 defs engine kplib mmulti \
 	osd pragmas scriptfile textfont talltextfont smalltextfont version
@@ -60,4 +57,4 @@ $(BUILD)/game/%.o: $(GAME)/%.c
 
 $(BUILD)/port/%.o: skinkmax/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(PORT_CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@

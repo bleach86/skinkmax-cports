@@ -11,11 +11,6 @@
  *              button
  *   timer    : CLOCK_MONOTONIC
  *
- * Duke Nukem 3D's and Shadow Warrior's both: GAME_ENV, from the Makefile,
- * names the game's environment variables (DUKE3D for DUKE3D_FPS ...);
- * BENCH_GAMEEXIT, if defined, has the benchmark quit by the game's own
- * gameexit, not the engine's quitevent, which Duke Nukem 3D doesn't read.
- *
  * Copyright (C) 2026 czduke contributors
  *
  * This program is free software; you can redistribute it and/or
@@ -171,51 +166,6 @@ const char *getdisplayname(int display)
     return display == 0 ? "Skink Max" : NULL;
 }
 
-/* The frame rate, for measuring: frames shown and the time they took,
- * printed every GAME_ENV_FPS seconds when that's set */
-static int fps_every;
-static uint64_t fps_start;
-static long fps_frames;
-
-/* A benchmark: with GAME_ENV_BENCH=from,to, the frames shown between those
- * seconds after the start, and the game quits after them. Left alone, the
- * game plays its first demo then, in real time, so every run draws the
- * same scenes */
-#ifdef BENCH_GAMEEXIT
-extern void gameexit(const char *msg);
-#define bench_quit() gameexit("")
-#else
-#define bench_quit() (quitevent = 1)
-#endif
-static uint64_t bench_start, bench_from, bench_to;
-static long bench_frames;
-
-static void count_frame(void)
-{
-    uint64_t t;
-
-    if (bench_to) {
-        t = now_us() - bench_start;
-        if (t >= bench_from && t < bench_to) bench_frames++;
-        if (t >= bench_to) {
-            buildprintf("%s: bench: %ld frames from %.0f to %.0f s, %.2f fps\n", program_invocation_short_name,
-                        bench_frames, bench_from / 1e6, bench_to / 1e6, bench_frames * 1e6 / (bench_to - bench_from));
-            bench_to = 0;
-            bench_quit();
-        }
-    }
-    if (!fps_every) return;
-    t = now_us();
-    if (!fps_start) fps_start = t;
-    fps_frames++;
-    if (t - fps_start >= (uint64_t)fps_every * 1000000u) {
-        buildprintf("%s: %ld frames in %.2f s, %.2f fps\n", program_invocation_short_name, fps_frames,
-                (t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
-        fps_start = t;
-        fps_frames = 0;
-    }
-}
-
 void showframe(void)
 {
     int i;
@@ -236,7 +186,6 @@ void showframe(void)
     }
 
     SM_FbPresent(frame, bytesperline);
-    count_frame();
 }
 
 int setpalette(int start, int num, unsigned char *dapal)
@@ -460,20 +409,7 @@ int handleevents(void)
 
 int initsystem(void)
 {
-    const char *env;
-
     buildprintf("Skink Max system interface (framebuffer, console keyboard, evdev mouse)\n");
-    env = getenv(GAME_ENV "_FPS");
-    if (env && atoi(env) > 0) fps_every = atoi(env);
-    env = getenv(GAME_ENV "_BENCH");
-    if (env) {
-        int from, to;
-        if (sscanf(env, "%d,%d", &from, &to) == 2 && from >= 0 && to > from) {
-            bench_start = now_us();
-            bench_from = (uint64_t)from * 1000000u;
-            bench_to = (uint64_t)to * 1000000u;
-        }
-    }
     atexit(uninitsystem);
     return 0;
 }

@@ -44,9 +44,6 @@ int xres, yres;
 extern palette *lastl;
 extern flags_struct flags;
 
-static void count_init(void);
-static void count_frame(void);
-
 /* The screen as the game last sent it, 8 bits a pixel */
 static uint8_t *frame;
 
@@ -88,7 +85,6 @@ void set_mode(int argc, char **argv)
         show_startup_error("Video : out of memory for the screen\n");
         exit(1);
     }
-    count_init();
 
     printf("Video : %dx%d 8bpp (framebuffer)\n", xres, yres);
 
@@ -207,63 +203,5 @@ void update_window_done()
 {
     if (frame == NULL)
         return;
-    count_frame();
     SM_FbPresent(frame, xres);
-}
-
-// With ABUSE_FPS=n, the frame rate every n seconds. A benchmark: with
-// ABUSE_BENCH=from,to, the frames shown between those seconds after the
-// start, and the game quits after them
-static uint64_t fps_every, fps_start;
-static long fps_frames;
-static uint64_t bench_start, bench_from, bench_to;
-static long bench_frames;
-
-static void count_init(void)
-{
-    const char *env;
-    int from, to;
-
-    env = getenv("ABUSE_FPS");
-    if (env && atoi(env) > 0)
-        fps_every = (uint64_t)atoi(env) * 1000000u;
-    env = getenv("ABUSE_BENCH");
-    if (env && sscanf(env, "%d,%d", &from, &to) == 2 && from >= 0 && to > from)
-    {
-        bench_start = SM_Micros();
-        bench_from = (uint64_t)from * 1000000u;
-        bench_to = (uint64_t)to * 1000000u;
-    }
-}
-
-static void count_frame(void)
-{
-    uint64_t t;
-
-    if (bench_to)
-    {
-        t = SM_Micros() - bench_start;
-        if (t >= bench_from && t < bench_to)
-            bench_frames++;
-        if (t >= bench_to)
-        {
-            fprintf(stderr, "abuse: bench: %ld frames from %.0f to %.0f s, %.2f fps\n",
-                    bench_frames, bench_from / 1e6, bench_to / 1e6,
-                    bench_frames * 1e6 / (bench_to - bench_from));
-            exit(0);
-        }
-    }
-    if (!fps_every)
-        return;
-    t = SM_Micros();
-    if (!fps_start)
-        fps_start = t;
-    fps_frames++;
-    if (t - fps_start >= fps_every)
-    {
-        fprintf(stderr, "abuse: %ld frames in %.2f s, %.2f fps\n", fps_frames,
-                (t - fps_start) / 1e6, fps_frames * 1e6 / (t - fps_start));
-        fps_start = t;
-        fps_frames = 0;
-    }
 }

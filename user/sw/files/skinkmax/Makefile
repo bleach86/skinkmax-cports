@@ -29,8 +29,6 @@ CPPFLAGS += -DDATADIR=\"/usr/share/games/jfsw\"
 CPPFLAGS += $(shell $(PKG_CONFIG) --cflags jfaudiolib)
 UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
 LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lskinkmax -lpthread -lm
-# Duke Nukem 3D's layer; its environment variables SW_FPS and SW_BENCH
-PORT_CPPFLAGS := -DGAME_ENV=\"SW\"
 
 ENGINE_SRCS := a-c asmprot baselayer cache1d compat crc32 defs engine kplib mmulti \
 	osd pragmas scriptfile textfont talltextfont smalltextfont version
@@ -66,4 +64,4 @@ $(BUILD)/game/%.o: $(GAME)/%.c
 
 $(BUILD)/port/%.o: skinkmax/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CPPFLAGS) $(PORT_CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@

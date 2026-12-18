@@ -1,0 +1,190 @@
+/*
+ * libskinkmax: what a game ported to Skink Max stands on, in place of
+ * SDL: the console it runs on, its keyboard, the mouse, the pads, the
+ * framebuffer, the time and the sound's output. Each port's own copy of
+ * this layer (Duke Nukem 3D's, from czduke's czlayer.c, then Rise of the
+ * Triad's, Cave Story's, Omnispeak's ...) made one library.
+ *
+ *   console  : the one the game is started from, or, started from
+ *              elsewhere (an X terminal, SSH), the first free one, in
+ *              graphics mode, its modes put back as the game exits or
+ *              on a fatal signal
+ *   keyboard : that console's, read raw (K_MEDIUMRAW): Linux keycodes
+ *   mouse    : the first event device with X and Y movement and a left
+ *              button
+ *   pads     : the event devices with X and Y axes and a joystick's or
+ *              a pad's buttons
+ *   screen   : /dev/fb0, in an 8-bit or a 32-bit mode two pages high,
+ *              each frame drawn into the page not shown, then shown
+ *   sound    : ALSA's default PCM, 16-bit, filled by a thread of its own
+ *   time     : CLOCK_MONOTONIC
+ *
+ * Messages begin with the program's name. Link with -lskinkmax.
+ *
+ * Copyright (C) 2026 Skink Max
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
+
+#ifndef LIBSKINKMAX_H
+#define LIBSKINKMAX_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------ time */
+
+/* Microseconds since the first call */
+uint64_t SM_Micros(void);
+/* Sleeps ms milliseconds, signals or not */
+void SM_Sleep(int ms);
+
+/* --------------------------------------------------------------- console */
+
+/* The console in graphics mode with its keyboard raw: 0, or -1 with the
+   reason printed. Its modes are put back at exit and on a fatal signal */
+int SM_ConsoleOpen(void);
+/* Its modes put back now, after the hooks have run */
+void SM_ConsoleRestore(void);
+/* fn run as the console is put back, first, before its text mode
+   (up to 8: the screen's mode, the sound ...) */
+void SM_AtRestore(void (*fn)(void));
+/* A DOS game's text screen, 80x25 cells of a character (code page 437)
+   and its attribute, printed in colour once the console is back */
+void SM_SetEndScreen(const uint16_t *cells);
+
+/* -------------------------------------------------------------- keyboard */
+
+/* key(code, pressed) for each key pressed or released since the last
+   call: Linux's keycodes (KEY_ESC ...) */
+void SM_PollKeyboard(void (*key)(int code, int pressed));
+/* The console's descriptor, readable when a key is waiting (for poll),
+   or -1 before SM_ConsoleOpen */
+int SM_KeyboardFd(void);
+
+/* --------------------------------------------------------- event devices */
+
+/* The event devices in /dev/input order (event0, event1 ... event63) */
+int SM_EventPaths(char paths[][32], int max);
+/* Bit bit of an EVIOCGBIT array */
+int SM_HasBit(const unsigned long *bits, int bit);
+
+/* ----------------------------------------------------------------- mouse */
+
+/* The mouse: 0, or -1 without one (printed either way) */
+int SM_MouseOpen(void);
+/* The movement and wheel since the last call, and the buttons held
+   (bit 0 left, 1 right, 2 middle) */
+void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
+/* The same as events, in the order they came, so that a click between
+   two calls isn't lost: movement is passed on before each button or
+   wheel event, and at the end. Buttons 0 left, 1 right, 2 middle, 3 side,
+   4 extra; any of the three callbacks may be NULL */
+void SM_PollMouseEvents(void (*moved)(int dx, int dy),
+						void (*button)(int n, int pressed),
+						void (*wheel)(int clicks));
+
+/* ------------------------------------------------------------------ pads */
+
+typedef struct SM_Pad SM_Pad;
+
+/* The hat's directions, as SDL's */
+#define SM_HAT_CENTERED 0
+#define SM_HAT_UP 1
+#define SM_HAT_RIGHT 2
+#define SM_HAT_DOWN 4
+#define SM_HAT_LEFT 8
+
+/* The pads and joysticks attached, found at the first call */
+int SM_PadCount(void);
+/* Pad index (0 up), or NULL; opening it again gives the same one */
+SM_Pad *SM_PadOpen(int index);
+void SM_PadClose(SM_Pad *pad);
+/* Its name, as the device gives it */
+const char *SM_PadName(const SM_Pad *pad);
+/* Its axes (the hats' apart), hats and buttons; the buttons in code
+   order, the joystick and pad ranges first, as SDL numbers them */
+int SM_PadNumAxes(const SM_Pad *pad);
+int SM_PadNumHats(const SM_Pad *pad);
+int SM_PadNumButtons(const SM_Pad *pad);
+/* Axis i's or button i's code (ABS_X, BTN_SOUTH ...) */
+int SM_PadAxisCode(const SM_Pad *pad, int i);
+int SM_PadButtonCode(const SM_Pad *pad, int i);
+/* Axis i, -32768 to 32767 over its range; button i, 0 or 1; hat i, the
+   SM_HAT_ directions held */
+int SM_PadAxis(const SM_Pad *pad, int i);
+int SM_PadButton(const SM_Pad *pad, int i);
+int SM_PadHat(const SM_Pad *pad, int i);
+/* Whether code is one of its buttons, and if it's held */
+int SM_PadHasButton(const SM_Pad *pad, int code);
+int SM_PadButtonHeld(const SM_Pad *pad, int code);
+/* Its event device's descriptor, readable when it has changes (for
+   poll) */
+int SM_PadFd(const SM_Pad *pad);
+/* Reads its events, keeping the state above. Each change also goes to
+   event, if given, in the order they came: an axis's (type EV_ABS, its
+   code, -32768 to 32767), a hat's (EV_ABS, ABS_HAT0X ..., -1, 0 or 1) or
+   a button's (EV_KEY, its code, 0 or 1) */
+void SM_PadPoll(SM_Pad *pad,
+				void (*event)(SM_Pad *pad, int type, int code, int value,
+							  void *user),
+				void *user);
+/* Every open pad's, without events */
+void SM_PollPads(void);
+
+/* ---------------------------------------------------------------- screen */
+
+/* /dev/fb0 in a width x height mode of bpp bits (8, with the hardware's
+   palette, 16, RGB565, or 32, XRGB8888), two pages high, cleared; the
+   console opened first. 0, or -1 with the reason printed. The console's
+   mode comes back as it's restored */
+int SM_FbSetMode(int width, int height, int bpp);
+/* 8 bits: n colours from first, 3 bytes each (R, G, B) */
+void SM_FbSetColors(int first, int n, const uint8_t *rgb);
+/* The page not shown, and its pitch in bytes */
+void *SM_FbBackPage(int *pitch);
+/* The page not shown, shown */
+void SM_FbFlip(void);
+/* 8 bits: width x height pixels into the page not shown. The rows may
+   start anywhere, and the last row is read a word past its end */
+void SM_FbCopy(const uint8_t *pixels, int pitch);
+/* SM_FbCopy, then SM_FbFlip */
+void SM_FbPresent(const uint8_t *pixels, int pitch);
+
+/* ----------------------------------------------------------------- sound */
+
+/* ALSA's default PCM, 16-bit, rate and channels (interleaved), in periods
+   of period frames, periods of them buffered; fill(user, buf, frames)
+   called by a thread of its own for each, under the lock. 0, or -1 with
+   the reason printed (no sound: the game goes on without) */
+int SM_AudioOpen(int rate, int channels, int period, int periods,
+				 void (*fill)(void *user, int16_t *buf, int frames),
+				 void *user);
+/* The thread stopped and the PCM closed */
+void SM_AudioClose(void);
+/* The frames played since the PCM was opened: those written, less those
+   ALSA still holds (for following the sound, as a demo follows its
+   music) */
+uint64_t SM_AudioPlayed(void);
+/* Paused, the PCM gets silence and fill isn't called */
+void SM_AudioPause(int paused);
+/* The lock fill runs under: around the game's changes to what it reads */
+void SM_AudioLock(void);
+void SM_AudioUnlock(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

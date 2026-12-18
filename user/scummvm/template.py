@@ -1,10 +1,11 @@
 pkgname = "scummvm"
 pkgver = "2026.4.0"
-pkgrel = 5
+pkgrel = 6
 archs = ["riscv64"]
 build_style = "configure"
 # ScummVM's own configure, not autoconf's: the Skink Max backend
-# (patches/01-skinkmax.patch) in place of SDL, its engines as plugins.
+# (files/backends/platform/skinkmax/, on libskinkmax) in place of SDL, its
+# engines as plugins.
 # MT-32 emulation and the scalers are left out:
 # the first is far beyond a 70 MHz CPU, the second only SDL's backend uses.
 # So are the engines no game of which can run here: the 3D ones, and those
@@ -41,7 +42,6 @@ configure_args = [
 ]
 hostmakedepends = ["pkgconf"]
 makedepends = [
-    "alsa-lib-devel",
     "faad2-devel",
     "flac-devel",
     "freetype-devel",
@@ -51,6 +51,7 @@ makedepends = [
     "libmikmod-devel",
     "libopl3-devel",
     "libpng-devel",
+    "libskinkmax-devel",
     "libtheora-devel",
     "libvorbis-devel",
     "linux-headers",
@@ -64,6 +65,14 @@ sha256 = "cd660b34104da7f85ed0a11b7c6c2320c629bb87ee297935711ebc1e09731f12"
 # its engines' arithmetic overflows as the games' original code did: the
 # trap on signed overflow stops them (Sfinx at its title)
 hardening = ["!int"]
+
+
+def post_extract(self):
+    self.cp(
+        self.files_path / "backends/platform/skinkmax",
+        "backends/platform/skinkmax",
+        recursive=True,
+    )
 
 
 def init_configure(self):

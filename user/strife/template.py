@@ -1,13 +1,13 @@
 pkgname = "strife"
 pkgver = "3.1.1"
-pkgrel = 4
+pkgrel = 5
 archs = ["riscv64"]
 build_style = "makefile"
-# heretic's patches (patches/ is a link): Chocolate Strife alone, as
-# heretic builds Chocolate Heretic
+# heretic's patches and files (links): Chocolate Strife alone, as heretic
+# builds Chocolate Heretic
 make_build_args = ["-f", "skinkmax/Makefile", "GAME=strife"]
 make_use_env = True
-makedepends = ["alsa-lib-devel", "libgus-devel", "libopl3-devel"]
+makedepends = ["libgus-devel", "libopl3-devel", "libskinkmax-devel"]
 pkgdesc = "Strife on Skink Max's framebuffer, its sound on the GUS and OPL3"
 license = "GPL-2.0-or-later"
 url = "https://www.chocolate-doom.org"
@@ -22,6 +22,13 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    # the Skink Max files, upstream lacks: into the tree (files/'s are
+    # links to heretic's)
+    for d in ["opl", "skinkmax", "src"]:
+        self.cp((self.files_path / d).resolve(), ".", recursive=True)
 
 
 def pre_build(self):

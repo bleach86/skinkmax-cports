@@ -1,6 +1,6 @@
 pkgname = "xargon"
 pkgver = "0_git20150712"
-pkgrel = 2
+pkgrel = 3
 _commit = "adda88b1de96f112ad57882459a5444f756abe69"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -10,6 +10,7 @@ makedepends = [
     "adplug-devel",
     "libbinio-devel",
     "libgus-devel",
+    "libskinkmax-devel",
     "linux-headers",
 ]
 # the three episodes, so it plays as installed
@@ -20,7 +21,7 @@ url = "https://github.com/Malvineous/xargon"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "d8284aa6ea065847c9a238aade4d6003aad4cc4dd6480c158f533b99dbe39803"
 # Adam Nielsen's port of Allen Pilgrim's source (released with the game
-# as freeware in 2008), with a Skink Max layer (patches/01-skinkmax.patch)
+# as freeware in 2008), with a Skink Max layer (files/skinkmax/, on libskinkmax)
 # in place of SDL 1.2: VGA's 320x200 page in the framebuffer's 8-bit
 # mode, shown as the game flips to it, at VGA's 70 Hz; the keyboard as
 # the game's own KEYBOARD.C and the BIOS had it, from the virtual
@@ -41,6 +42,10 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
 
 
 def install(self):

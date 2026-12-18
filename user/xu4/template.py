@@ -1,6 +1,6 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 2
+pkgrel = 3
 _boron = "2.0.8"
 _faun = "0.2.3"
 archs = ["riscv64"]
@@ -11,6 +11,7 @@ hostmakedepends = ["bash", "libvorbis-devel", "pkgconf", "zlib-ng-compat-devel"]
 makedepends = [
     "jfaudiolib-devel",
     "libpng-devel",
+    "libskinkmax-devel",
     "linux-headers",
     "zlib-ng-compat-devel",
 ]
@@ -32,7 +33,7 @@ sha256 = [
     "28fde1b6df8239371cf5f0e95263be8ff82f90aab058dadf80a7acdc180a7605",
     "400ac37311f3be74c1b2d7836561b2ead2b146f5162586865b0f4881225cca58",
 ]
-# The Skink Max layer (patches/01-skinkmax.patch) in place of GLV, OpenGL
+# The Skink Max layer (files/, on libskinkmax) in place of GLV, OpenGL
 # and Faun: the 320x200 picture drawn by the CPU onto the framebuffer,
 # with the game browser and pause screen OpenGL drew (its MSDF text), the
 # keyboard from the virtual terminal, pads from their event devices, the
@@ -63,6 +64,14 @@ _music = {
 
 
 def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
+    for f in [
+        "gpu_skinkmax.cpp",
+        "gpu_skinkmax.h",
+        "screen_skinkmax.cpp",
+        "sound_skinkmax.cpp",
+    ]:
+        self.cp(self.files_path / "src" / f, "src")
     # xu4 includes <boron/boron.h>
     inc = self.cwd / "boron/include"
     (inc / "boron").mkdir()

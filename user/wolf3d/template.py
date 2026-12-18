@@ -1,11 +1,16 @@
 pkgname = "wolf3d"
 pkgver = "2026.12.14"
-pkgrel = 4
+pkgrel = 5
 _tag = "20261214"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
+makedepends = [
+    "libgus-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 # the shareware episode, so it plays as installed
 depends = ["wolf3d-shareware"]
 pkgdesc = "Wolfenstein 3D (Intenseflow), on Skink Max's framebuffer"
@@ -14,7 +19,7 @@ license = "GPL-2.0-only"
 url = "https://github.com/fabiangreffrath/intenseflow"
 source = f"{url}/archive/refs/tags/{_tag}.tar.gz"
 sha256 = "f9605a7aa15442f50bc9bcfc9bc4f03b055c31491c200aab53e838fa765629ae"
-# The Skink Max layer (patches/01-skinkmax.patch) in place of SDL 3: the
+# The Skink Max layer (files/skinkmax/, on libskinkmax) in place of SDL 3: the
 # game's 320x200 screen in the framebuffer's 8-bit mode with the
 # hardware's palette, at the core's 70 Hz; the keyboard from the virtual
 # terminal, the mouse and pads from their event devices (cavestory's
@@ -34,6 +39,10 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
 
 
 def install(self):

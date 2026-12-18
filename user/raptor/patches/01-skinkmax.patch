@@ -1,875 +1,5 @@
-diff --git a/skinkmax/Makefile b/skinkmax/Makefile
-new file mode 100644
---- /dev/null
-+++ b/skinkmax/Makefile
-@@ -0,0 +1,53 @@
-+# Raptor for Skink Max, in place of CMake and SDL: the game's sources as
-+# CMakeLists.txt lists them, less SDL's video (src/i_video.cpp), the OPL
-+# emulator (src/opl3.cpp), the MIDI devices (src/mpu*.cpp) and the setup
-+# program (src/setup, BUILD_WITH_SETUP off); the Skink Max backend
-+# (src/i_video_skinkmax.cpp) and what it stands on (skinkmax/sys.c, fb.c,
-+# opl.c), with libopl3 for the OPL3 and libgus for the GUS. Run from the
-+# tree's top:
-+#   make -f skinkmax/Makefile CC="..." CXX="..." CFLAGS="..." CXXFLAGS="..."
-+
-+CC       ?= cc
-+CXX      ?= c++
-+CFLAGS   ?= -O2
-+CXXFLAGS ?= -O2
-+LDFLAGS  ?=
-+
-+BUILD := build-skinkmax
-+
-+DATADIR := /usr/share/games/raptor
-+
-+# textscreen's code page table, for the last screen (src/i_lastscr.cpp)
-+CPPFLAGS := -Isrc -Iinclude/textscreen/include \
-+	-DRAPTOR_DATADIR='"$(DATADIR)"'
-+# C++11, as CMakeLists.txt has it
-+CXXSTD := -std=gnu++11
-+STD := -std=gnu99
-+WARN := -Wall
-+LDLIBS += -lopl3 -lgus -lpthread -lm
-+
-+GAME := tile gssapi objects tile_a windows flame i_lastscr joyapi kbdapi \
-+	glbapi musapi movie_a ptrapi_a swdapi imsapi store i_oplmusic bonus \
-+	anims shadow movie m_misc shots eshot gfxapi_a dspapi vmemapi rap demo \
-+	prefapi gfxapi intro help input fx ptrapi loadsave enemy
-+BACKEND := i_video_skinkmax
-+PORT := sys fb opl
-+
-+OBJS := $(addprefix $(BUILD)/src/,$(addsuffix .o,$(GAME) $(BACKEND))) \
-+	$(addprefix $(BUILD)/skinkmax/,$(addsuffix .o,$(PORT)))
-+
-+$(BUILD)/raptor: $(OBJS)
-+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
-+
-+$(BUILD)/src/%.o: src/%.cpp
-+	@mkdir -p $(dir $@)
-+	$(CXX) $(CPPFLAGS) $(CXXSTD) $(CXXFLAGS) -c $< -o $@
-+
-+$(BUILD)/skinkmax/%.o: skinkmax/%.c
-+	@mkdir -p $(dir $@)
-+	$(CC) $(CPPFLAGS) $(STD) $(WARN) $(CFLAGS) -c $< -o $@
-+
-+clean:
-+	rm -rf $(BUILD)
-+
-+.PHONY: clean
-diff --git a/skinkmax/fb.c b/skinkmax/fb.c
-new file mode 100644
-index 0000000..237f215
---- /dev/null
-+++ b/skinkmax/fb.c
-@@ -0,0 +1,183 @@
-+/*
-+ * Raptor on Skink Max: the framebuffer, as Chocolate Heretic's
-+ * Skink Max port has it (skinkmax-cports user/heretic,
-+ * src/i_video_fbdev.c): an 8-bit mode with the hardware's palette, two
-+ * pages high, each frame drawn into the page not shown and then shown.
-+ * The mode the console had is put back as the game exits, or on a fatal
-+ * signal (sys.c's SM_AtRestore).
-+ *
-+ * This program is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU General Public License
-+ * as published by the Free Software Foundation; either version 2
-+ * of the License, or (at your option) any later version.
-+ *
-+ * This program is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ * GNU General Public License for more details.
-+ */
-+
-+#include <errno.h>
-+#include <fcntl.h>
-+#include <stdint.h>
-+#include <stdio.h>
-+#include <string.h>
-+#include <unistd.h>
-+#include <sys/ioctl.h>
-+#include <sys/mman.h>
-+#include <linux/fb.h>
-+
-+#include "fb.h"
-+#include "sys.h"
-+
-+static int fd_fb = -1;
-+static struct fb_var_screeninfo fb, fb_orig;
-+static int fb_mode_set;
-+static uint8_t *fb_mem;
-+static size_t fb_mem_len;
-+static unsigned int fb_line_length;
-+static int fb_width, fb_height, fb_page;
-+
-+static void restore(void)
-+{
-+	if (fb_mode_set)
-+	{
-+		ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb_orig);
-+		fb_mode_set = 0;
-+	}
-+}
-+
-+int SM_FbSetMode(int width, int height)
-+{
-+	struct fb_fix_screeninfo fix;
-+
-+	/* The console first: in graphics mode, it leaves the screen alone */
-+	if (SM_ConsoleOpen() != 0)
-+		return -1;
-+
-+	if (fd_fb < 0)
-+	{
-+		fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-+		if (fd_fb < 0)
-+		{
-+			fprintf(stderr, "/dev/fb0: %s\n", strerror(errno));
-+			return -1;
-+		}
-+		if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb_orig) < 0)
-+		{
-+			fprintf(stderr, "FBIOGET_VSCREENINFO: %s\n", strerror(errno));
-+			return -1;
-+		}
-+		SM_AtRestore(restore);
-+	}
-+
-+	if (fb_mem)
-+	{
-+		munmap(fb_mem, fb_mem_len);
-+		fb_mem = NULL;
-+	}
-+
-+	fb = fb_orig;
-+	fb.xres = fb.xres_virtual = width;
-+	fb.yres = height;
-+	fb.yres_virtual = height * 2;
-+	fb.xoffset = fb.yoffset = 0;
-+	fb.bits_per_pixel = 8;
-+	fb.grayscale = 0;
-+	fb.activate = FB_ACTIVATE_NOW;
-+
-+	if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
-+	{
-+		fprintf(stderr, "%dx%d, 8 bits: %s\n", width, height, strerror(errno));
-+		return -1;
-+	}
-+	fb_mode_set = 1;
-+
-+	if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0 ||
-+		ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0 ||
-+		(int)fb.xres != width || (int)fb.yres != height ||
-+		fb.bits_per_pixel != 8 || (int)fb.yres_virtual < height * 2 ||
-+		fix.visual != FB_VISUAL_PSEUDOCOLOR)
-+	{
-+		fprintf(stderr, "the framebuffer has no %dx%d 8-bit mode\n", width,
-+				height);
-+		return -1;
-+	}
-+
-+	fb_line_length = fix.line_length;
-+	fb_mem_len = (size_t)fb_line_length * height * 2;
-+	fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb,
-+				  0);
-+	if (fb_mem == MAP_FAILED)
-+	{
-+		fb_mem = NULL;
-+		fprintf(stderr, "mmap /dev/fb0: %s\n", strerror(errno));
-+		return -1;
-+	}
-+	memset(fb_mem, 0, fb_mem_len);
-+	fb_width = width;
-+	fb_height = height;
-+	fb_page = 1;
-+	return 0;
-+}
-+
-+void SM_FbSetColors(int first, int n, const uint8_t *rgb)
-+{
-+	uint16_t r[256], g[256], b[256];
-+	struct fb_cmap cmap = { (uint32_t)first, (uint32_t)n, r, g, b, NULL };
-+	int i;
-+
-+	if (fd_fb < 0 || first < 0 || n <= 0 || first + n > 256)
-+		return;
-+	for (i = 0; i < n; i++)
-+	{
-+		r[i] = rgb[i * 3 + 0] * 0x101;
-+		g[i] = rgb[i * 3 + 1] * 0x101;
-+		b[i] = rgb[i * 3 + 2] * 0x101;
-+	}
-+	ioctl(fd_fb, FBIOPUTCMAP, &cmap);
-+}
-+
-+/* Into the page not shown, in 64-bit words, then shown. The rows may
-+ * start anywhere (the game's scroll position): from an unaligned start,
-+ * each word is put together from the two aligned ones it straddles, as
-+ * an unaligned load would trap; so the last row's is read a word past
-+ * its end. */
-+void SM_FbPresent(const uint8_t *pixels, int pitch)
-+{
-+	uint8_t *page;
-+	int x, y;
-+
-+	if (!fb_mem)
-+		return;
-+	page = fb_mem + (size_t)fb_page * fb_height * fb_line_length;
-+	for (y = 0; y < fb_height; y++)
-+	{
-+		const uint8_t *row = pixels + (size_t)y * pitch;
-+		unsigned int shift = ((uintptr_t)row & 7) * 8;
-+		const uint64_t *from =
-+			(const uint64_t *)(const void *)(row - ((uintptr_t)row & 7));
-+		volatile uint64_t *to =
-+			(volatile uint64_t *)(void *)(page + (size_t)y * fb_line_length);
-+
-+		if (shift == 0)
-+		{
-+			for (x = 0; x < fb_width / 8; x++)
-+				to[x] = from[x];
-+		}
-+		else
-+		{
-+			uint64_t lo = from[0], hi;
-+
-+			for (x = 0; x < fb_width / 8; x++)
-+			{
-+				hi = from[x + 1];
-+				to[x] = (lo >> shift) | (hi << (64 - shift));
-+				lo = hi;
-+			}
-+		}
-+	}
-+	fb.yoffset = fb_page * fb_height;
-+	ioctl(fd_fb, FBIOPAN_DISPLAY, &fb);
-+	fb_page ^= 1;
-+}
-diff --git a/skinkmax/fb.h b/skinkmax/fb.h
-new file mode 100644
-index 0000000..6c87cf9
---- /dev/null
-+++ b/skinkmax/fb.h
-@@ -0,0 +1,26 @@
-+/*
-+ * Raptor on Skink Max: the framebuffer. See fb.c.
-+ */
-+
-+#ifndef SKINKMAX_FB_H
-+#define SKINKMAX_FB_H
-+
-+#include <stdint.h>
-+
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+
-+/* A width x height mode, 8 bits a pixel, width a multiple of 8, on the
-+   console the game runs on; 0, or -1 with the reason printed */
-+int SM_FbSetMode(int width, int height);
-+/* Colours first to first + n - 1, 8 bits a component */
-+void SM_FbSetColors(int first, int n, const uint8_t *rgb);
-+/* A frame of the mode's size, pitch bytes a row, from anywhere, shown */
-+void SM_FbPresent(const uint8_t *pixels, int pitch);
-+
-+#ifdef __cplusplus
-+}
-+#endif
-+
-+#endif
-diff --git a/skinkmax/opl.c b/skinkmax/opl.c
-new file mode 100644
---- /dev/null
-+++ b/skinkmax/opl.c
-@@ -0,0 +1,65 @@
-+/*
-+ * Raptor on Skink Max: the core's OPL3, through libopl3, written as
-+ * Chocolate Doom's OPL_WriteRegister writes a real chip: the address
-+ * port, then the data port, each followed by reads of the status port as
-+ * the AdLib's waits (6 and 35), each access an ISA bus cycle's time, as on
-+ * a card. libopl3's lock keeps the music's thread's writes and the game's
-+ * apart; the kernel resets the chip as it's closed, or as the game exits.
-+ *
-+ * This program is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU General Public License
-+ * as published by the Free Software Foundation; either version 2
-+ * of the License, or (at your option) any later version.
-+ *
-+ * This program is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ * GNU General Public License for more details.
-+ */
-+
-+#include <errno.h>
-+#include <stdio.h>
-+#include <string.h>
-+
-+#include <libopl3.h>
-+
-+#include "opl.h"
-+
-+void SM_OplWrite(int reg, int val)
-+{
-+	opl3_write(reg & 0x1ff, val, 6, 35);
-+}
-+
-+int SM_OplOpen(void)
-+{
-+	int reg;
-+
-+	if (opl3_is_open())
-+		return 0;
-+	if (opl3_open() < 0)
-+	{
-+		fprintf(stderr, "raptor: /dev/opl3: %s\n", strerror(errno));
-+		return -1;
-+	}
-+
-+	/* OPL3 mode, to reach the second bank; then both banks zeroed, the
-+	   music's InitRegisters setting what it uses */
-+	SM_OplWrite(0x105, 0x01);
-+	SM_OplWrite(0x104, 0x00);
-+	for (reg = 0xb0; reg <= 0xb8; reg++)
-+	{
-+		SM_OplWrite(reg, 0);
-+		SM_OplWrite(0x100 | reg, 0);
-+	}
-+	for (reg = 0x20; reg <= 0xf5; reg++)
-+	{
-+		SM_OplWrite(reg, 0);
-+		SM_OplWrite(0x100 | reg, 0);
-+	}
-+	return 0;
-+}
-+
-+void SM_OplClose(void)
-+{
-+	opl3_close();
-+}
-diff --git a/skinkmax/opl.h b/skinkmax/opl.h
-new file mode 100644
---- /dev/null
-+++ b/skinkmax/opl.h
-@@ -0,0 +1,24 @@
-+/*
-+ * Raptor on Skink Max: the core's OPL3. See opl.c.
-+ */
-+
-+#ifndef SKINKMAX_OPL_H
-+#define SKINKMAX_OPL_H
-+
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+
-+/* /dev/opl3, every register of both banks zeroed; 0, or -1 with the
-+   reason printed */
-+int SM_OplOpen(void);
-+/* A register, 0x100 up the second bank's */
-+void SM_OplWrite(int reg, int val);
-+/* Closed: the kernel resets the chip */
-+void SM_OplClose(void);
-+
-+#ifdef __cplusplus
-+}
-+#endif
-+
-+#endif
-diff --git a/skinkmax/sys.c b/skinkmax/sys.c
-new file mode 100644
-index 0000000..7ec7918
---- /dev/null
-+++ b/skinkmax/sys.c
-@@ -0,0 +1,433 @@
-+/*
-+ * Raptor on Skink Max: the system underneath its backends
-+ * (src/i_video_skinkmax.cpp, joyapi.cpp). Commander Keen 4's Skink Max
-+ * layer (skinkmax-cports user/keen4), which is Cave Story's
-+ * (user/cavestory), Rise of the Triad's (user/rott) and Duke Nukem
-+ * 3D's, which began from czduke's czlayer.c:
-+ *
-+ *   console  : the one the game is started from, or, started from
-+ *              elsewhere (an X terminal, SSH), the first free one, in
-+ *              graphics mode, its modes put back as the game exits
-+ *   keyboard : that console's, read raw (K_MEDIUMRAW)
-+ *   mouse    : the first event device with X and Y movement and a left
-+ *              button
-+ *   time     : CLOCK_MONOTONIC
-+ *
-+ * This program is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU General Public License
-+ * as published by the Free Software Foundation; either version 2
-+ * of the License, or (at your option) any later version.
-+ *
-+ * This program is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+ * GNU General Public License for more details.
-+ */
-+
-+#define _GNU_SOURCE
-+
-+#include <dirent.h>
-+#include <errno.h>
-+#include <fcntl.h>
-+#include <signal.h>
-+#include <stdio.h>
-+#include <stdlib.h>
-+#include <string.h>
-+#include <termios.h>
-+#include <time.h>
-+#include <unistd.h>
-+#include <sys/ioctl.h>
-+#include <sys/stat.h>
-+#include <sys/sysmacros.h>
-+#include <sys/types.h>
-+#include <sys/wait.h>
-+#include <linux/input.h>
-+#include <linux/kd.h>
-+#include <linux/vt.h>
-+
-+#include "sys.h"
-+
-+/* ------------------------------------------------------------------ time */
-+
-+uint64_t SM_Micros(void)
-+{
-+	static uint64_t base;
-+	struct timespec ts;
-+	uint64_t t;
-+
-+	clock_gettime(CLOCK_MONOTONIC, &ts);
-+	t = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-+	if (!base)
-+		base = t;
-+	return t - base;
-+}
-+
-+void SM_Sleep(int ms)
-+{
-+	struct timespec ts;
-+
-+	if (ms <= 0)
-+		return;
-+	ts.tv_sec = ms / 1000;
-+	ts.tv_nsec = (long)(ms % 1000) * 1000000L;
-+	while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
-+	{
-+	}
-+}
-+
-+/* --------------------------------------------------------------- console */
-+
-+static int con = -1;		/* the console's descriptor */
-+static int con_old_kbmode;
-+static int con_old_vt = -1; /* the console that was showing, if switched */
-+static struct termios con_old_term;
-+
-+static void (*restore_hooks[4])(void);
-+static int restore_hook_count;
-+
-+void SM_AtRestore(void (*fn)(void))
-+{
-+	if (restore_hook_count < 4)
-+		restore_hooks[restore_hook_count++] = fn;
-+}
-+
-+void SM_ConsoleRestore(void)
-+{
-+	int i;
-+
-+	for (i = 0; i < restore_hook_count; i++)
-+		restore_hooks[i]();
-+	restore_hook_count = 0;
-+	if (con < 0)
-+		return;
-+	ioctl(con, KDSKBMODE, con_old_kbmode);
-+	ioctl(con, KDSETMODE, KD_TEXT);
-+	tcsetattr(con, TCSANOW, &con_old_term);
-+	if (con_old_vt > 0)
-+	{
-+		ioctl(con, VT_ACTIVATE, con_old_vt);
-+		ioctl(con, VT_WAITACTIVE, con_old_vt);
-+	}
-+	close(con);
-+	con = -1;
-+}
-+
-+static void fatal_signal(int sig)
-+{
-+	SM_ConsoleRestore();
-+	signal(sig, SIG_DFL);
-+	raise(sig);
-+}
-+
-+/* Started from elsewhere, the game needs a virtual terminal as its
-+ * controlling terminal: the kernel lets only that process, or root,
-+ * switch to it and set its modes. So, before main, the game moves to a
-+ * child in a session of its own, which opens the first free one; the
-+ * process started waits for it, passes on the signals meant for it (the
-+ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
-+ * are found through /dev/tty0 as root, or else through the first one the
-+ * user may open: their own console, or 7 to 63, which base-skinkmax gives
-+ * the video group */
-+static int vt_fd = -1, vt_num = -1, vt_errno;
-+static pid_t vt_child;
-+
-+static void vt_pass_signal(int sig)
-+{
-+	if (vt_child > 0)
-+		kill(vt_child, sig);
-+}
-+
-+/* On a console in text mode. One in graphics mode is another
-+   program's screen, such as X's for a game started from its menu */
-+static int on_console(int *kbmode)
-+{
-+	int mode;
-+
-+	return ioctl(0, KDGKBMODE, kbmode) == 0 &&
-+	       ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
-+}
-+
-+static int vt_free(void)
-+{
-+	char name[16];
-+	int fd, n, vt = -1;
-+
-+	fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
-+	for (n = 1; fd < 0 && n < 64; n++)
-+	{
-+		snprintf(name, sizeof(name), "/dev/tty%d", n);
-+		fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-+	}
-+	if (fd < 0)
-+		return -1;
-+	if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
-+		vt = -1;
-+	close(fd);
-+	return vt;
-+}
-+
-+__attribute__((constructor)) static void vt_detach(void)
-+{
-+	static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
-+	char name[16];
-+	int kbmode, status;
-+	size_t i;
-+	pid_t pid;
-+
-+	if (on_console(&kbmode))
-+		return; /* on a console */
-+	vt_num = vt_free();
-+	if (vt_num < 1)
-+	{
-+		vt_errno = errno;
-+		return;
-+	}
-+	pid = fork();
-+	if (pid < 0)
-+	{
-+		vt_errno = errno;
-+		return;
-+	}
-+	if (pid > 0)
-+	{
-+		vt_child = pid;
-+		for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
-+			signal(passed[i], vt_pass_signal);
-+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-+		{
-+		}
-+		if (WIFSIGNALED(status))
-+		{
-+			signal(WTERMSIG(status), SIG_DFL);
-+			raise(WTERMSIG(status));
-+		}
-+		_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
-+	}
-+	setsid();
-+	snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
-+	vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
-+	if (vt_fd < 0)
-+		vt_errno = errno;
-+}
-+
-+int SM_ConsoleOpen(void)
-+{
-+	static const int fatal[] = { SIGSEGV, SIGBUS,  SIGFPE,	SIGILL,
-+								 SIGABRT, SIGINT,  SIGTERM, SIGHUP };
-+	struct termios t;
-+	struct vt_stat vts;
-+	struct stat st;
-+	char name[16];
-+	int vt = -1;
-+	size_t i;
-+
-+	if (con >= 0)
-+		return 0;
-+
-+	if (on_console(&con_old_kbmode) && fstat(0, &st) == 0)
-+	{
-+		/* Started from a console: that one, already showing */
-+		con = fcntl(0, F_DUPFD_CLOEXEC, 3);
-+		snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
-+	}
-+	else
-+	{
-+		/* Started from elsewhere: the virtual terminal vt_detach opened */
-+		if (vt_fd < 0)
-+		{
-+			fprintf(stderr,
-+					"raptor: not on a console, and no virtual terminal to "
-+					"use: %s\n",
-+					vt_errno ? strerror(vt_errno) : "none free");
-+			return -1;
-+		}
-+		vt = vt_num;
-+		snprintf(name, sizeof(name), "/dev/tty%d", vt);
-+		con = vt_fd;
-+		vt_fd = -1;
-+		if (ioctl(con, KDGKBMODE, &con_old_kbmode) != 0 ||
-+			ioctl(con, VT_GETSTATE, &vts) != 0)
-+		{
-+			fprintf(stderr, "raptor: %s isn't a virtual terminal\n", name);
-+			close(con);
-+			con = -1;
-+			return -1;
-+		}
-+		con_old_vt = vts.v_active;
-+	}
-+	if (con < 0 || tcgetattr(con, &con_old_term) != 0)
-+	{
-+		fprintf(stderr, "raptor: %s: %s\n", name, strerror(errno));
-+		if (con >= 0)
-+			close(con);
-+		con = -1;
-+		return -1;
-+	}
-+	if (vt > 0 &&
-+		(ioctl(con, VT_ACTIVATE, vt) != 0 || ioctl(con, VT_WAITACTIVE, vt) != 0))
-+	{
-+		fprintf(stderr, "raptor: can't switch to %s: %s\n", name,
-+				strerror(errno));
-+		SM_ConsoleRestore();
-+		return -1;
-+	}
-+	if (ioctl(con, KDSETMODE, KD_GRAPHICS) != 0)
-+	{
-+		fprintf(stderr, "raptor: can't put %s in graphics mode: %s\n", name,
-+				strerror(errno));
-+		SM_ConsoleRestore();
-+		return -1;
-+	}
-+
-+	/* No echo, signals or line buffering; reads that return at once
-+	 * (VMIN and VTIME 0, not O_NONBLOCK, which the shell's descriptor
-+	 * shares); and the keyboard's keycodes, with presses and releases */
-+	t = con_old_term;
-+	cfmakeraw(&t);
-+	t.c_cc[VMIN] = 0;
-+	t.c_cc[VTIME] = 0;
-+	tcsetattr(con, TCSAFLUSH, &t);
-+	if (ioctl(con, KDSKBMODE, K_MEDIUMRAW) != 0)
-+	{
-+		fprintf(stderr, "raptor: can't read %s's keyboard raw: %s\n", name,
-+				strerror(errno));
-+		SM_ConsoleRestore();
-+		return -1;
-+	}
-+
-+	atexit(SM_ConsoleRestore);
-+	for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++)
-+		signal(fatal[i], fatal_signal);
-+	return 0;
-+}
-+
-+/* K_MEDIUMRAW: a keycode below 128 is one byte, bit 7 set on release;
-+ * one above is three, the first 0 (or 0x80 on release), then the
-+ * keycode's high and low seven bits, each with bit 7 set */
-+void SM_PollKeyboard(void (*key)(int code, int pressed))
-+{
-+	static unsigned char seq[3];
-+	static int seq_len;
-+	unsigned char buf[64];
-+	ssize_t n, i;
-+
-+	if (con < 0)
-+		return;
-+	while ((n = read(con, buf, sizeof(buf))) > 0)
-+	{
-+		for (i = 0; i < n; i++)
-+		{
-+			if (seq_len > 0)
-+			{
-+				seq[seq_len++] = buf[i];
-+				if (seq_len == 3)
-+				{
-+					key(((seq[1] & 0x7f) << 7) | (seq[2] & 0x7f),
-+						!(seq[0] & 0x80));
-+					seq_len = 0;
-+				}
-+			}
-+			else if ((buf[i] & 0x7f) == 0)
-+			{
-+				seq[0] = buf[i];
-+				seq_len = 1;
-+			}
-+			else
-+			{
-+				key(buf[i] & 0x7f, !(buf[i] & 0x80));
-+			}
-+		}
-+	}
-+}
-+
-+/* ---------------------------------------------------------- event devices */
-+
-+int SM_HasBit(const unsigned long *bits, int bit)
-+{
-+	return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
-+}
-+
-+/* The event devices in /dev/input order (event0, event1, ... event10) */
-+int SM_EventPaths(char paths[][32], int max)
-+{
-+	int found = 0, i;
-+
-+	for (i = 0; i < 64 && found < max; i++)
-+	{
-+		snprintf(paths[found], sizeof(paths[0]), "/dev/input/event%d", i);
-+		if (access(paths[found], F_OK) == 0)
-+			found++;
-+	}
-+	return found;
-+}
-+
-+static int mouse_fd = -1;
-+static unsigned mouse_buttons;
-+
-+int SM_MouseOpen(void)
-+{
-+	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
-+	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
-+	char paths[64][32];
-+	int n, i, fd;
-+
-+	if (mouse_fd >= 0)
-+		return 0;
-+	n = SM_EventPaths(paths, 64);
-+	for (i = 0; i < n && mouse_fd < 0; i++)
-+	{
-+		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-+		if (fd < 0)
-+			continue;
-+		memset(rel, 0, sizeof(rel));
-+		memset(key, 0, sizeof(key));
-+		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
-+			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
-+			SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
-+			SM_HasBit(key, BTN_LEFT))
-+		{
-+			mouse_fd = fd;
-+			printf("raptor: mouse on %s\n", paths[i]);
-+		}
-+		else
-+		{
-+			close(fd);
-+		}
-+	}
-+	if (mouse_fd < 0)
-+		printf("raptor: no mouse (none, or no access to /dev/input)\n");
-+	return mouse_fd < 0 ? -1 : 0;
-+}
-+
-+void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
-+{
-+	struct input_event ie[32];
-+	ssize_t n, i;
-+
-+	*dx = *dy = *wheel = 0;
-+	if (mouse_fd >= 0)
-+	{
-+		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
-+		{
-+			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
-+			{
-+				if (ie[i].type == EV_REL && ie[i].code == REL_X)
-+					*dx += ie[i].value;
-+				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
-+					*dy += ie[i].value;
-+				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
-+					*wheel += ie[i].value;
-+				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
-+						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
-+				{
-+					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
-+					if (ie[i].value)
-+						mouse_buttons |= bit;
-+					else
-+						mouse_buttons &= ~bit;
-+				}
-+			}
-+		}
-+	}
-+	*buttons = mouse_buttons;
-+}
-diff --git a/skinkmax/sys.h b/skinkmax/sys.h
-new file mode 100644
-index 0000000..e9a5fd5
---- /dev/null
-+++ b/skinkmax/sys.h
-@@ -0,0 +1,47 @@
-+/*
-+ * Raptor on Skink Max: the system underneath its backends. See
-+ * sys.c.
-+ */
-+
-+#ifndef SKINKMAX_SYS_H
-+#define SKINKMAX_SYS_H
-+
-+#include <stdint.h>
-+
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+
-+/* Microseconds since the first call, CLOCK_MONOTONIC's */
-+uint64_t SM_Micros(void);
-+void SM_Sleep(int ms);
-+
-+/* The console the game runs on: graphics mode, its keyboard read raw.
-+ * Opened once (later calls return at once), put back as the game exits
-+ * or on a fatal signal. */
-+int SM_ConsoleOpen(void);
-+void SM_ConsoleRestore(void);
-+/* fn called as the console is put back: at exit, or on a fatal signal,
-+ * where it mustn't wait on a lock */
-+void SM_AtRestore(void (*fn)(void));
-+
-+/* Keys since the last call, as Linux keycodes, each pressed or
-+ * released; a held key's repeats come as presses */
-+void SM_PollKeyboard(void (*key)(int code, int pressed));
-+
-+/* The first event device with X and Y movement and a left button */
-+int SM_MouseOpen(void);
-+/* Movement since the last call, the buttons held (bit 0 left, 1 right,
-+ * 2 middle), and the wheel's clicks (up positive) */
-+void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);
-+
-+/* The event devices, /dev/input/event0 up, in number order */
-+int SM_EventPaths(char paths[][32], int max);
-+/* Whether bit is set in an EVIOCGBIT bitmap */
-+int SM_HasBit(const unsigned long *bits, int bit);
-+
-+#ifdef __cplusplus
-+}
-+#endif
-+
-+#endif
 diff --git a/src/dspapi.cpp b/src/dspapi.cpp
-index b7b1c77..ffad4d8 100644
+index b7b1c77..875fede 100644
 --- a/src/dspapi.cpp
 +++ b/src/dspapi.cpp
 @@ -1,15 +1,58 @@
@@ -2271,238 +1401,6 @@ index 2850fa7..6a555a8 100644
  bool I_GetNeedResize(bool setonlypos);
 +// Raptor on Skink Max: milliseconds, in place of SDL_GetTicks
 +unsigned int I_GetTicks(void);
-diff --git a/src/i_video_skinkmax.cpp b/src/i_video_skinkmax.cpp
-new file mode 100644
-index 0000000..8cf5573
---- /dev/null
-+++ b/src/i_video_skinkmax.cpp
-@@ -0,0 +1,226 @@
-+//
-+// Copyright(C) 1993-1996 Id Software, Inc.
-+// Copyright(C) 2005-2014 Simon Howard
-+//
-+// This program is free software; you can redistribute it and/or
-+// modify it under the terms of the GNU General Public License
-+// as published by the Free Software Foundation; either version 2
-+// of the License, or (at your option) any later version.
-+//
-+// This program is distributed in the hope that it will be useful,
-+// but WITHOUT ANY WARRANTY; without even the implied warranty of
-+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+// GNU General Public License for more details.
-+//
-+// DESCRIPTION:
-+//  Raptor on Skink Max: i_video.cpp's interface, in place of SDL, on
-+//  Linux itself (skinkmax/sys.c, fb.c), as Commander Keen 4's Skink Max
-+//  port has it (skinkmax-cports user/keen4):
-+//
-+//    screen   : the framebuffer's 320x200 8-bit mode, the game's 256
-+//               colours the hardware palette, at the core's 70 Hz; the
-+//               VGA's 6-bit components shifted up as i_video.cpp shifts
-+//               them
-+//    keyboard : the console's, its Linux keycodes to kbdapi.cpp
-+//    mouse    : the first event device with X and Y and a left button,
-+//               its movement a pointer on the 320x200 screen, at the DOS
-+//               mouse driver's default for that mode (2 counts a pixel)
-+//    pads     : joyapi.cpp's, from their event devices
-+//    time     : CLOCK_MONOTONIC, in place of SDL_GetTicks
-+//
-+//  The music and sound effects keep time on a thread of fx.cpp's, so
-+//  I_GetEvent has no MUS_Poll.
-+//
-+
-+#include <stdint.h>
-+#include <string.h>
-+
-+#include "common.h"
-+#include "i_video.h"
-+#include "prefapi.h"
-+#include "ptrapi.h"
-+#include "joyapi.h"
-+#include "input.h"
-+#include "kbdapi.h"
-+#include "../skinkmax/sys.h"
-+#include "../skinkmax/fb.h"
-+
-+// The DOS mouse driver's counts a pixel in 320x200, either way
-+#define MOUSE_COUNTS 2
-+
-+int window_width = SCREENWIDTH;
-+int window_height = SCREENHEIGHT;
-+int fullscreen;
-+int txt_fullscreen;
-+int aspect_ratio_correct;
-+
-+pixel_t *I_VideoBuffer = NULL;
-+
-+static pixel_t screenbuffer[SCREENWIDTH * SCREENHEIGHT];
-+static uint8_t palette[256 * 3];
-+static bool palette_to_set;
-+static bool initialized = false;
-+
-+// The pointer, in mouse counts
-+static int mouse_x, mouse_y;
-+static unsigned mouse_buttons;
-+
-+extern void I_HandleKeyboardEvent(int code, int pressed);
-+extern void I_HandleMouseEvent(int button, int pressed);
-+extern void I_HandleJoystickEvent(void);
-+
-+unsigned int I_GetTicks(void)
-+{
-+    return (unsigned int)(SM_Micros() / 1000);
-+}
-+
-+void VIDEO_LoadPrefs(void)
-+{
-+    fullscreen = INI_GetPreferenceLong("Video", "fullscreen", 0);
-+    aspect_ratio_correct = INI_GetPreferenceLong("Video", "aspect_ratio_correct", 1);
-+    txt_fullscreen = INI_GetPreferenceLong("Video", "txt_fullscreen", 0);
-+}
-+
-+// The whole screen is the game's: nothing to grab
-+void I_SetGrabMouseCallback(grabmouse_callback_t func)
-+{
-+}
-+
-+void I_ShutdownGraphics(void)
-+{
-+    if (initialized)
-+    {
-+        SM_ConsoleRestore();
-+        initialized = false;
-+    }
-+}
-+
-+void I_GetEvent(void)
-+{
-+    int dx, dy, wheel;
-+    unsigned buttons, changed;
-+
-+    SM_PollKeyboard(I_HandleKeyboardEvent);
-+
-+    SM_PollMouse(&dx, &dy, &buttons, &wheel);
-+    mouse_x += dx;
-+    mouse_y += dy;
-+    if (mouse_x < 0)
-+        mouse_x = 0;
-+    else if (mouse_x > (SCREENWIDTH - 1) * MOUSE_COUNTS)
-+        mouse_x = (SCREENWIDTH - 1) * MOUSE_COUNTS;
-+    if (mouse_y < 0)
-+        mouse_y = 0;
-+    else if (mouse_y > (SCREENHEIGHT - 1) * MOUSE_COUNTS)
-+        mouse_y = (SCREENHEIGHT - 1) * MOUSE_COUNTS;
-+    // Left, right, middle: SM_PollMouse's bits 0, 1, 2
-+    changed = buttons ^ mouse_buttons;
-+    for (int b = 0; b < 3; b++)
-+    {
-+        if (changed & (1u << b))
-+            I_HandleMouseEvent(b, (buttons >> b) & 1);
-+    }
-+    mouse_buttons = buttons;
-+
-+    I_HandleJoystickEvent();
-+
-+    if ((control == 2) && (!joy_ipt_MenuNew))
-+        PTR_JoyHandler();
-+
-+    if ((control != 2) || (control == 2 && joy_ipt_MenuNew))
-+        PTR_MouseHandler();
-+
-+    PTR_UpdateCursor();
-+    IPT_GetButtons();
-+}
-+
-+void I_FinishUpdate (void)
-+{
-+    if (!initialized)
-+        return;
-+
-+    if (palette_to_set)
-+    {
-+        SM_FbSetColors(0, 256, palette);
-+        palette_to_set = false;
-+    }
-+
-+    SM_FbPresent(I_VideoBuffer, SCREENWIDTH);
-+}
-+
-+void I_ReadScreen (pixel_t* scr)
-+{
-+    memcpy(scr, I_VideoBuffer, SCREENWIDTH*SCREENHEIGHT*sizeof(*scr));
-+}
-+
-+//
-+// I_SetPalette
-+//
-+void I_SetPalette (uint8_t *doompalette, int start /* = 0 */)
-+{
-+    int i;
-+
-+    doompalette += start * 3;
-+
-+    for (i=start; i<256; ++i)
-+    {
-+        palette[i * 3 + 0] = *doompalette++ << 2;
-+        palette[i * 3 + 1] = *doompalette++ << 2;
-+        palette[i * 3 + 2] = *doompalette++ << 2;
-+    }
-+
-+    palette_to_set = true;
-+}
-+
-+void I_GetPalette(uint8_t* pal)
-+{
-+    int i;
-+
-+    for (i=0; i<256 * 3; ++i)
-+    {
-+        *pal++ = palette[i] >> 2;
-+    }
-+}
-+
-+void I_InitGraphics(uint8_t *pal)
-+{
-+    if (SM_FbSetMode(SCREENWIDTH, SCREENHEIGHT) != 0)
-+    {
-+        EXIT_Error("Failed to initialize video: no %dx%d 8-bit mode",
-+            SCREENWIDTH, SCREENHEIGHT);
-+    }
-+    SM_MouseOpen();
-+
-+    I_VideoBuffer = screenbuffer;
-+    memset(I_VideoBuffer, 0, SCREENWIDTH * SCREENHEIGHT * sizeof(*I_VideoBuffer));
-+
-+    I_SetPalette(pal);
-+
-+    initialized = true;
-+
-+    I_FinishUpdate();
-+}
-+
-+void I_GetMousePos(int *x, int *y)
-+{
-+    *x = mouse_x / MOUSE_COUNTS;
-+    *y = mouse_y / MOUSE_COUNTS;
-+}
-+
-+void I_SetMousePos(int x, int y)
-+{
-+    mouse_x = x * MOUSE_COUNTS;
-+    mouse_y = y * MOUSE_COUNTS;
-+}
-+
-+// The game's screen closed, the console as it was, for the last screen
-+void closewindow(void)
-+{
-+    I_ShutdownGraphics();
-+}
-+
-+// The screen is never resized
-+bool I_GetNeedResize(bool setonlypos)
-+{
-+    return false;
-+}
 diff --git a/src/input.cpp b/src/input.cpp
 index 9455084..ddc0968 100644
 --- a/src/input.cpp
@@ -2522,17 +1420,14 @@ index 9455084..ddc0968 100644
      if (now - lasttick < 1000 / 26)
          return;
 diff --git a/src/joyapi.cpp b/src/joyapi.cpp
-index 6f7b8d9..66ae8df 100644
+index 6f7b8d9..7e10895 100644
 --- a/src/joyapi.cpp
 +++ b/src/joyapi.cpp
-@@ -1,16 +1,58 @@
+@@ -1,16 +1,45 @@
 -#include "SDL.h"
-+#include <fcntl.h>
 +#include <string.h>
-+#include <unistd.h>
-+#include <sys/ioctl.h>
 +#include <linux/input.h>
-+#include "../skinkmax/sys.h"
++#include <libskinkmax.h>
  #include "i_video.h"
  #include "joyapi.h"
  #include "ptrapi.h"
@@ -2540,9 +1435,7 @@ index 6f7b8d9..66ae8df 100644
  #include "input.h"
  
 +// Raptor on Skink Max: the pads from their event devices, in place of
-+// SDL's game controllers, as Commander Keen 4's Skink Max port reads them
-+// (skinkmax-cports user/keen4, src/id_in_skinkmax.c): the first four
-+// event devices with X and Y and a pad's or joystick's buttons, their
++// SDL's game controllers, from libskinkmax: the first four pads, their
 +// buttons in SDL's controller order (so the buttons SETUP.INI's
 +// [JoyStick] names, j_lookup, are SDL's), the d-pad a hat or buttons,
 +// the left stick X and Y, the triggers Z and RZ or buttons. The core's
@@ -2564,15 +1457,9 @@ index 6f7b8d9..66ae8df 100644
 +
 +typedef struct
 +{
-+	int fd;                                 // -1: none
-+	struct input_absinfo x, y, z, rz;
-+	int axisx, axisy;                       // -32768 to 32767, as SDL's
-+	int triggerleft, triggerright;          // 0 to 32767
-+	int hatx, haty;                         // -1, 0 or 1
-+	unsigned buttons;                       // bit b: ButtonCodes[b]
++	SM_Pad *pad;                            // NULL: none
++	int z, rz;                              // the triggers' axes, or -1
 +} pad_t;
-+
-+#define BITS(n) ((n) / (8 * sizeof(long)) + 1)
 +
  int joy_ack;
  
@@ -2580,128 +1467,49 @@ index 6f7b8d9..66ae8df 100644
  int joyinputmap[MAX_CONTROLLERS][4];
  
 -SDL_GameController* ControllerHandles[MAX_CONTROLLERS];
-+static pad_t ControllerHandles[MAX_CONTROLLERS] = {
-+	{ -1 }, { -1 }, { -1 }, { -1 }
-+};
++static pad_t ControllerHandles[MAX_CONTROLLERS];
  
  int MaxJoysticks;
  int ControllerIndex;
-@@ -18,6 +60,148 @@ int JoystickIndex;
+@@ -18,6 +47,71 @@ int JoystickIndex;
  
  static unsigned int lastTime = 0;
  
 +/***************************************************************************
-+IPT_IsJoystick() - X and Y, and a pad's or joystick's buttons
++IPT_Trigger() - A trigger as SDL's, 0 to 32767: its axis, or its button
 + ***************************************************************************/
 +static int
-+IPT_IsJoystick(
-+	int fd
++IPT_Trigger(
++	const pad_t *pad,
++	int axis,
++	int button
 +)
 +{
-+	unsigned long abs[BITS(ABS_MAX)] = {0}, key[BITS(KEY_MAX)] = {0};
-+
-+	if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs)), abs) < 0 ||
-+		ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0 ||
-+		!SM_HasBit(abs, ABS_X) || !SM_HasBit(abs, ABS_Y))
++	if (SM_PadButtonHeld(pad->pad, button))
++		return 32767;
++	if (axis < 0)
 +		return 0;
-+	for (int code = BTN_JOYSTICK; code < BTN_DIGI; code++)
-+		if (SM_HasBit(key, code))
-+			return 1;
-+	return 0;
++	return (SM_PadAxis(pad->pad, axis) + 32768) / 2;
 +}
 +
 +/***************************************************************************
-+IPT_AxisValue() - An axis's value as SDL's, -32768 to 32767, or 0 to
-+32767 for a trigger, its dead zone 0
++IPT_PadEvent() - One of a pad's buttons down (1) or up (0)
 + ***************************************************************************/
-+static int
-+IPT_AxisValue(
-+	const struct input_absinfo *a,
-+	int v,
-+	int trigger
++static void
++IPT_PadEvent(
++	SM_Pad *pad,
++	int type,
++	int code,
++	int value,
++	void *user
 +)
 +{
-+	long span = (long)a->maximum - a->minimum;
-+	long centre = ((long)a->maximum + a->minimum) / 2;
-+	long scaled;
-+
-+	if (span <= 0)
-+		return 0;
-+	if (trigger)
-+	{
-+		scaled = ((long)(v - a->minimum) * 32767) / span;
-+		return scaled < 0 ? 0 : scaled > 32767 ? 32767 : (int)scaled;
-+	}
-+	if (v > centre - a->flat && v < centre + a->flat)
-+		return 0;
-+	scaled = ((long)(v - a->minimum) * 65535) / span - 32768;
-+	return scaled < -32768 ? -32768 : scaled > 32767 ? 32767 : (int)scaled;
-+}
-+
-+/***************************************************************************
-+IPT_ReadJoystick() - A pad's events since the last read; whether a button
-+went down (1), up (0), or neither (-1)
-+ ***************************************************************************/
-+static int
-+IPT_ReadJoystick(
-+	pad_t *pad
-+)
-+{
-+	struct input_event ie[32];
-+	ssize_t got;
-+	int ack = -1;
-+
-+	while ((got = read(pad->fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
-+	{
-+		for (int i = 0; i < got / (ssize_t)sizeof(ie[0]); i++)
-+		{
-+			int v = ie[i].value;
-+
-+			if (ie[i].type == EV_ABS)
-+			{
-+				switch (ie[i].code)
-+				{
-+				case ABS_X:
-+					pad->axisx = IPT_AxisValue(&pad->x, v, 0);
-+					break;
-+				case ABS_Y:
-+					pad->axisy = IPT_AxisValue(&pad->y, v, 0);
-+					break;
-+				case ABS_Z:
-+					pad->triggerleft = IPT_AxisValue(&pad->z, v, 1);
-+					break;
-+				case ABS_RZ:
-+					pad->triggerright = IPT_AxisValue(&pad->rz, v, 1);
-+					break;
-+				case ABS_HAT0X:
-+					pad->hatx = v < 0 ? -1 : v > 0;
-+					break;
-+				case ABS_HAT0Y:
-+					pad->haty = v < 0 ? -1 : v > 0;
-+					break;
-+				}
-+			}
-+			else if (ie[i].type == EV_KEY && v != 2)
-+			{
-+				if (ie[i].code == BTN_TL2)
-+					pad->triggerleft = v ? 32767 : 0;
-+				else if (ie[i].code == BTN_TR2)
-+					pad->triggerright = v ? 32767 : 0;
-+				for (int b = 0; b < NUM_BUTTONS; b++)
-+				{
-+					if (ButtonCodes[b] != ie[i].code)
-+						continue;
-+					if (v)
-+						pad->buttons |= 1u << b;
-+					else
-+						pad->buttons &= ~(1u << b);
-+					ack = v ? 1 : 0;
-+				}
-+			}
-+		}
-+	}
-+	
-+	return ack;
++	(void)pad;
++	if (type != EV_KEY)
++		return;
++	for (int b = 0; b < NUM_BUTTONS; b++)
++		if (ButtonCodes[b] == code)
++			*(int *)user = value;
 +}
 +
 +/***************************************************************************
@@ -2716,18 +1524,18 @@ index 6f7b8d9..66ae8df 100644
 +{
 +	if (button < 0 || button >= NUM_BUTTONS)
 +		return 0;
-+	if ((pad->buttons >> button) & 1)
++	if (SM_PadButtonHeld(pad->pad, ButtonCodes[button]))
 +		return 1;
 +	switch (button)
 +	{
 +	case B_DPAD_UP:
-+		return pad->haty < 0;
++		return (SM_PadHat(pad->pad, 0) & SM_HAT_UP) != 0;
 +	case B_DPAD_DOWN:
-+		return pad->haty > 0;
++		return (SM_PadHat(pad->pad, 0) & SM_HAT_DOWN) != 0;
 +	case B_DPAD_LEFT:
-+		return pad->hatx < 0;
++		return (SM_PadHat(pad->pad, 0) & SM_HAT_LEFT) != 0;
 +	case B_DPAD_RIGHT:
-+		return pad->hatx > 0;
++		return (SM_PadHat(pad->pad, 0) & SM_HAT_RIGHT) != 0;
 +	}
 +	return 0;
 +}
@@ -2735,18 +1543,16 @@ index 6f7b8d9..66ae8df 100644
  /***************************************************************************
  IPT_CalJoy() - Open Gamecontroller
   ***************************************************************************/
-@@ -26,25 +210,44 @@ IPT_CalJoy(
+@@ -26,25 +120,35 @@ IPT_CalJoy(
  	void
  )
  {
 -	if (SDL_Init(SDL_INIT_GAMECONTROLLER) < 0)
-+	char paths[64][32];
-+
-+	if (ControllerHandles[0].fd >= 0)
++	if (ControllerHandles[0].pad)
  		return;
  
 -	MaxJoysticks = SDL_NumJoysticks();
-+	MaxJoysticks = SM_EventPaths(paths, 64);
++	MaxJoysticks = SM_PadCount();
  	ControllerIndex = 0;
 -	
 +
@@ -2754,42 +1560,35 @@ index 6f7b8d9..66ae8df 100644
  	{
 -		if (!SDL_IsGameController(JoystickIndex))
 +		pad_t *pad;
-+		int fd;
 +
 +		if (ControllerIndex >= MAX_CONTROLLERS)
 +		{
 +			break;
 +		}
 +
-+		fd = open(paths[JoystickIndex], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-+		if (fd < 0)
++		pad = &ControllerHandles[ControllerIndex];
++		pad->pad = SM_PadOpen(JoystickIndex);
++		if (!pad->pad)
  		{
  			continue;
  		}
 -		if (ControllerIndex >= MAX_CONTROLLERS)
-+		if (!IPT_IsJoystick(fd))
++		pad->z = pad->rz = -1;
++		for (int i = 0; i < SM_PadNumAxes(pad->pad); i++)
  		{
 -			break;
-+			close(fd);
-+			continue;
++			if (SM_PadAxisCode(pad->pad, i) == ABS_Z)
++				pad->z = i;
++			if (SM_PadAxisCode(pad->pad, i) == ABS_RZ)
++				pad->rz = i;
  		}
 -		
 -		ControllerHandles[ControllerIndex] = SDL_GameControllerOpen(JoystickIndex);
 -		
-+
-+		pad = &ControllerHandles[ControllerIndex];
-+		memset(pad, 0, sizeof(*pad));
-+		pad->fd = fd;
-+		ioctl(fd, EVIOCGABS(ABS_X), &pad->x);
-+		ioctl(fd, EVIOCGABS(ABS_Y), &pad->y);
-+		ioctl(fd, EVIOCGABS(ABS_Z), &pad->z);
-+		ioctl(fd, EVIOCGABS(ABS_RZ), &pad->rz);
-+		pad->axisx = IPT_AxisValue(&pad->x, pad->x.value, 0);
-+		pad->axisy = IPT_AxisValue(&pad->y, pad->y.value, 0);
  		ControllerIndex++;
  	}
  }
-@@ -65,13 +268,11 @@ IPT_CloJoy(
+@@ -65,13 +169,11 @@ IPT_CloJoy(
  		for (int i = 0; i < 4; i++)
  			joyinputmap[ControllerIndex][i] = 0;
  
@@ -2799,15 +1598,15 @@ index 6f7b8d9..66ae8df 100644
 -		}
 -		else if (ControllerHandles[ControllerIndex] && closeall)
 +		// The core's pads stay as long as it runs: closed only at the end
-+		if (ControllerHandles[ControllerIndex].fd >= 0 && closeall)
++		if (ControllerHandles[ControllerIndex].pad && closeall)
  		{
 -			SDL_GameControllerClose(ControllerHandles[ControllerIndex]);
-+			close(ControllerHandles[ControllerIndex].fd);
-+			ControllerHandles[ControllerIndex].fd = -1;
++			SM_PadClose(ControllerHandles[ControllerIndex].pad);
++			ControllerHandles[ControllerIndex].pad = NULL;
  		}
  	}
  }
-@@ -106,52 +307,53 @@ I_HandleJoystickEvent() - Get current button or axis status
+@@ -106,52 +208,53 @@ I_HandleJoystickEvent() - Get current button or axis status
   ***************************************************************************/
  void 
  I_HandleJoystickEvent(
@@ -2821,12 +1620,12 @@ index 6f7b8d9..66ae8df 100644
  	{
 -		if (ControllerHandles[ControllerIndex] != 0 && SDL_GameControllerGetAttached(ControllerHandles[ControllerIndex]))
 +		pad_t *pad = &ControllerHandles[ControllerIndex];
-+		int ack;
++		int ack = -1;
 +
-+		if (pad->fd < 0)
++		if (!pad->pad)
 +			continue;
 +
-+		ack = IPT_ReadJoystick(pad);
++		SM_PadPoll(pad->pad, IPT_PadEvent, &ack);
 +
 +		joyinput[ControllerIndex][JOYUP] = IPT_Button(pad, B_DPAD_UP);
 +		joyinput[ControllerIndex][JOYDOWN] = IPT_Button(pad, B_DPAD_DOWN);
@@ -2877,16 +1676,16 @@ index 6f7b8d9..66ae8df 100644
 -			
 -			joyinput[ControllerIndex][JOYTRIGGERLEFT] = IPT_ConvertAxisValue(SDL_GameControllerGetAxis(ControllerHandles[ControllerIndex], SDL_CONTROLLER_AXIS_TRIGGERLEFT), 4);
 -			joyinput[ControllerIndex][JOYTRIGGERRIGHT] = IPT_ConvertAxisValue(SDL_GameControllerGetAxis(ControllerHandles[ControllerIndex], SDL_CONTROLLER_AXIS_TRIGGERRIGHT), 4);
-+			joyinput[ControllerIndex][JOYSTICKX] = IPT_ConvertAxisValue(pad->axisx, 10);
-+			joyinput[ControllerIndex][JOYSTICKY] = IPT_ConvertAxisValue(pad->axisy, 8);
++			joyinput[ControllerIndex][JOYSTICKX] = IPT_ConvertAxisValue(SM_PadAxis(pad->pad, 0), 10);
++			joyinput[ControllerIndex][JOYSTICKY] = IPT_ConvertAxisValue(SM_PadAxis(pad->pad, 1), 8);
  		}
 +		else
 +		{
-+			joyinput[ControllerIndex][JOYSTICKX] = IPT_ConvertAxisValue(pad->axisx, 4);
-+			joyinput[ControllerIndex][JOYSTICKY] = IPT_ConvertAxisValue(pad->axisy, 4);
++			joyinput[ControllerIndex][JOYSTICKX] = IPT_ConvertAxisValue(SM_PadAxis(pad->pad, 0), 4);
++			joyinput[ControllerIndex][JOYSTICKY] = IPT_ConvertAxisValue(SM_PadAxis(pad->pad, 1), 4);
 +		}
-+		joyinput[ControllerIndex][JOYTRIGGERLEFT] = IPT_ConvertAxisValue(pad->triggerleft, 4);
-+		joyinput[ControllerIndex][JOYTRIGGERRIGHT] = IPT_ConvertAxisValue(pad->triggerright, 4);
++		joyinput[ControllerIndex][JOYTRIGGERLEFT] = IPT_ConvertAxisValue(IPT_Trigger(pad, pad->z, BTN_TL2), 4);
++		joyinput[ControllerIndex][JOYTRIGGERRIGHT] = IPT_ConvertAxisValue(IPT_Trigger(pad, pad->rz, BTN_TR2), 4);
  		
 -		if (sdlevent->type == SDL_CONTROLLERBUTTONUP) 
 +		if (ack == 0) 
@@ -2897,7 +1696,7 @@ index 6f7b8d9..66ae8df 100644
  			joy_ack = 1;
  	}
  }
-@@ -164,13 +366,7 @@ IPT_CalJoyRumbleLow(
+@@ -164,13 +267,7 @@ IPT_CalJoyRumbleLow(
  	void
  )
  {
@@ -2912,7 +1711,7 @@ index 6f7b8d9..66ae8df 100644
  }
  
  /***************************************************************************
-@@ -181,13 +377,7 @@ IPT_CalJoyRumbleMedium(
+@@ -181,13 +278,7 @@ IPT_CalJoyRumbleMedium(
  	void
  )
  {
@@ -2927,7 +1726,7 @@ index 6f7b8d9..66ae8df 100644
  }
  
  /***************************************************************************
-@@ -198,13 +388,7 @@ IPT_CalJoyRumbleHigh(
+@@ -198,13 +289,7 @@ IPT_CalJoyRumbleHigh(
  	void
  )
  {
@@ -2942,7 +1741,7 @@ index 6f7b8d9..66ae8df 100644
  }
  
  /***************************************************************************
-@@ -265,7 +449,7 @@ JOY_MapsInput(
+@@ -265,7 +350,7 @@ JOY_MapsInput(
  			joyinput[ControllerIndex][JOYRIGHTSHOULDER] || joyinput[ControllerIndex][JOYLEFTSHOULDER])
  		{
  			unsigned int currentTime;
@@ -2951,6 +1750,14 @@ index 6f7b8d9..66ae8df 100644
  
  			if (currentTime > lastTime + 200)
  			{
+@@ -379,4 +464,4 @@ JOY_GetAxis(
+ 			return joyinput[ControllerIndex][axis];
+ 	}
+ 	return 0;
+-}
+\ No newline at end of file
++}
+\ No newline at end of file
 diff --git a/src/joyapi.h b/src/joyapi.h
 index 7f5341d..28f52e1 100644
 --- a/src/joyapi.h

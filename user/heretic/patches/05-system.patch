@@ -1,5 +1,5 @@
 diff --git a/src/aes_prng.c b/src/aes_prng.c
-index aad0a38a..437f9ebe 100644
+index aad0a38..437f9eb 100644
 --- a/src/aes_prng.c
 +++ b/src/aes_prng.c
 @@ -642,8 +642,8 @@ static uint32_t aes_ror32(uint32_t word, unsigned int shift)
@@ -14,7 +14,7 @@ index aad0a38a..437f9ebe 100644
  #define star_x(x) (((x) & 0x7f7f7f7f) << 1) ^ ((((x) & 0x80808080) >> 7) * 0x1b)
  
 diff --git a/src/i_main.c b/src/i_main.c
-index ec618293..5a31e77a 100644
+index ec61829..5a31e77 100644
 --- a/src/i_main.c
 +++ b/src/i_main.c
 @@ -22,7 +22,6 @@
@@ -36,178 +36,8 @@ index ec618293..5a31e77a 100644
      // start doom
  
      D_DoomMain ();
-diff --git a/src/i_stubs_skinkmax.c b/src/i_stubs_skinkmax.c
-new file mode 100644
-index 00000000..f496fd6d
---- /dev/null
-+++ b/src/i_stubs_skinkmax.c
-@@ -0,0 +1,164 @@
-+//
-+// Skink Max: what's left of Chocolate Doom's SDL parts.
-+//
-+// - The joystick (i_joystick.c, SDL's game controllers): none yet. Its
-+//   variables are bound all the same, so a configuration file keeps them.
-+// - textscreen (SDL's): TXT_Init fails, so Heretic and Hexen skip their
-+//   text startup screens; and there's no ENDTEXT screen at exit
-+//   (i_endoom.c).
-+// - The SDL sound's libsamplerate settings (i_sdlsound.c): kept for the
-+//   configuration file.
-+// - The network game's waiting screen (net_gui.c, textscreen's): none; the
-+//   network game itself needs SDL2_net, which is off.
-+//
-+
-+#include <stdlib.h>
-+
-+#include "doomtype.h"
-+#include "i_endoom.h"
-+#include "i_joystick.h"
-+#include "i_sound.h"
-+#include "m_config.h"
-+#include "m_misc.h"
-+#include "net_gui.h"
-+#include "txt_main.h"
-+#include "txt_io.h"
-+
-+// i_joystick.c
-+
-+static int usejoystick = 0;
-+static int use_gamepad = 0;
-+static int gamepad_type = 0;
-+static char *joystick_guid = "";
-+static int joystick_index = -1;
-+static int joystick_x_axis = 0;
-+static int joystick_x_invert = 0;
-+static int joystick_y_axis = 1;
-+static int joystick_y_invert = 0;
-+static int joystick_strafe_axis = -1;
-+static int joystick_strafe_invert = 0;
-+static int joystick_look_axis = -1;
-+static int joystick_look_invert = 0;
-+static int joystick_x_dead_zone = 33;
-+static int joystick_y_dead_zone = 33;
-+static int joystick_strafe_dead_zone = 33;
-+static int joystick_look_dead_zone = 33;
-+int use_analog = 0;
-+int joystick_turn_sensitivity = 10;
-+int joystick_move_sensitivity = 10;
-+int joystick_look_sensitivity = 10;
-+static int joystick_physical_buttons[NUM_VIRTUAL_BUTTONS] = {
-+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
-+};
-+
-+void I_InitJoystick(void)
-+{
-+}
-+
-+void I_ShutdownJoystick(void)
-+{
-+}
-+
-+void I_UpdateJoystick(void)
-+{
-+}
-+
-+void I_BindJoystickVariables(void)
-+{
-+    int i;
-+
-+    M_BindIntVariable("use_joystick",          &usejoystick);
-+    M_BindIntVariable("use_gamepad",           &use_gamepad);
-+    M_BindIntVariable("gamepad_type",          &gamepad_type);
-+    M_BindStringVariable("joystick_guid",      &joystick_guid);
-+    M_BindIntVariable("joystick_index",        &joystick_index);
-+    M_BindIntVariable("joystick_x_axis",       &joystick_x_axis);
-+    M_BindIntVariable("joystick_y_axis",       &joystick_y_axis);
-+    M_BindIntVariable("joystick_strafe_axis",  &joystick_strafe_axis);
-+    M_BindIntVariable("joystick_x_invert",     &joystick_x_invert);
-+    M_BindIntVariable("joystick_y_invert",     &joystick_y_invert);
-+    M_BindIntVariable("joystick_strafe_invert",&joystick_strafe_invert);
-+    M_BindIntVariable("joystick_look_axis",    &joystick_look_axis);
-+    M_BindIntVariable("joystick_look_invert",  &joystick_look_invert);
-+    M_BindIntVariable("joystick_x_dead_zone", &joystick_x_dead_zone);
-+    M_BindIntVariable("joystick_y_dead_zone", &joystick_y_dead_zone);
-+    M_BindIntVariable("joystick_strafe_dead_zone", &joystick_strafe_dead_zone);
-+    M_BindIntVariable("joystick_look_dead_zone", &joystick_look_dead_zone);
-+    M_BindIntVariable("use_analog", &use_analog);
-+    M_BindIntVariable("joystick_turn_sensitivity", &joystick_turn_sensitivity);
-+    M_BindIntVariable("joystick_move_sensitivity", &joystick_move_sensitivity);
-+    M_BindIntVariable("joystick_look_sensitivity", &joystick_look_sensitivity);
-+
-+    for (i = 0; i < NUM_VIRTUAL_BUTTONS; ++i)
-+    {
-+        char name[32];
-+        M_snprintf(name, sizeof(name), "joystick_physical_button%i", i);
-+        M_BindIntVariable(name, &joystick_physical_buttons[i]);
-+    }
-+}
-+
-+// i_sdlsound.c
-+
-+int use_libsamplerate = 0;
-+float libsamplerate_scale = 0.65f;
-+
-+// i_endoom.c
-+
-+void I_Endoom(byte *endoom_data)
-+{
-+}
-+
-+// net_gui.c
-+
-+void NET_WaitForLaunch(void)
-+{
-+}
-+
-+// textscreen
-+
-+int TXT_Init(void)
-+{
-+    return 0;
-+}
-+
-+void TXT_Shutdown(void)
-+{
-+}
-+
-+unsigned char *TXT_GetScreenData(void)
-+{
-+    return NULL;
-+}
-+
-+int TXT_GetChar(void)
-+{
-+    return -1;
-+}
-+
-+void TXT_UpdateScreen(void)
-+{
-+}
-+
-+void TXT_SetWindowTitle(const char *title)
-+{
-+}
-+
-+void TXT_PutChar(int c)
-+{
-+}
-+
-+void TXT_Puts(const char *s)
-+{
-+}
-+
-+void TXT_GotoXY(int x, int y)
-+{
-+}
-+
-+void TXT_FGColor(txt_color_t color)
-+{
-+}
-+
-+void TXT_BGColor(int color, int blinking)
-+{
-+}
 diff --git a/src/i_swap.h b/src/i_swap.h
-index 3dee8e3f..4ed6a4dc 100644
+index 3dee8e3..4ed6a4d 100644
 --- a/src/i_swap.h
 +++ b/src/i_swap.h
 @@ -20,7 +20,7 @@
@@ -236,7 +66,7 @@ index 3dee8e3f..4ed6a4dc 100644
  #endif
  
 diff --git a/src/i_system.c b/src/i_system.c
-index dba35903..1f05fe83 100644
+index dba3590..1f05fe8 100644
 --- a/src/i_system.c
 +++ b/src/i_system.c
 @@ -30,7 +30,6 @@
@@ -280,31 +110,28 @@ index dba35903..1f05fe83 100644
  }
  
 diff --git a/src/i_timer.c b/src/i_timer.c
-index 4ec6fb04..d27be50c 100644
+index 4ec6fb0..a9c5fe0 100644
 --- a/src/i_timer.c
 +++ b/src/i_timer.c
-@@ -16,23 +16,37 @@
+@@ -16,23 +16,34 @@
  //      Timer functions.
  //
  
 -#include "SDL.h"
-+#include <errno.h>
 +#include <stdint.h>
-+#include <time.h>
++
++#include <libskinkmax.h>
  
  #include "i_timer.h"
  #include "doomtype.h"
  
-+// Skink Max: SDL_GetTicks and SDL_Delay without SDL: milliseconds of
-+// CLOCK_MONOTONIC, a 32-bit count as SDL 2's, and nanosleep
++// Skink Max: SDL_GetTicks and SDL_Delay without SDL, libskinkmax's:
++// milliseconds of CLOCK_MONOTONIC, a 32-bit count as SDL 2's, from 1 (0
++// is basetime unset)
 +
 +static uint32_t GetTicks(void)
 +{
-+    struct timespec ts;
-+
-+    clock_gettime(CLOCK_MONOTONIC, &ts);
-+
-+    return (uint32_t) ((uint64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
++    return (uint32_t) (SM_Micros() / 1000) + 1;
 +}
 +
  //
@@ -325,7 +152,7 @@ index 4ec6fb04..d27be50c 100644
  
      if (basetime == 0)
          basetime = ticks;
-@@ -48,9 +62,9 @@ int  I_GetTime (void)
+@@ -48,9 +59,9 @@ int  I_GetTime (void)
  
  int I_GetTimeMS(void)
  {
@@ -337,28 +164,16 @@ index 4ec6fb04..d27be50c 100644
  
      if (basetime == 0)
          basetime = ticks;
-@@ -62,7 +76,19 @@ int I_GetTimeMS(void)
+@@ -62,7 +73,7 @@ int I_GetTimeMS(void)
  
  void I_Sleep(int ms)
  {
 -    SDL_Delay(ms);
-+    struct timespec ts;
-+
-+    if (ms <= 0)
-+    {
-+        return;
-+    }
-+
-+    ts.tv_sec = ms / 1000;
-+    ts.tv_nsec = (long) (ms % 1000) * 1000000L;
-+
-+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR)
-+    {
-+    }
++    SM_Sleep(ms);
  }
  
  void I_WaitVBL(int count)
-@@ -73,10 +99,6 @@ void I_WaitVBL(int count)
+@@ -73,10 +84,6 @@ void I_WaitVBL(int count)
  
  void I_InitTimer(void)
  {
@@ -371,7 +186,7 @@ index 4ec6fb04..d27be50c 100644
  }
  
 diff --git a/src/m_argv.c b/src/m_argv.c
-index 724a42b6..e0d4b0d1 100644
+index 724a42b..e0d4b0d 100644
 --- a/src/m_argv.c
 +++ b/src/m_argv.c
 @@ -21,7 +21,6 @@
@@ -392,7 +207,7 @@ index 724a42b6..e0d4b0d1 100644
      newargv[0] = myargv[0];
  
 diff --git a/src/m_config.c b/src/m_config.c
-index e1a0260a..b3c7a922 100644
+index e1a0260..b3c7a92 100644
 --- a/src/m_config.c
 +++ b/src/m_config.c
 @@ -26,7 +26,8 @@

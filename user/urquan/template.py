@@ -1,6 +1,6 @@
 pkgname = "urquan"
 pkgver = "0.8.0"
-pkgrel = 4
+pkgrel = 5
 archs = ["riscv64"]
 build_wrksrc = "sc2"
 build_style = "makefile"
@@ -9,6 +9,7 @@ makedepends = [
     "libgus-devel",
     "libmikmod-devel",
     "libpng-devel",
+    "libskinkmax-devel",
     "libvorbis-devel",
     "linux-headers",
     "zlib-ng-compat-devel",
@@ -22,12 +23,12 @@ source = (
     f"https://github.com/z-erica/sc2-uqm/archive/refs/tags/v{pkgver}.tar.gz"
 )
 sha256 = "bf65c4346ed316800e45f67805a14cf22bf96bb7585a5e42ad4999176b8301ed"
-# The Skink Max layer (patches/01-skinkmax.patch) in place of SDL 2: the
-# game's 320x240 screens composed and shown in the framebuffer's 320x240
-# mode, 32 bits a pixel, doubled by the hardware; SDL's surfaces in
-# software; the keyboard from the virtual terminal and pads from their
-# event devices (Cave Story's code); the sound on the GUS, as the DOS game
-# had it: the music, the original's MOD files, by MikMod's own GUS driver
+# The Skink Max layer (files/sc2/skinkmax/, on libskinkmax) in place of
+# SDL 2: the game's 320x240 screens composed and shown in the
+# framebuffer's 320x240 mode, 32 bits a pixel, doubled by the hardware;
+# SDL's surfaces in software; the keyboard from the virtual terminal and
+# pads from their event devices; the sound on the GUS, as the DOS game had
+# it: the music, the original's MOD files, by MikMod's own GUS driver
 # (drv_ultra, in Skink Max's libmikmod, on libgus) and the effects on
 # voices of their own, their samples in the card's memory. Not Chimera's
 # uqm, which is the SDL 2 build, for X: this one is urquan, its content
@@ -35,6 +36,10 @@ sha256 = "bf65c4346ed316800e45f67805a14cf22bf96bb7585a5e42ad4999176b8301ed"
 # ~/.uqm, as upstream has them
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "sc2/skinkmax", "sc2/skinkmax", recursive=True)
 
 
 def install(self):

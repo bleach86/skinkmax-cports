@@ -1,40 +1,82 @@
-The keyboard on the console Doom is started from, in graphics mode with
-raw keycodes (K_MEDIUMRAW), which needs no root; started from elsewhere,
-an X terminal or SSH, it takes a free virtual terminal (VT_OPENQRY) and
-switches to it, from a child in a session of its own with that terminal
-as its controlling one, which the kernel asks of a process that isn't
-root (vt_detach, run before main). Keys are mapped as Chocolate Doom 2.1.0 maps them;
-I_ShutdownConsole puts the terminal back, at exit. Backspace no longer
-quits. Fire is right Ctrl and use is the space bar, Doom's own keys.
+The keyboard on the console Doom is started from, or, started from
+elsewhere, an X terminal or SSH, a free virtual terminal, libskinkmax's:
+in graphics mode, its raw keycodes read whole. Keys are mapped as
+Chocolate Doom 2.1.0 maps them; I_ShutdownConsole puts the terminal back,
+at exit. Backspace no longer quits. Fire is right Ctrl and use is the
+space bar, Doom's own keys.
 
-The mouse, from the first event device (/dev/input/event*) that moves
-on X and Y and has a left button, handled as Chocolate Doom 2.1.0
-handles SDL's: button changes posted as they come, a tic's movement
-summed into one event and accelerated past mouse_threshold, buttons
-numbered as SDL 1.2's less one (the wheel's up and down are 3 and 4).
-It's i_mouse_evdev.c, apart from i_input_tty.c, whose doomkeys.h
-names clash with <linux/input.h>'s; i_video.h declares usemouse and
-novert for it.
+The mouse (i_mouse_evdev.c, files/), from the first event device that
+moves on X and Y and has a left button (libskinkmax), handled as
+Chocolate Doom 2.1.0 handles SDL's: button changes posted as they come, a
+tic's movement summed into one event and accelerated past
+mouse_threshold, buttons numbered as SDL 1.2's less one (the wheel's up
+and down are 3 and 4). i_video.h declares usemouse and novert for it.
 
+diff --git a/fbdoom/i_input_tty.h b/fbdoom/i_input_tty.h
+index 541b419..52327f5 100644
+--- a/fbdoom/i_input_tty.h
++++ b/fbdoom/i_input_tty.h
+@@ -1,4 +1,8 @@
+ #ifndef __I_INPUT_TTY__
+ #define __I_INPUT_TTY__
+-void kbd_shutdown(void);
++void I_ShutdownConsole(void);
++
++// i_mouse_evdev.c's
++void I_InitMouse(void);
++void I_ReadMouse(void);
+ #endif /* #ifndef __I_INPUT_TTY__ */
+\ No newline at end of file
+diff --git a/fbdoom/i_video.h b/fbdoom/i_video.h
+index 145587c..ab92b75 100644
+--- a/fbdoom/i_video.h
++++ b/fbdoom/i_video.h
+@@ -142,6 +142,8 @@ extern boolean screenvisible;
+ 
+ extern float mouse_acceleration;
+ extern int mouse_threshold;
++extern int usemouse;
++extern int novert;
+ extern int vanilla_keyboard_mapping;
+ extern boolean screensaver_mode;
+ extern int usegamma;
+diff --git a/fbdoom/m_controls.c b/fbdoom/m_controls.c
+index f0ffa01..a5e83d0 100644
+--- a/fbdoom/m_controls.c
++++ b/fbdoom/m_controls.c
+@@ -32,8 +32,8 @@ int key_up = KEY_UPARROW;
+ int key_down = KEY_DOWNARROW; 
+ int key_strafeleft = KEY_STRAFE_L;
+ int key_straferight = KEY_STRAFE_R;
+-int key_fire = KEY_FIRE;
+-int key_use = KEY_USE;
++int key_fire = KEY_RCTRL;
++int key_use = ' ';
+ int key_strafe = KEY_RALT;
+ int key_speed = KEY_RSHIFT; 
+ 
+diff --git a/fbdoom/m_menu.c b/fbdoom/m_menu.c
+index ce8e3f8..4325fc8 100644
+--- a/fbdoom/m_menu.c
++++ b/fbdoom/m_menu.c
+@@ -1142,7 +1142,6 @@ void M_QuitResponse(int key)
+ 	I_WaitVBL(105);
+     }
+     I_Quit ();
+-    kbd_shutdown();
+ }
+ 
+ 
 diff --git a/fbdoom/i_input_tty.c b/fbdoom/i_input_tty.c
-index 95e1b60..0b61589 100644
+index 95e1b60..359e30f 100644
 --- a/fbdoom/i_input_tty.c
 +++ b/fbdoom/i_input_tty.c
-@@ -25,14 +25,22 @@
- #include <fcntl.h>
- #include <stdio.h>
- #include <termios.h>
-+#include <signal.h>
- #include <sys/ioctl.h>
-+#include <sys/types.h>
-+#include <sys/wait.h>
+@@ -29,10 +29,13 @@
  #include <linux/keyboard.h>
  #include <linux/kd.h>
-+#include <linux/vt.h>
-+#include <errno.h>
-+#include <sys/stat.h>
-+#include <sys/sysmacros.h>
  
++#include <libskinkmax.h>
++
  #include "config.h"
  #include "deh_str.h"
  #include "doomtype.h"
@@ -43,7 +85,7 @@ index 95e1b60..0b61589 100644
  #include "i_joystick.h"
  #include "i_system.h"
  #include "i_swap.h"
-@@ -53,7 +61,9 @@ int vanilla_keyboard_mapping = 1;
+@@ -53,7 +56,9 @@ int vanilla_keyboard_mapping = 1;
  
  static int shiftdown = 0;
  
@@ -54,7 +96,7 @@ index 95e1b60..0b61589 100644
  static const char at_to_doom[] =
  {
      /* 0x00 */ 0x00,
-@@ -85,7 +95,7 @@ static const char at_to_doom[] =
+@@ -85,7 +90,7 @@ static const char at_to_doom[] =
      /* 0x1a */ '[',
      /* 0x1b */ ']',
      /* 0x1c */ KEY_ENTER,
@@ -63,7 +105,7 @@ index 95e1b60..0b61589 100644
      /* 0x1e */ 'a',
      /* 0x1f */ 's',
      /* 0x20 */ 'd',
-@@ -112,8 +122,8 @@ static const char at_to_doom[] =
+@@ -112,8 +117,8 @@ static const char at_to_doom[] =
      /* 0x35 */ '/',
      /* 0x36 */ KEY_RSHIFT,
      /* 0x37 */ KEYP_MULTIPLY,
@@ -74,7 +116,7 @@ index 95e1b60..0b61589 100644
      /* 0x3a */ KEY_CAPSLOCK,
      /* 0x3b */ KEY_F1,
      /* 0x3c */ KEY_F2,
-@@ -126,25 +136,25 @@ static const char at_to_doom[] =
+@@ -126,25 +131,25 @@ static const char at_to_doom[] =
      /* 0x43 */ KEY_F9,
      /* 0x44 */ KEY_F10,
      /* 0x45 */ KEY_NUMLOCK,
@@ -116,7 +158,7 @@ index 95e1b60..0b61589 100644
      /* 0x59 */ 0x0,
      /* 0x5a */ 0x0,
      /* 0x5b */ 0x0,
-@@ -152,30 +162,30 @@ static const char at_to_doom[] =
+@@ -152,30 +157,30 @@ static const char at_to_doom[] =
      /* 0x5d */ 0x0,
      /* 0x5e */ 0x0,
      /* 0x5f */ 0x0,
@@ -160,87 +202,35 @@ index 95e1b60..0b61589 100644
      /* 0x78 */ 0x0,
      /* 0x79 */ 0x0,
      /* 0x7a */ 0x0,
-@@ -251,111 +261,174 @@ int tty_is_kbd(int fd)
+@@ -251,134 +256,20 @@ int tty_is_kbd(int fd)
      }
  }
  
-+// Skink Max: Doom runs on the console it's started from, as a game on a
-+// console does: its keyboard read raw and its screen left to the
-+// framebuffer (KD_GRAPHICS). That needs no root: a user may set the modes
-+// of their own terminal. Started from elsewhere, an X terminal or SSH,
-+// Doom takes the first free virtual terminal and switches to it, as X
-+// does (vt_detach, below). All of it is put back as Doom exits
-+// (I_AtExit), or on a fatal signal (i_video_fbdev.c).
-+
-+static int kb = -1;         /* the terminal's file descriptor */
-+static int old_vt = -1;     /* the terminal that was showing, if Doom
-+                               switched */
- static int old_mode = -1;
- static struct termios old_term;
+-static int old_mode = -1;
+-static struct termios old_term;
 -static int kb = -1; /* keyboard file descriptor */
- 
+-
 -void kbd_shutdown(void)
-+/* Started from elsewhere, Doom needs a virtual terminal as its
-+ * controlling terminal: the kernel lets only that process, or root,
-+ * switch to it and set its modes. So, before main, Doom moves to a child
-+ * in a session of its own, which opens the first free one; the process
-+ * started waits for it, passes on the signals meant for it (the
-+ * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
-+ * are found through /dev/tty0 as root, or else through the first one the
-+ * user may open: their own console, or 7 to 63, which base-skinkmax gives
-+ * the video group */
-+static int vt_fd = -1, vt_num = -1, vt_errno;
-+static pid_t vt_child;
-+
-+static void vt_pass_signal(int sig)
- {
+-{
 -    /* Shut down nicely. */
-+    if (vt_child > 0)
-+        kill(vt_child, sig);
-+}
- 
+-
 -    printf("Cleaning up.\n");
 -    fflush(stdout);
-+/* On a console in text mode. One in graphics mode is another
-+   program's screen, such as X's for a game started from its menu */
-+static int on_console(int *kbmode)
-+{
-+    int mode;
-+
-+    return ioctl(0, KDGKBMODE, kbmode) == 0 &&
-+           ioctl(0, KDGETMODE, &mode) == 0 && mode == KD_TEXT;
-+}
-+
-+static int vt_free(void)
-+{
-+    char name[16];
-+    int fd, n, vt = -1;
- 
+-
 -    printf("Exiting normally.\n");
 -    if (old_mode != -1) {
 -        ioctl(kb, KDSKBMODE, old_mode);
 -        tcsetattr(kb, 0, &old_term);
-+    fd = open("/dev/tty0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
-+    for (n = 1; fd < 0 && n < 64; n++) {
-+        snprintf(name, sizeof(name), "/dev/tty%d", n);
-+        fd = open(name, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-     }
+-    }
 -
 -    if (kb > 3)
 -        close(kb);
 -
 -    exit(0);
-+    if (fd < 0)
-+        return -1;
-+    if (ioctl(fd, VT_OPENQRY, &vt) < 0 || vt < 1)
-+        vt = -1;
-+    close(fd);
-+    return vt;
- }
- 
+-}
+-
 -static int kbd_init(void)
-+__attribute__((constructor)) static void vt_detach(void)
- {
+-{
 -    struct termios new_term;
 -    char *files_to_try[] = {"/dev/tty", "/dev/tty0", "/dev/console", NULL};
 -    int i;
@@ -263,19 +253,7 @@ index 95e1b60..0b61589 100644
 -            break;
 -        }
 -        close(kb);
-+    static const int passed[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
-+    char name[16];
-+    int kbmode, status;
-+    size_t i;
-+    pid_t pid;
-+
-+    if (on_console(&kbmode))
-+        return; /* on a console */
-+    vt_num = vt_free();
-+    if (vt_num < 1) {
-+        vt_errno = errno;
-+        return;
-     }
+-    }
 -
 -    /* If those didn't work, not all is lost. We can try the
 -       3 standard file descriptors, in hopes that one of them
@@ -286,112 +264,34 @@ index 95e1b60..0b61589 100644
 -                found = 1;
 -                break;
 -            }
-+    pid = fork();
-+    if (pid < 0) {
-+        vt_errno = errno;
-+        return;
-+    }
-+    if (pid > 0) {
-+        vt_child = pid;
-+        for (i = 0; i < sizeof(passed) / sizeof(passed[0]); i++)
-+            signal(passed[i], vt_pass_signal);
-+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-         }
-+        if (WIFSIGNALED(status)) {
-+            signal(WTERMSIG(status), SIG_DFL);
-+            raise(WTERMSIG(status));
-+        }
-+        _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 1);
-     }
-+    setsid();
-+    snprintf(name, sizeof(name), "/dev/tty%d", vt_num);
-+    vt_fd = open(name, O_RDWR | O_CLOEXEC); /* the controlling terminal */
-+    if (vt_fd < 0)
-+        vt_errno = errno;
-+}
- 
+-        }
+-    }
+-
 -    if (!found) {
 -        printf("Unable to find a file descriptor associated with "\
 -                "the keyboard.\n" \
 -                "Perhaps you're not using a virtual terminal?\n");
 -        return 1;
 -    }
-+void I_ShutdownConsole(void)
-+{
-+    if (kb < 0)
-+        return;
- 
+-
 -    /* Find the keyboard's mode so we can restore it later. */
 -    if (ioctl(kb, KDGKBMODE, &old_mode) != 0) {
 -        printf("Unable to query keyboard mode.\n");
 -        kbd_shutdown();
-+    ioctl(kb, KDSETMODE, KD_TEXT);
-+    if (old_mode != -1)
-+        ioctl(kb, KDSKBMODE, old_mode);
-+    tcsetattr(kb, TCSANOW, &old_term);
-+    if (old_vt > 0) {
-+        ioctl(kb, VT_ACTIVATE, old_vt);
-+        ioctl(kb, VT_WAITACTIVE, old_vt);
-     }
-+    close(kb);
-+    kb = -1;
-+}
- 
+-    }
+-
 -    /* Adjust the terminal's settings. In particular, disable
 -       echoing, signal generation, and line buffering. Any of
 -       these could cause trouble. Save the old settings first. */
 -    if (tcgetattr(kb, &old_term) != 0) {
 -        printf("Unable to query terminal settings.\n");
 -        kbd_shutdown();
-+static void kbd_init(void)
-+{
-+    struct termios new_term;
-+    struct vt_stat vts;
-+    struct stat st;
-+    char name[16];
-+    int vt = -1;
-+
-+    if (on_console(&old_mode) && fstat(0, &st) == 0) {
-+        /* Started from a console: its own descriptor, as login's open
-+           belongs to root. Nothing to switch, as it's showing. */
-+        kb = fcntl(0, F_DUPFD_CLOEXEC, 3);
-+        if (kb < 0)
-+            I_Error("I_InitInput: %s", strerror(errno));
-+        M_snprintf(name, sizeof(name), "/dev/tty%u", minor(st.st_rdev));
-+    } else {
-+        /* Started from elsewhere: the virtual terminal vt_detach opened */
-+        if (vt_fd < 0)
-+            I_Error("I_InitInput: not on a console, and no virtual terminal to use: %s",
-+                    vt_errno ? strerror(vt_errno) : "none free");
-+        vt = vt_num;
-+        M_snprintf(name, sizeof(name), "/dev/tty%d", vt);
-+        kb = vt_fd;
-+        vt_fd = -1;
-+        if (ioctl(kb, KDGKBMODE, &old_mode) != 0 || ioctl(kb, VT_GETSTATE, &vts) != 0)
-+            I_Error("I_InitInput: %s isn't a virtual terminal", name);
-+        old_vt = vts.v_active;
-     }
+-    }
 -
-+    if (tcgetattr(kb, &old_term) != 0)
-+        I_Error("I_InitInput: %s: %s", name, strerror(errno));
-+    I_AtExit(I_ShutdownConsole, true);
-+
-+    if (vt > 0 && (ioctl(kb, VT_ACTIVATE, vt) != 0 || ioctl(kb, VT_WAITACTIVE, vt) != 0))
-+        I_Error("I_InitInput: can't switch to %s: %s", name, strerror(errno));
-+    if (ioctl(kb, KDSETMODE, KD_GRAPHICS) != 0)
-+        I_Error("I_InitInput: can't put %s in graphics mode: %s", name, strerror(errno));
-+
-+    /* No echoing, signals or line buffering, and reads that return at
-+       once (VMIN and VTIME 0, not O_NONBLOCK, which the shell's
-+       descriptor shares); the keyboard's keycodes, raw, with each key's
-+       presses and releases */
-     new_term = old_term;
-     new_term.c_iflag = 0;
-     new_term.c_lflag &= ~(ECHO | ICANON | ISIG);
-+    new_term.c_cc[VMIN] = 0;
-+    new_term.c_cc[VTIME] = 0;
-+    tcsetattr(kb, TCSAFLUSH, &new_term);
- 
+-    new_term = old_term;
+-    new_term.c_iflag = 0;
+-    new_term.c_lflag &= ~(ECHO | ICANON | ISIG);
+-
 -    /* TCSAFLUSH discards unread input before making the change.
 -       A good idea. */
 -    if (tcsetattr(kb, TCSAFLUSH, &new_term) != 0) {
@@ -407,53 +307,158 @@ index 95e1b60..0b61589 100644
 -    /* Put in non-blocking mode */
 -    flags = fcntl(kb, F_GETFL, 0);
 -    fcntl(kb, F_SETFL, flags | O_NONBLOCK);
--
--    printf("Ready to read keycodes. Press Backspace to exit.\n");
-+    if (ioctl(kb, KDSKBMODE, K_MEDIUMRAW) != 0)
-+        I_Error("I_InitInput: can't read %s's keyboard raw: %s", name, strerror(errno));
++// Skink Max: Doom runs on the console it's started from, as a game on a
++// console does, or, started from elsewhere, an X terminal or SSH, the
++// first free one (libskinkmax): its keyboard read raw and its screen left
++// to the framebuffer. All of it is put back as Doom exits (I_AtExit), or
++// on a fatal signal.
  
+-    printf("Ready to read keycodes. Press Backspace to exit.\n");
+-
 -    return 0;
-+    printf("I_InitInput: on %s\n", name);
+-}
+-
+-int kbd_read(int *pressed, unsigned char *key)
++void I_ShutdownConsole(void)
+ {
+-    unsigned char data;
+-
+-    if (read(kb, &data, 1) < 1) {
+-        return 0;
+-    }
+-
+-    *pressed = (data & 0x80) == 0x80;
+-    *key = data & 0x7F;
+-
+-    /* Print the keycode. The top bit is the pressed/released
+-       flag, and the lower seven are the keycode. */
+-    //printf("%s: 0x%2X (%i)\n", *pressed ? "Released" : " Pressed", (unsigned int)*key, (unsigned int)*key);
+-
+-    return 1;
++    SM_ConsoleRestore();
  }
  
- int kbd_read(int *pressed, unsigned char *key)
-@@ -366,7 +439,8 @@ int kbd_read(int *pressed, unsigned char *key)
-         return 0;
+-static unsigned char TranslateKey(unsigned char key)
++static unsigned char TranslateKey(int key)
+ {
+-    if (key < sizeof(at_to_doom))
++    if (key >= 0 && key < sizeof(at_to_doom))
+         return at_to_doom[key];
+     else
+         return 0x0;
+@@ -389,7 +280,7 @@ static unsigned char TranslateKey(unsigned char key)
+ 
+ // Get the equivalent ASCII (Unicode?) character for a keypress.
+ 
+-static unsigned char GetTypedChar(unsigned char key)
++static unsigned char GetTypedChar(int key)
+ {
+     key = TranslateKey(key);
+ 
+@@ -407,10 +298,10 @@ static unsigned char GetTypedChar(unsigned char key)
+         }
      }
  
--    *pressed = (data & 0x80) == 0x80;
-+    /* Bit 7 set: released */
-+    *pressed = (data & 0x80) == 0;
-     *key = data & 0x7F;
+-    return key;
++    return (unsigned char) key;
+ }
  
-     /* Print the keycode. The top bit is the pressed/released
-@@ -436,16 +510,11 @@ void I_GetEvent(void)
-     
-     while (kbd_read(&pressed, &key))
-     {
+-static void UpdateShiftStatus(int pressed, unsigned char key)
++static void UpdateShiftStatus(int pressed, int key)
+ {
+     int change;
+ 
+@@ -426,74 +317,64 @@ static void UpdateShiftStatus(int pressed, unsigned char key)
+ }
+ 
+ 
+-void I_GetEvent(void)
++// A key from the console's keyboard: its Linux keycode (1 to 88 the AT
++// set 1 scancodes), pressed or released
++
++static void KeyEvent(int key, int pressed)
+ {
+     event_t event;
+-    int pressed;
+-    unsigned char key;
+ 
+-    // put event-grabbing stuff in here
+-    
+-    while (kbd_read(&pressed, &key))
+-    {
 -        if (key == 0x0E) {
 -            kbd_shutdown();
 -            I_Quit();
 -        }
--
-         UpdateShiftStatus(pressed, key);
++    UpdateShiftStatus(pressed, key);
++
++    // process event
  
-         // process event
-         
+-        UpdateShiftStatus(pressed, key);
++    if (pressed)
++    {
++        // data1 has the key pressed, data2 has the character
++        // (shift-translated, etc)
++        event.type = ev_keydown;
++        event.data1 = TranslateKey(key);
++        event.data2 = GetTypedChar(key);
+ 
+-        // process event
+-        
 -        if (!pressed)
-+        if (pressed)
++        if (event.data1 != 0)
          {
-             // data1 has the key pressed, data2 has the character
-             // (shift-translated, etc)
-@@ -475,25 +544,17 @@ void I_GetEvent(void)
-             {
-                 D_PostEvent(&event);
-             }
+-            // data1 has the key pressed, data2 has the character
+-            // (shift-translated, etc)
+-            event.type = ev_keydown;
+-            event.data1 = TranslateKey(key);
+-            event.data2 = GetTypedChar(key);
+-
+-            if (event.data1 != 0)
+-            {
+-                D_PostEvent(&event);
+-            }
++            D_PostEvent(&event);
+         }
+-        else
++    }
++    else
++    {
++        event.type = ev_keyup;
++        event.data1 = TranslateKey(key);
++
++        // data2 is just initialized to zero for ev_keyup.
++        // For ev_keydown it's the shifted Unicode character
++        // that was typed, but if something wants to detect
++        // key releases it should do so based on data1
++        // (key ID), not the printable char.
++
++        event.data2 = 0;
++
++        if (event.data1 != 0)
+         {
+-            event.type = ev_keyup;
+-            event.data1 = TranslateKey(key);
+-
+-            // data2 is just initialized to zero for ev_keyup.
+-            // For ev_keydown it's the shifted Unicode character
+-            // that was typed, but if something wants to detect
+-            // key releases it should do so based on data1
+-            // (key ID), not the printable char.
+-
+-            event.data2 = 0;
+-
+-            if (event.data1 != 0)
+-            {
+-                D_PostEvent(&event);
+-            }
 -            break;
++            D_PostEvent(&event);
          }
      }
++}
  
- 
+-
 -                /*
 -            case SDL_MOUSEMOTION:
 -                event.type = ev_mouse;
@@ -463,260 +468,21 @@ index 95e1b60..0b61589 100644
 -                D_PostEvent(&event);
 -                break;
 -                */
++void I_GetEvent(void)
++{
++    SM_PollKeyboard(KeyEvent);
 +    I_ReadMouse();
  }
  
  void I_InitInput(void)
  {
-     kbd_init();
+-    kbd_init();
++    if (SM_ConsoleOpen() != 0)
++    {
++        I_Error("I_InitInput: no console to run on");
++    }
++    I_AtExit(I_ShutdownConsole, true);
 +    I_InitMouse();
  
      //UpdateFocus();
  }
-diff --git a/fbdoom/i_input_tty.h b/fbdoom/i_input_tty.h
-index 541b419..52327f5 100644
---- a/fbdoom/i_input_tty.h
-+++ b/fbdoom/i_input_tty.h
-@@ -1,4 +1,8 @@
- #ifndef __I_INPUT_TTY__
- #define __I_INPUT_TTY__
--void kbd_shutdown(void);
-+void I_ShutdownConsole(void);
-+
-+// i_mouse_evdev.c's
-+void I_InitMouse(void);
-+void I_ReadMouse(void);
- #endif /* #ifndef __I_INPUT_TTY__ */
-\ No newline at end of file
-diff --git a/fbdoom/i_mouse_evdev.c b/fbdoom/i_mouse_evdev.c
-new file mode 100644
-index 0000000..8ece12b
---- /dev/null
-+++ b/fbdoom/i_mouse_evdev.c
-@@ -0,0 +1,186 @@
-+//
-+// Copyright(C) 1993-1996 Id Software, Inc.
-+// Copyright(C) 2005-2014 Simon Howard
-+//
-+// This program is free software; you can redistribute it and/or
-+// modify it under the terms of the GNU General Public License
-+// as published by the Free Software Foundation; either version 2
-+// of the License, or (at your option) any later version.
-+//
-+// This program is distributed in the hope that it will be useful,
-+// but WITHOUT ANY WARRANTY; without even the implied warranty of
-+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-+// GNU General Public License for more details.
-+//
-+// DESCRIPTION:
-+//      The mouse, from Linux's event devices, as Chocolate Doom's
-+//      i_video.c has it from SDL
-+//
-+
-+#include <dirent.h>
-+#include <fcntl.h>
-+#include <stdio.h>
-+#include <string.h>
-+#include <unistd.h>
-+#include <sys/ioctl.h>
-+#include <linux/input.h>
-+
-+#include "d_event.h"
-+#include "i_input_tty.h"
-+#include "i_video.h"
-+#include "m_argv.h"
-+#include "m_misc.h"
-+
-+// Skink Max: the mouse, from its event device (evdev), as Chocolate Doom
-+// 2.1.0 has SDL's: a change of buttons posted as it comes, data1 the
-+// buttons held; the movement of a tic summed into one motion event, sped
-+// up past mouse_threshold (AccelerateMouse), its vertical movement left
-+// out with novert. Buttons are numbered as SDL 1.2 numbers them, less one:
-+// left 0, right 1, middle 2, the wheel up and down 3 and 4 (a press and a
-+// release each), side and extra 5 and 6. The mouse is the first
-+// /dev/input/event* with X and Y movement and a left button; with none,
-+// or -nomouse, or use_mouse 0, Doom plays without. In a file of its own,
-+// as <linux/input.h>'s KEY_ names are doomkeys.h's too. i_input_tty.c
-+// calls I_InitMouse from I_InitInput and I_ReadMouse from I_GetEvent.
-+
-+static int mouse_fd = -1;
-+static int mouse_button_state = 0;
-+
-+static int HasBit(const unsigned long *bits, int bit)
-+{
-+    return (bits[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
-+}
-+
-+void I_InitMouse(void)
-+{
-+    unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
-+    unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
-+    char name[300];
-+    struct dirent *e;
-+    DIR *dir;
-+    int fd;
-+
-+    if (!usemouse || M_CheckParm("-nomouse") > 0)
-+        return;
-+
-+    dir = opendir("/dev/input");
-+    if (dir == NULL)
-+        return;
-+
-+    while (mouse_fd < 0 && (e = readdir(dir)) != NULL)
-+    {
-+        if (strncmp(e->d_name, "event", 5) != 0)
-+            continue;
-+        M_snprintf(name, sizeof(name), "/dev/input/%s", e->d_name);
-+        fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-+        if (fd < 0)
-+            continue;
-+        memset(rel, 0, sizeof(rel));
-+        memset(key, 0, sizeof(key));
-+        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0
-+         && ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0
-+         && HasBit(rel, REL_X) && HasBit(rel, REL_Y) && HasBit(key, BTN_LEFT))
-+        {
-+            mouse_fd = fd;
-+            printf("I_InitInput: mouse on %s\n", name);
-+        }
-+        else
-+        {
-+            close(fd);
-+        }
-+    }
-+    closedir(dir);
-+
-+    if (mouse_fd < 0)
-+        printf("I_InitInput: no mouse (none, or no access to /dev/input)\n");
-+}
-+
-+static int AccelerateMouse(int val)
-+{
-+    if (val < 0)
-+        return -AccelerateMouse(-val);
-+
-+    if (val > mouse_threshold)
-+    {
-+        return (int)((val - mouse_threshold) * mouse_acceleration + mouse_threshold);
-+    }
-+    else
-+    {
-+        return val;
-+    }
-+}
-+
-+static void UpdateMouseButtonState(unsigned int button, boolean on)
-+{
-+    event_t event;
-+
-+    // Turn bit representing this button on or off.
-+
-+    if (on)
-+    {
-+        mouse_button_state |= (1 << button);
-+    }
-+    else
-+    {
-+        mouse_button_state &= ~(1 << button);
-+    }
-+
-+    // Post an event with the new button state.
-+
-+    event.type = ev_mouse;
-+    event.data1 = mouse_button_state;
-+    event.data2 = event.data3 = 0;
-+    D_PostEvent(&event);
-+}
-+
-+void I_ReadMouse(void)
-+{
-+    struct input_event ie;
-+    event_t ev;
-+    int x = 0, y = 0;
-+
-+    if (mouse_fd < 0)
-+        return;
-+
-+    while (read(mouse_fd, &ie, sizeof(ie)) == sizeof(ie))
-+    {
-+        if (ie.type == EV_REL && ie.code == REL_X)
-+        {
-+            x += ie.value;
-+        }
-+        else if (ie.type == EV_REL && ie.code == REL_Y)
-+        {
-+            y += ie.value;
-+        }
-+        else if (ie.type == EV_REL && ie.code == REL_WHEEL && ie.value != 0)
-+        {
-+            UpdateMouseButtonState(ie.value > 0 ? 3 : 4, true);
-+            UpdateMouseButtonState(ie.value > 0 ? 3 : 4, false);
-+        }
-+        else if (ie.type == EV_KEY && ie.value != 2
-+              && ie.code >= BTN_LEFT && ie.code <= BTN_EXTRA)
-+        {
-+            static const int buttons[] = { 0, 1, 2, 5, 6 };
-+
-+            UpdateMouseButtonState(buttons[ie.code - BTN_LEFT], ie.value != 0);
-+        }
-+    }
-+
-+    if (x != 0 || y != 0)
-+    {
-+        ev.type = ev_mouse;
-+        ev.data1 = mouse_button_state;
-+        ev.data2 = AccelerateMouse(x);
-+
-+        if (!novert)
-+        {
-+            ev.data3 = -AccelerateMouse(y);
-+        }
-+        else
-+        {
-+            ev.data3 = 0;
-+        }
-+
-+        D_PostEvent(&ev);
-+    }
-+}
-diff --git a/fbdoom/i_video.h b/fbdoom/i_video.h
-index 145587c..ab92b75 100644
---- a/fbdoom/i_video.h
-+++ b/fbdoom/i_video.h
-@@ -142,6 +142,8 @@ extern boolean screenvisible;
- 
- extern float mouse_acceleration;
- extern int mouse_threshold;
-+extern int usemouse;
-+extern int novert;
- extern int vanilla_keyboard_mapping;
- extern boolean screensaver_mode;
- extern int usegamma;
-diff --git a/fbdoom/m_controls.c b/fbdoom/m_controls.c
-index f0ffa01..a5e83d0 100644
---- a/fbdoom/m_controls.c
-+++ b/fbdoom/m_controls.c
-@@ -32,8 +32,8 @@ int key_up = KEY_UPARROW;
- int key_down = KEY_DOWNARROW; 
- int key_strafeleft = KEY_STRAFE_L;
- int key_straferight = KEY_STRAFE_R;
--int key_fire = KEY_FIRE;
--int key_use = KEY_USE;
-+int key_fire = KEY_RCTRL;
-+int key_use = ' ';
- int key_strafe = KEY_RALT;
- int key_speed = KEY_RSHIFT; 
- 
-diff --git a/fbdoom/m_menu.c b/fbdoom/m_menu.c
-index ce8e3f8..4325fc8 100644
---- a/fbdoom/m_menu.c
-+++ b/fbdoom/m_menu.c
-@@ -1142,7 +1142,6 @@ void M_QuitResponse(int key)
- 	I_WaitVBL(105);
-     }
-     I_Quit ();
--    kbd_shutdown();
- }
- 
- 

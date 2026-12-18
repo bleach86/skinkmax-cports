@@ -1,15 +1,15 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 5
+pkgrel = 6
 archs = ["riscv64"]
 build_style = "makefile"
-# patches/ add skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
-# framebuffer, a virtual terminal's keyboard and evdev's mouse, the sound
-# effects on the GUS (libgus), or
-# through ALSA without one, and the music on the OPL3, no SDL
+# files/skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
+# framebuffer, a virtual terminal's keyboard and evdev's mouse
+# (libskinkmax), the sound effects on the GUS (libgus), or through ALSA
+# without one, and the music on the OPL3, no SDL
 make_build_args = ["-f", "skinkmax/Makefile"]
 make_use_env = True
-makedepends = ["alsa-lib-devel", "libgus-devel", "libopl3-devel"]
+makedepends = ["libgus-devel", "libopl3-devel", "libskinkmax-devel"]
 # the shareware episode, so it plays as installed
 depends = ["heretic-shareware"]
 pkgdesc = "Heretic on Skink Max's framebuffer, its sound on the GUS and OPL3"
@@ -26,6 +26,12 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    # the Skink Max files, upstream lacks: into the tree
+    for d in ["opl", "skinkmax", "src"]:
+        self.cp((self.files_path / d).resolve(), ".", recursive=True)
 
 
 def pre_build(self):

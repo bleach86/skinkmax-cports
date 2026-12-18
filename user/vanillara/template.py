@@ -1,6 +1,6 @@
 pkgname = "vanillara"
 pkgver = "0_git20261118"
-pkgrel = 2
+pkgrel = 3
 _commit = "9103a8e5aa9189ac222b74b5e439d0ae2c4fc39a"
 archs = ["riscv64"]
 build_style = "cmake"
@@ -10,15 +10,15 @@ configure_args = [
     "-DBUILD_VANILLARA=ON",
 ]
 hostmakedepends = ["cmake", "git", "ninja"]
-makedepends = ["libgus-devel", "linux-headers"]
+makedepends = ["libgus-devel", "libskinkmax-devel", "linux-headers"]
 pkgdesc = "Red Alert (Vanilla Conquer), on Skink Max's framebuffer"
 license = "GPL-3.0-or-later"
 url = "https://github.com/TheAssemblyArmada/Vanilla-Conquer"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "f075f2cd0249f873bd1197dbc7c298aa89f0c3c4829a5d50af1148d4fb9e4f8d"
-# vanillatd's patches (patches/ is a link), its Skink Max backends and
-# all: Red Alert alone, as vanillatd builds Tiberian Dawn. The game's
-# data isn't packaged: each player's copy goes in
+# vanillatd's patches and files (patches/ and files/common/ are links),
+# its Skink Max backends and all: Red Alert alone, as vanillatd builds
+# Tiberian Dawn. The game's data isn't packaged: each player's copy goes in
 # ~/.local/share/games/vanillara (the freeware CDs' files, the Allied and
 # Soviet discs' in allied/ and soviet/); settings and saves stay in
 # ~/.config/vanilla-conquer/vanillara
@@ -32,6 +32,18 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    for f in [
+        "soundio_skinkmax.cpp",
+        "soundio_skinkmax.h",
+        "video_skinkmax.cpp",
+        "vqaaudio_skinkmax.cpp",
+        "wwkeyboard_skinkmax.cpp",
+        "wwkeyboard_skinkmax.h",
+    ]:
+        self.cp(self.files_path / "common" / f, "common")
 
 
 def install(self):

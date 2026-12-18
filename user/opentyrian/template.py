@@ -1,10 +1,10 @@
 pkgname = "opentyrian"
 pkgver = "2.1.20260913"
-pkgrel = 4
+pkgrel = 5
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["alsa-lib-devel", "libopl3-devel"]
+makedepends = ["libopl3-devel", "libskinkmax-devel", "linux-headers"]
 # the game's data, Tyrian 2.1, freeware
 depends = ["tyrian-data"]
 pkgdesc = "OpenTyrian, the Tyrian 2.1 shoot 'em up, on Skink Max's framebuffer"
@@ -12,12 +12,12 @@ license = "GPL-2.0-or-later"
 url = "https://github.com/opentyrian/opentyrian"
 source = f"{url}/archive/refs/tags/v{pkgver}.tar.gz"
 sha256 = "dbcd96383d4fa571137242c36bd7eca054cf5a08a9bf2eec15ef230d6e60680d"
-# The Skink Max layer (patches/01-skinkmax.patch) in place of SDL 2: the
-# game's 8-bit 320x200 frames on the framebuffer, the keyboard from the
-# virtual terminal, the mouse and joysticks from their event devices
-# (rott's code), the sound effects through ALSA, and the music on the
-# OPL3, the Loudness player writing the chip's registers as on DOS, its
-# volume and silence set on the chip. No network game, which needs
+# The Skink Max layer (files/skinkmax/, on libskinkmax) in place of SDL
+# 2: the game's 8-bit 320x200 frames on the framebuffer, the keyboard
+# from the virtual terminal, the mouse and joysticks from their event
+# devices, the sound effects through ALSA, and the music on the OPL3,
+# the Loudness player (patches/01-skinkmax.patch) writing the chip's
+# registers as on DOS, its volume and silence set on the chip. No network game, which needs
 # SDL_net. SDL's window gets the focus as it's shown, and the game, as
 # it plays, waits for it: the focus is sent at the start. TYRIAN_FPS=n
 # gives the frame rate every n seconds, TYRIAN_BENCH=from,to the frames
@@ -30,6 +30,10 @@ sha256 = "dbcd96383d4fa571137242c36bd7eca054cf5a08a9bf2eec15ef230d6e60680d"
 tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
 
 
 def install(self):

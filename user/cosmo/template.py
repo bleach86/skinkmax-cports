@@ -1,6 +1,6 @@
 pkgname = "cosmo"
 pkgver = "0_git20260324"
-pkgrel = 3
+pkgrel = 4
 _commit = "6fff1a31cf12e33d48b51c56e1880fc20b4e6ceb"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -10,6 +10,7 @@ hostmakedepends = ["pkgconf"]
 makedepends = [
     "libgus-devel",
     "libopl3-devel",
+    "libskinkmax-devel",
     "linux-headers",
     "sdl2-compat-devel",
 ]
@@ -20,7 +21,7 @@ license = "GPL-2.0-or-later"
 url = "https://github.com/yuv422/cosmo-engine"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "1aa34dc989008b14e72a64eaadce9444c70e6f21ed937ab0dbf214b45f3322bc"
-# A Skink Max backend (patches/01-skinkmax.patch) in place of SDL and
+# A Skink Max backend (files/skinkmax/, on libskinkmax) in place of SDL and
 # SDL_mixer: the 320x200 screen in the framebuffer's 8-bit mode, its 16
 # colours the hardware palette's first, and the exit screen's text in its
 # 640x400; the keyboard from the virtual terminal, the first pad from its
@@ -38,6 +39,10 @@ tool_flags = {
 }
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
 
 
 def install(self):

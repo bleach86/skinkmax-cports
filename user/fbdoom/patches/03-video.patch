@@ -1,15 +1,14 @@
-The framebuffer as any fbdev program has it: 320x200 in 8 bits, Doom's
-palette in the hardware's (FBIOPUTCMAP), two pages flipped by panning
-(FBIOPAN_DISPLAY), each frame copied 64 bits at a time. The mode is set
-after the console is in graphics mode and put back on the way out: at
-exit, and on a fatal signal, which also gives the console back. The
-mouse on (use_mouse 1), as Chocolate Doom 2.1.0 has it, with its -novert
-and -nonovert, and its settings that mean something here bound, so the
-configuration file keeps them: use_mouse, mouse_acceleration,
-mouse_threshold, usegamma, vanilla_keyboard_mapping, novert.
+The framebuffer, libskinkmax's: 320x200 in 8 bits, Doom's palette the
+hardware's, two pages flipped by panning. The mode is set after the
+console is in graphics mode and put back with it: at exit, and on a
+fatal signal. The mouse on (use_mouse 1), as Chocolate Doom 2.1.0 has it,
+with its -novert and -nonovert, and its settings that mean something here
+bound, so the configuration file keeps them: use_mouse,
+mouse_acceleration, mouse_threshold, usegamma, vanilla_keyboard_mapping,
+novert.
 
 diff --git a/fbdoom/i_video_fbdev.c b/fbdoom/i_video_fbdev.c
-index c6e5925..8ccf10d 100644
+index c6e5925..d36d6e9 100644
 --- a/fbdoom/i_video_fbdev.c
 +++ b/fbdoom/i_video_fbdev.c
 @@ -28,6 +28,7 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
@@ -20,7 +19,7 @@ index c6e5925..8ccf10d 100644
  #include "d_event.h"
  #include "d_main.h"
  #include "i_video.h"
-@@ -37,42 +38,58 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
+@@ -37,42 +38,39 @@ rcsid[] = "$Id: i_x.c,v 1.6 1997/02/03 22:45:10 b1 Exp $";
  #include "doomkeys.h"
  
  #include <stdbool.h>
@@ -28,23 +27,23 @@ index c6e5925..8ccf10d 100644
  #include <stdlib.h>
 +#include <string.h>
  #include <unistd.h>
- #include <fcntl.h>
+-#include <fcntl.h>
 +#include <limits.h>
-+#include <signal.h>
-+#include <errno.h>
  
 -#include <stdarg.h>
 -#include <sys/time.h>
 -#include <sys/types.h>
 -#include <sys/socket.h>
 -#include <linux/fb.h>
- #include <sys/ioctl.h>
-+#include <sys/mman.h>
-+#include <linux/fb.h>
-+
-+#include "i_system.h"
+-#include <sys/ioctl.h>
++#include <libskinkmax.h>
  
 -//#define CMAP256
++#include "i_system.h"
+ 
+-struct fb_var_screeninfo fb = {};
+-int fb_scaling = 1;
+-int usemouse = 0;
 +// Skink Max: the screen is the framebuffer's 8-bit mode at Doom's own
 +// 320x200, the palette the hardware's, so a frame is Doom's buffer copied
 +// as it is, 64,000 bytes. Two pages, one shown while the other is
@@ -52,30 +51,16 @@ index c6e5925..8ccf10d 100644
 +// the next vertical blank. The mode the framebuffer had is put back as
 +// Doom exits, or on a fatal signal.
  
- struct fb_var_screeninfo fb = {};
--int fb_scaling = 1;
--int usemouse = 0;
-+static struct fb_var_screeninfo fb_orig;
-+static boolean fb_mode_set = false;
-+static uint8_t *fb_mem;
-+static size_t fb_mem_len;
-+static unsigned int fb_line_length;
-+static int fb_page;
- 
 -struct color {
 -    uint32_t b:8;
 -    uint32_t g:8;
 -    uint32_t r:8;
 -    uint32_t a:8;
 -};
-+// Skink Max: the mouse on, as Chocolate Doom has it (i_input_tty.c reads
-+// it), and its vertical movement, unless -novert or novert in the
-+// configuration file turn that off
- 
--static struct color colors[256];
 +int usemouse = 1;
 +int novert = 0;
-+
+ 
+-static struct color colors[256];
 +typedef struct
 +{
 +    byte r;
@@ -90,16 +75,15 @@ index c6e5925..8ccf10d 100644
  byte *I_VideoBuffer = NULL;
 -byte *I_VideoBuffer_FB = NULL;
  
- /* framebuffer file descriptor */
+-/* framebuffer file descriptor */
 -int fd_fb = 0;
 -
 -int	X_width;
 -int X_height;
-+int fd_fb = -1;
  
  // If true, game is running as a screensaver
  
-@@ -99,117 +116,109 @@ int mouse_threshold = 10;
+@@ -99,117 +97,33 @@ int mouse_threshold = 10;
  
  int usegamma = 0;
  
@@ -111,22 +95,18 @@ index c6e5925..8ccf10d 100644
 -} col_t;
 -
 -// Palette converted to RGB565
+-
+-static uint16_t rgb565_palette[256];
 +// The terminal Doom has taken (i_input_tty.c)
  
--static uint16_t rgb565_palette[256];
-+extern void I_InitInput(void);
-+extern void I_ShutdownConsole(void);
- 
 -void cmap_to_rgb565(uint16_t * out, uint8_t * in, int in_pixels)
-+static void RestoreFramebuffer(void)
- {
+-{
 -    int i, j;
 -    struct color c;
 -    uint16_t r, g, b;
 -
 -    for (i = 0; i < in_pixels; i++)
-+    if (fb_mode_set)
-     {
+-    {
 -        c = colors[*in]; 
 -        r = ((uint16_t)(c.r >> 3)) << 11;
 -        g = ((uint16_t)(c.g >> 2)) << 5;
@@ -137,14 +117,11 @@ index c6e5925..8ccf10d 100644
 -        for (j = 0; j < fb_scaling; j++) {
 -            out++;
 -        }
-+        ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb_orig);
-+        fb_mode_set = false;
-     }
- }
- 
+-    }
+-}
+-
 -void cmap_to_fb(uint8_t * out, uint8_t * in, int in_pixels)
-+static void FatalSignal(int sig)
- {
+-{
 -    int i, j, k;
 -    struct color c;
 -    uint32_t pix;
@@ -168,34 +145,24 @@ index c6e5925..8ccf10d 100644
 -        }
 -        in++;
 -    }
-+    RestoreFramebuffer();
-+    I_ShutdownConsole();
-+    signal(sig, SIG_DFL);
-+    raise(sig);
- }
+-}
++extern void I_InitInput(void);
++extern void I_ShutdownConsole(void);
  
  void I_InitGraphics (void)
  {
 -    int i;
-+    static const int fatal_signals[] =
-+        { SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGINT, SIGTERM, SIGHUP };
-+    struct fb_fix_screeninfo fix;
-+    unsigned int i;
-+
 +    // The terminal first: in graphics mode, the console leaves the
 +    // screen alone
  
 -    /* Open fbdev file descriptor */
 -    fd_fb = open("/dev/fb0", O_RDWR);
-+    I_InitInput();
-+
-+    fd_fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-     if (fd_fb < 0)
-     {
+-    if (fd_fb < 0)
+-    {
 -        printf("Could not open /dev/fb0");
 -        exit(-1);
-+        I_Error("I_InitGraphics: /dev/fb0: %s", strerror(errno));
-     }
+-    }
++    I_InitInput();
  
 -    /* fetch framebuffer info */
 -    ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb);
@@ -220,69 +187,22 @@ index c6e5925..8ccf10d 100644
 -        if (fb.yres / SCREENHEIGHT < fb_scaling)
 -            fb_scaling = fb.yres / SCREENHEIGHT;
 -        printf("I_InitGraphics: Auto-scaling factor: %d\n", fb_scaling);
-+    if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb_orig) < 0)
++    if (SM_FbSetMode(SCREENWIDTH, SCREENHEIGHT, 8) != 0)
 +    {
-+        I_Error("I_InitGraphics: FBIOGET_VSCREENINFO: %s", strerror(errno));
++        I_Error("I_InitGraphics: the framebuffer can't do %dx%d, 8 bits",
++                SCREENWIDTH, SCREENHEIGHT);
      }
  
-+    fb = fb_orig;
-+    fb.xres = fb.xres_virtual = SCREENWIDTH;
-+    fb.yres = SCREENHEIGHT;
-+    fb.yres_virtual = SCREENHEIGHT * 2;
-+    fb.xoffset = fb.yoffset = 0;
-+    fb.bits_per_pixel = 8;
-+    fb.grayscale = 0;
-+    fb.activate = FB_ACTIVATE_NOW;
- 
--    /* Allocate screen to draw to */
+-
+     /* Allocate screen to draw to */
 -	I_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on
 -	I_VideoBuffer_FB = (byte*)malloc(fb.xres * fb.yres * (fb.bits_per_pixel/8));     // For a single write() syscall to fbdev
-+    if (ioctl(fd_fb, FBIOPUT_VSCREENINFO, &fb) < 0)
-+    {
-+        I_Error("I_InitGraphics: can't set %dx%d, 8 bits: %s",
-+                SCREENWIDTH, SCREENHEIGHT, strerror(errno));
-+    }
++    I_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on
  
 -	screenvisible = true;
-+    fb_mode_set = true;
-+    I_AtExit(I_ShutdownGraphics, true);
- 
+-
 -    extern int I_InitInput(void);
 -    I_InitInput();
-+    for (i = 0; i < arrlen(fatal_signals); ++i)
-+    {
-+        signal(fatal_signals[i], FatalSignal);
-+    }
-+
-+    if (ioctl(fd_fb, FBIOGET_VSCREENINFO, &fb) < 0
-+     || ioctl(fd_fb, FBIOGET_FSCREENINFO, &fix) < 0)
-+    {
-+        I_Error("I_InitGraphics: can't read the framebuffer's mode: %s", strerror(errno));
-+    }
-+
-+    if (fb.xres != SCREENWIDTH || fb.yres != SCREENHEIGHT || fb.bits_per_pixel != 8
-+     || fb.yres_virtual < SCREENHEIGHT * 2 || fix.visual != FB_VISUAL_PSEUDOCOLOR)
-+    {
-+        I_Error("I_InitGraphics: the framebuffer gave %dx%d (%d high), %d bits, not %dx%d, 8 bits",
-+                fb.xres, fb.yres, fb.yres_virtual, fb.bits_per_pixel,
-+                SCREENWIDTH, SCREENHEIGHT);
-+    }
-+
-+    fb_line_length = fix.line_length;
-+    fb_mem_len = (size_t) fb_line_length * SCREENHEIGHT * 2;
-+    fb_mem = mmap(NULL, fb_mem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd_fb, 0);
-+
-+    if (fb_mem == MAP_FAILED)
-+    {
-+        I_Error("I_InitGraphics: mmap: %s", strerror(errno));
-+    }
-+
-+    memset(fb_mem, 0, fb_mem_len);
-+    fb_page = 1;
-+
-+    /* Allocate screen to draw to */
-+    I_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on
-+
 +    screenvisible = true;
  }
  
@@ -290,11 +210,11 @@ index c6e5925..8ccf10d 100644
  {
 -	Z_Free (I_VideoBuffer);
 -	free(I_VideoBuffer_FB);
-+    RestoreFramebuffer();
++    // The framebuffer's mode comes back with the console's
  }
  
  void I_StartFrame (void)
-@@ -402,48 +411,26 @@ void I_UpdateNoBlit (void)
+@@ -402,48 +316,9 @@ void I_UpdateNoBlit (void)
  
  void I_FinishUpdate (void)
  {
@@ -310,19 +230,15 @@ index c6e5925..8ccf10d 100644
 -    x_offset     = (((fb.xres - (SCREENWIDTH  * fb_scaling)) * fb.bits_per_pixel/8)) / 2; // XXX: siglent FB hack: /4 instead of /2, since it seems to handle the resolution in a funny way
 -    //x_offset     = 0;
 -    x_offset_end = ((fb.xres - (SCREENWIDTH  * fb_scaling)) * fb.bits_per_pixel/8) - x_offset;
-+    // Into the page not shown, in 64-bit words, then shown
- 
+-
 -    /* DRAW SCREEN */
 -    line_in  = (unsigned char *) I_VideoBuffer;
 -    line_out = (unsigned char *) I_VideoBuffer_FB;
 -
 -    y = SCREENHEIGHT;
-+    uint8_t *page = fb_mem + (size_t) fb_page * SCREENHEIGHT * fb_line_length;
-+    int y;
- 
+-
 -    while (y--)
-+    for (y = 0; y < SCREENHEIGHT; ++y)
-     {
+-    {
 -        int i;
 -        for (i = 0; i < fb_scaling; i++) {
 -            line_out += x_offset;
@@ -337,27 +253,19 @@ index c6e5925..8ccf10d 100644
 -            cmap_to_fb((void*)line_out, (void*)line_in, SCREENWIDTH);
 -#endif
 -            line_out += (SCREENWIDTH * fb_scaling * (fb.bits_per_pixel/8)) + x_offset_end;
-+        const uint64_t *from = (const uint64_t *) (I_VideoBuffer + y * SCREENWIDTH);
-+        volatile uint64_t *to = (volatile uint64_t *) (page + y * fb_line_length);
-+        int x;
-+
-+        for (x = 0; x < SCREENWIDTH / 8; ++x)
-+        {
-+            to[x] = from[x];
-         }
+-        }
 -        line_in += SCREENWIDTH;
-     }
+-    }
++    // Into the page not shown, then shown
  
 -    /* Start drawing from y-offset */
 -    lseek(fd_fb, y_offset * fb.xres, SEEK_SET);
 -    write(fd_fb, I_VideoBuffer_FB, (SCREENHEIGHT * fb_scaling * (fb.bits_per_pixel/8)) * fb.xres); /* draw only portion used by doom + x-offsets */
-+    fb.yoffset = fb_page * SCREENHEIGHT;
-+    ioctl(fd_fb, FBIOPAN_DISPLAY, &fb);
-+    fb_page ^= 1;
++    SM_FbPresent(I_VideoBuffer, SCREENWIDTH);
  }
  
  //
-@@ -455,42 +442,24 @@ void I_ReadScreen (byte* scr)
+@@ -455,42 +330,19 @@ void I_ReadScreen (byte* scr)
  }
  
  //
@@ -388,8 +296,6 @@ index c6e5925..8ccf10d 100644
 -
 -    /* performance boost:
 -     * map to the right pixel format over here! */
-+    uint16_t r[256], g[256], b[256];
-+    struct fb_cmap cmap = { 0, 256, r, g, b, NULL };
 +    int i;
  
      for (i=0; i<256; ++i ) {
@@ -397,18 +303,15 @@ index c6e5925..8ccf10d 100644
          colors[i].r = gammatable[usegamma][*palette++];
          colors[i].g = gammatable[usegamma][*palette++];
          colors[i].b = gammatable[usegamma][*palette++];
-+        r[i] = colors[i].r * 0x101;
-+        g[i] = colors[i].g * 0x101;
-+        b[i] = colors[i].b * 0x101;
      }
  
 -    /* Set new color map in kernel framebuffer driver */
 -    //XXX FIXME ioctl(fd_fb, IOCTL_FB_PUTCMAP, colors);
-+    ioctl(fd_fb, FBIOPUTCMAP, &cmap);
++    SM_FbSetColors(0, 256, (const uint8_t *) colors);
  }
  
  // Given an RGB value, find the closest matching palette index.
-@@ -499,22 +468,15 @@ int I_GetPaletteIndex (int r, int g, int b)
+@@ -499,22 +351,15 @@ int I_GetPaletteIndex (int r, int g, int b)
  {
      int best, best_diff, diff;
      int i;
@@ -434,7 +337,7 @@ index c6e5925..8ccf10d 100644
  
          if (diff < best_diff)
          {
-@@ -545,6 +507,27 @@ void I_SetWindowTitle (char *title)
+@@ -545,6 +390,27 @@ void I_SetWindowTitle (char *title)
  
  void I_GraphicsCheckCommandLine (void)
  {
@@ -462,7 +365,7 @@ index c6e5925..8ccf10d 100644
  }
  
  void I_SetGrabMouseCallback (grabmouse_callback_t func)
-@@ -555,8 +538,17 @@ void I_EnableLoadingDisk(void)
+@@ -555,8 +421,17 @@ void I_EnableLoadingDisk(void)
  {
  }
  

@@ -1,6 +1,6 @@
 pkgname = "keen2"
 pkgver = "0.9.4_git20260328"
-pkgrel = 2
+pkgrel = 3
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -10,7 +10,12 @@ make_dir = "build/skinkmax"
 make_build_args = ["EPISODE=2"]
 hostmakedepends = ["pkgconf"]
 # SDL's headers alone, for its types: no SDL library is linked
-makedepends = ["libgus-devel", "linux-headers", "sdl2-compat-devel"]
+makedepends = [
+    "libgus-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+    "sdl2-compat-devel",
+]
 pkgdesc = "Commander Keen 2 (Chocolate Keen), on Skink Max's framebuffer"
 license = "GPL-2.0-or-later"
 url = "https://github.com/jamesfmackenzie/chocolatekeen"
@@ -25,6 +30,21 @@ tool_flags = {
 }
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(
+        self.files_path / "build/skinkmax", "build/skinkmax", recursive=True
+    )
+    self.cp(
+        self.files_path / "src/platform/skinkmax",
+        "src/platform/skinkmax",
+        recursive=True,
+    )
+    self.cp(
+        self.files_path / "src/render/gfx_skinkmax.c",
+        "src/render/gfx_skinkmax.c",
+    )
 
 
 def install(self):

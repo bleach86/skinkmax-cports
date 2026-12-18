@@ -1,0 +1,63 @@
+# Duke Nukem 3D (JFDuke3D) for Skink Max: the engine, the game and
+# skinkmax/layer.c, on libskinkmax, in place of jfbuild's SDL layer. Run from the tree's top:
+#   make -f skinkmax/Makefile CC="..." LDFLAGS="..."
+
+CC      ?= cc
+# -O3 with link-time optimisation, which inlines the engine's small
+# helpers across files: 19.1 fps on Skink Max against -O2's 15.8
+CFLAGS  ?= -O3 -flto
+LDFLAGS ?=
+
+ENGINE := jfbuild
+MACT   := jfmact
+GAME   := src
+BUILD  := build-skinkmax
+
+PKG_CONFIG ?= pkg-config
+
+CPPFLAGS += -I$(ENGINE)/include -I$(ENGINE)/src -I$(MACT) -I$(GAME)
+# Software renderer only, no assembly; RENDERTYPESDL is the engine's
+# generic Unix code, its SDL layer replaced by skinkmax/layer.c
+CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX
+# The game data shared by every player, as upstream's Makefile has it
+# (DATADIR), where duke3d-shareware puts the shareware episode; each
+# player's own, in ~/.jfduke3d, is searched first
+CPPFLAGS += -DDATADIR=\"/usr/share/games/jfduke3d\"
+# The sound: jfaudiolib, Skink Max's, with its ALSA, OPL3 and GUS drivers
+CPPFLAGS += $(shell $(PKG_CONFIG) --cflags jfaudiolib)
+UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
+LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lskinkmax -lpthread -lm
+# The layer's environment variables, DUKE3D_FPS and DUKE3D_BENCH; the
+# benchmark quits by the game's gameexit
+PORT_CPPFLAGS := -DGAME_ENV=\"DUKE3D\" -DBENCH_GAMEEXIT
+
+ENGINE_SRCS := a-c asmprot baselayer cache1d compat crc32 defs engine kplib mmulti \
+	osd pragmas scriptfile textfont talltextfont smalltextfont version
+MACT_SRCS   := util_lib file_lib control keyboard mouse mathutil scriplib animlib
+GAME_SRCS   := game actors gamedef global menues player premap sector rts config \
+	osdfuncs osdcmds grpscan sounds version
+PORT_SRCS   := layer
+
+OBJS := $(addprefix $(BUILD)/engine/,$(addsuffix .o,$(ENGINE_SRCS))) \
+	$(addprefix $(BUILD)/mact/,$(addsuffix .o,$(MACT_SRCS))) \
+	$(addprefix $(BUILD)/game/,$(addsuffix .o,$(GAME_SRCS))) \
+	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))
+
+$(BUILD)/duke3d: $(OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+$(BUILD)/engine/%.o: $(ENGINE)/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
+
+$(BUILD)/mact/%.o: $(MACT)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
+
+$(BUILD)/game/%.o: $(GAME)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
+
+$(BUILD)/port/%.o: skinkmax/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(PORT_CPPFLAGS) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@

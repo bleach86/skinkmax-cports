@@ -1,10 +1,15 @@
 pkgname = "raptor"
 pkgver = "0.8.2"
-pkgrel = 4
+pkgrel = 5
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
+makedepends = [
+    "libgus-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 # the shareware episode, so it plays as installed
 depends = ["raptor-shareware"]
 pkgdesc = "Raptor: Call of the Shadows, on Skink Max's framebuffer"
@@ -12,7 +17,7 @@ license = "GPL-2.0-only"
 url = "https://github.com/skynettx/raptor"
 source = f"{url}/archive/refs/tags/v{pkgver}.tar.gz"
 sha256 = "b60c9036cda1097941ab3a16d48b93650a3b79a986f2c72425079574404b9abc"
-# A Skink Max backend (patches/01-skinkmax.patch) in place of SDL: the
+# A Skink Max backend (files/, on libskinkmax) in place of SDL: the
 # 320x200 screen in the framebuffer's 8-bit mode, its 256 colours the
 # hardware palette, at the core's 70 Hz; the keyboard from the virtual
 # terminal, the mouse and pads from their event devices; the music, and
@@ -32,6 +37,13 @@ tool_flags = {
 }
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
+    self.cp(
+        self.files_path / "src/i_video_skinkmax.cpp", "src/i_video_skinkmax.cpp"
+    )
 
 
 def install(self):

@@ -1,11 +1,16 @@
 pkgname = "keen4"
 pkgver = "1.1_git20261212"
-pkgrel = 5
+pkgrel = 6
 _commit = "64652f1b3f5005c928c9867630e2008c7a5f34b1"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
+makedepends = [
+    "libgus-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 # the shareware episode, so it plays as installed
 depends = ["keen4-shareware"]
 pkgdesc = "Commander Keen 4 (Omnispeak), on Skink Max's framebuffer"
@@ -14,7 +19,7 @@ url = "https://github.com/sulix/omnispeak"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "9968a72c0cfade11ec7d7c05c521af13a269c95acd0137fe6ad11b8efd90ca4d"
 # Skink Max backends for Omnispeak's video, input and sound
-# (patches/01-skinkmax.patch) in place of SDL: the EGA's 320x200 screen
+# (files/src/id_*_skinkmax.c, on libskinkmax) in place of SDL: the EGA's 320x200 screen
 # in the framebuffer's 8-bit mode, its 16 colours the hardware palette's
 # first, at the core's 70 Hz; the keyboard from the virtual terminal as
 # the XT's scancodes, the pads from their event devices; the AdLib music
@@ -32,6 +37,13 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
+    self.cp(self.files_path / "src/id_in_skinkmax.c", "src/id_in_skinkmax.c")
+    self.cp(self.files_path / "src/id_sd_skinkmax.c", "src/id_sd_skinkmax.c")
+    self.cp(self.files_path / "src/id_vl_skinkmax.c", "src/id_vl_skinkmax.c")
 
 
 def install(self):

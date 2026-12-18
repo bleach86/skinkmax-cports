@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 5
+pkgrel = 6
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -9,7 +9,7 @@ archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
-makedepends = ["jfaudiolib-devel", "linux-headers"]
+makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
 depends = ["sw-shareware"]
 pkgdesc = "Shadow Warrior (JFShadowWarrior) on Skink Max's framebuffer"
@@ -26,11 +26,11 @@ sha256 = [
     "f2a76838e580b0311c307c697f15a9838b29bee549300b536db134e0792ae101",
     "64d4378500aaa47341734f79f7ae7b99e4171fdc03f4d6452fd0f5cb3ce41792",
 ]
-# Duke Nukem 3D's Skink Max layer (patches/01-skinkmax.patch) in place of
-# SDL: the picture on the framebuffer, the keyboard from the virtual
-# terminal, the mouse from its event device; the sound by Skink Max's
-# jfaudiolib, the effects on the GUS, each a voice of the card's, the
-# card mixing them, or through ALSA without one, the music on the OPL3
+# Duke Nukem 3D's Skink Max layer (files/skinkmax/, on libskinkmax) in
+# place of SDL: the picture on the framebuffer, the keyboard from the
+# virtual terminal, the mouse from its event device; the sound by Skink
+# Max's jfaudiolib, the effects on the GUS, each a voice of the card's,
+# the card mixing them, or through ALSA without one, the music on the OPL3
 # by Apogee's own AL_MIDI; the renderer's line loops rewritten for RV64
 # (02), all as duke3d's, built -O3 with LTO. The game's data where
 # upstream has it: each player's own in ~/.jfsw, with its configuration,
@@ -41,6 +41,13 @@ tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    # the layer's file followed, sw's a link to duke3d's
+    self.mkdir("skinkmax")
+    for f in ["Makefile", "layer.c"]:
+        self.cp((self.files_path / "skinkmax" / f).resolve(), "skinkmax")
 
 
 def install(self):

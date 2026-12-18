@@ -1,6 +1,6 @@
 pkgname = "keen1"
 pkgver = "0.9.4_git20260328"
-pkgrel = 2
+pkgrel = 3
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -8,7 +8,12 @@ make_dir = "build/skinkmax"
 make_build_args = ["EPISODE=1"]
 hostmakedepends = ["pkgconf"]
 # SDL's headers alone, for its types: no SDL library is linked
-makedepends = ["libgus-devel", "linux-headers", "sdl2-compat-devel"]
+makedepends = [
+    "libgus-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+    "sdl2-compat-devel",
+]
 # the shareware episode, which is the whole of Keen 1, so it plays as
 # installed
 depends = ["keen1-shareware"]
@@ -17,7 +22,7 @@ license = "GPL-2.0-or-later"
 url = "https://github.com/jamesfmackenzie/chocolatekeen"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "fce11949c3c1867ec30af1c9c9ba21cef8de5d92acb7a6ee674d4264d49c5035"
-# Skink Max's platform for Chocolate Keen (patches/01-skinkmax.patch) in
+# Skink Max's platform for Chocolate Keen (files/, on libskinkmax) in
 # place of SDL: the emulated EGA's memory shown in the framebuffer's
 # 8-bit mode, its 16 colours the hardware palette's first, 320x200 at the
 # core's 70 Hz (the VGA's rate, the game's timing's), text mode 640x400;
@@ -35,6 +40,21 @@ tool_flags = {
 }
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    self.cp(
+        self.files_path / "build/skinkmax", "build/skinkmax", recursive=True
+    )
+    self.cp(
+        self.files_path / "src/platform/skinkmax",
+        "src/platform/skinkmax",
+        recursive=True,
+    )
+    self.cp(
+        self.files_path / "src/render/gfx_skinkmax.c",
+        "src/render/gfx_skinkmax.c",
+    )
 
 
 def install(self):

@@ -17,4 +17,4 @@ src/%.o: src/%.c
 libjfaudiolib.so.1: $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -Wl,-soname,libjfaudiolib.so.1 \
 		-Wl,-Bsymbolic-functions -o $@ $(OBJS) \
-		-lopl3 -lgus -lasound -lpthread -lm
+		-lopl3 -lgus -lskinkmax -lpthread -lm

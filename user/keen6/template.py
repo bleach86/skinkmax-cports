@@ -1,13 +1,18 @@
 pkgname = "keen6"
 pkgver = "1.1_git20261212"
-pkgrel = 4
+pkgrel = 5
 _commit = "64652f1b3f5005c928c9867630e2008c7a5f34b1"
 archs = ["riscv64"]
 build_style = "makefile"
 # keen4's patches (patches/ is a link): Omnispeak with Keen 6 alone, as
 # keen4 builds it with Keen 4
 make_build_args = ["-f", "skinkmax/Makefile", "EPISODE=6"]
-makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
+makedepends = [
+    "libgus-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 pkgdesc = "Commander Keen 6 (Omnispeak), on Skink Max's framebuffer"
 license = "GPL-2.0-or-later"
 url = "https://github.com/sulix/omnispeak"
@@ -26,6 +31,16 @@ tool_flags = {
 hardening = ["!int"]
 # no tests
 options = ["!check"]
+
+
+def post_extract(self):
+    # keen4's, through the link
+    self.cp(
+        (self.files_path / "skinkmax").resolve(), "skinkmax", recursive=True
+    )
+    self.cp(self.files_path / "src/id_in_skinkmax.c", "src/id_in_skinkmax.c")
+    self.cp(self.files_path / "src/id_sd_skinkmax.c", "src/id_sd_skinkmax.c")
+    self.cp(self.files_path / "src/id_vl_skinkmax.c", "src/id_vl_skinkmax.c")
 
 
 def install(self):

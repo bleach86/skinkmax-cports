@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cosmo's Cosmic Adventure (Cosmo-Engine)
+GenericName=Platform Game
+Comment=Apogee's Cosmo's Cosmic Adventure: Forbidden Planet
+TryExec=cosmo
+Exec=cosmo
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;cosmo;cosmic adventure;forbidden planet;apogee;cosmo-engine;

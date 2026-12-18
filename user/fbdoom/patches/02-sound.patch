@@ -20,9 +20,9 @@ index fb32c7b..e892af0 100644
 -ifneq ($(NOSDL),1)
 -	LIBS+= -lSDL
 -endif
-+# Skink Max: no SDL; ALSA for sound effects, pthreads for them and the OPL
-+# timer
-+LIBS+= -lasound -lpthread
++# Skink Max: no SDL; libopl3 for the music's chip, ALSA for sound effects,
++# pthreads for them and the OPL timer
++LIBS+= -lopl3 -lasound -lpthread
  
  # subdirectory for objects
  OBJDIR=build

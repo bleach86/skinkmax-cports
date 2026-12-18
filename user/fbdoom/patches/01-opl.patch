@@ -171,54 +171,34 @@ index 2800f43..597c438 100644
  void OPL_SetPaused(int paused)
 diff --git a/fbdoom/opl_skinkmax.c b/fbdoom/opl_skinkmax.c
 new file mode 100644
-index 0000000..2077b78
 --- /dev/null
 +++ b/fbdoom/opl_skinkmax.c
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,72 @@
 +//
-+// Skink Max: the OPL driver for its own OPL3, the YMF262 in its core.
-+// /dev/opl3 is the chip's page: its four ports are the page's first four
-+// bytes, as an ISA card's are at 0x388 (port_base is ignored), so the
-+// ports are read and written directly, as Chocolate Doom's Linux driver
-+// does with inb and outb. Each access takes at least the shortest ISA bus
-+// cycle, as inb and outb take on a card, so OPL_WriteRegister's reads of
-+// the ports after each write (6 and 24) wait as they did there. Timing
-+// comes from opl_timer.c's thread, as with that driver.
++// Skink Max: the OPL driver for its own OPL3, the YMF262 in its core,
++// through libopl3. The chip's four ports are as an ISA card's are at
++// 0x388 (port_base is ignored), read and written as Chocolate Doom's
++// Linux driver does with inb and outb; each access takes an ISA bus
++// cycle's time, as inb and outb take on a card, so OPL_WriteRegister's
++// reads of the ports after each write (6 and 24) wait as they did there.
++// Timing comes from opl_timer.c's thread, as with that driver.
 +//
 +
-+#include <fcntl.h>
-+#include <stdint.h>
++#include <errno.h>
 +#include <stdio.h>
 +#include <string.h>
-+#include <errno.h>
-+#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
++
++#include <libopl3.h>
 +
 +#include "opl.h"
 +#include "opl_internal.h"
 +#include "opl_timer.h"
 +
-+static int opl_fd = -1;
-+static volatile uint8_t *opl_ports;
-+
 +static int OPL_SkinkMax_Init(unsigned int port_base)
 +{
-+    opl_fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+
-+    if (opl_fd < 0)
++    if (opl3_open() < 0)
 +    {
 +        fprintf(stderr, "OPL_SkinkMax_Init: /dev/opl3: %s\n", strerror(errno));
-+        return 0;
-+    }
-+
-+    opl_ports = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, opl_fd, 0);
-+
-+    if (opl_ports == MAP_FAILED)
-+    {
-+        fprintf(stderr, "OPL_SkinkMax_Init: mmap: %s\n", strerror(errno));
-+        close(opl_fd);
-+        opl_fd = -1;
 +        return 0;
 +    }
 +
@@ -226,9 +206,7 @@ index 0000000..2077b78
 +
 +    if (!OPL_Timer_StartThread())
 +    {
-+        munmap((void *) opl_ports, 4096);
-+        close(opl_fd);
-+        opl_fd = -1;
++        opl3_close();
 +        return 0;
 +    }
 +
@@ -241,44 +219,17 @@ index 0000000..2077b78
 +
 +    OPL_Timer_StopThread();
 +
-+    munmap((void *) opl_ports, 4096);
-+    close(opl_fd);
-+    opl_fd = -1;
-+}
-+
-+// The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz
-+#define ISA_ACCESS_NS 240
-+
-+static void IsaWait(void)
-+{
-+    struct timespec now, end;
-+
-+    clock_gettime(CLOCK_MONOTONIC, &end);
-+    end.tv_nsec += ISA_ACCESS_NS;
-+    if (end.tv_nsec >= 1000000000)
-+    {
-+        end.tv_nsec -= 1000000000;
-+        end.tv_sec++;
-+    }
-+    do
-+    {
-+        clock_gettime(CLOCK_MONOTONIC, &now);
-+    } while (now.tv_sec < end.tv_sec
-+          || (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
++    opl3_close();
 +}
 +
 +static unsigned int OPL_SkinkMax_PortRead(opl_port_t port)
 +{
-+    unsigned int value = opl_ports[port];
-+
-+    IsaWait();
-+    return value;
++    return opl3_in(port);
 +}
 +
 +static void OPL_SkinkMax_PortWrite(opl_port_t port, unsigned int value)
 +{
-+    opl_ports[port] = value;
-+    IsaWait();
++    opl3_out(port, value);
 +}
 +
 +opl_driver_t opl_skinkmax_driver =

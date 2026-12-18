@@ -1,6 +1,5 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..4bdb17a
 --- /dev/null
 +++ b/skinkmax/Makefile
 @@ -0,0 +1,57 @@
@@ -8,8 +7,8 @@ index 0000000..4bdb17a
 +# by default), in place of CMake and SDL: the game's sources, as C, with the
 +# default options, less the OPL emulators; the Skink Max backends
 +# (src/id_vl_skinkmax.c, id_in_skinkmax.c, id_sd_skinkmax.c) and what they
-+# stand on (skinkmax/sys.c, fb.c), with libgus for the GUS. Run from the
-+# tree's top:
++# stand on (skinkmax/sys.c, fb.c), with libopl3 for the OPL3 and libgus for
++# the GUS. Run from the tree's top:
 +#   make -f skinkmax/Makefile EPISODE=5 CC="..." CFLAGS="..." LDFLAGS="..."
 +
 +CC      ?= cc
@@ -32,7 +31,7 @@ index 0000000..4bdb17a
 +# -std=gnu99, as upstream's Makefile has it: opendir() and friends
 +STD := -std=gnu99
 +WARN := -Wall
-+LDLIBS += -lgus -lpthread -lm
++LDLIBS += -lopl3 -lgus -lpthread -lm
 +
 +ID := id_ca id_cfg id_fs id_in id_mm id_rf id_sd id_str id_ti id_us_1 \
 +	id_us_2 id_us_textscreen id_vh id_vl
@@ -1198,10 +1197,9 @@ index 0000000..56b0efd
 +}
 diff --git a/src/id_sd_skinkmax.c b/src/id_sd_skinkmax.c
 new file mode 100644
-index 0000000..734f033
 --- /dev/null
 +++ b/src/id_sd_skinkmax.c
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,337 @@
 +/*
 +Omnispeak: A Commander Keen Reimplementation
 +Copyright (C) 2012 David Gow <david@ingeniumdigital.com>
@@ -1222,7 +1220,7 @@ index 0000000..734f033
 +*/
 +
 +/* Skink Max: the sound on its core's own chips, as id_sd_liboplhw.c has
-+ * it on a real OPL. The AdLib's registers are the OPL3's (/dev/opl3),
++ * it on a real OPL. The AdLib's registers are the OPL3's (libopl3),
 + * written as the game writes them; the timer interrupt (SDL_t0Service) is
 + * a thread of its own, at the rate the game programs the PIT's timer 0
 + * (140 Hz, or 560 Hz with the music on). The PC speaker's tones are a
@@ -1232,17 +1230,15 @@ index 0000000..734f033
 + */
 +
 +#include <errno.h>
-+#include <fcntl.h>
 +#include <pthread.h>
 +#include <stdbool.h>
 +#include <stdint.h>
 +#include <stdio.h>
 +#include <string.h>
 +#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
 +
 +#include <dosgus.h>
++#include <libopl3.h>
 +
 +#include "id_sd.h"
 +#include "id_us.h"
@@ -1250,58 +1246,16 @@ index 0000000..734f033
 +
 +#define PC_PIT_RATE 1193182
 +
-+/* The OPL3 */
-+
-+static int sd_sm_oplFd = -1;
-+static volatile uint8_t *sd_sm_oplPorts;
-+/* A register write is two port writes, which the game and the timer
-+ * thread mustn't interleave */
-+static pthread_mutex_t sd_sm_oplMutex = PTHREAD_MUTEX_INITIALIZER;
-+
-+/* The address port, then the data port, each followed by reads of the
-+ * status port as the AdLib's waits (Chocolate Doom's OPL_WriteRegister),
-+ * 6 and 35 as id_sd_dos.c's SD_DOS_alOut reads it; bank 1 is the OPL3's
-+ * second. Each access takes at least the shortest ISA bus cycle, as it
-+ * did on a card, so the reads wait as the original's did. */
-+
-+/* The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz */
-+#define SD_SM_ISA_ACCESS_NS 240
-+
-+/* Waits until n accesses' time after start */
-+static void SD_SM_IsaWaitFrom(const struct timespec *start, int n)
-+{
-+	struct timespec end = *start, now;
-+
-+	end.tv_nsec += n * SD_SM_ISA_ACCESS_NS;
-+	if (end.tv_nsec >= 1000000000)
-+	{
-+		end.tv_nsec -= 1000000000;
-+		end.tv_sec++;
-+	}
-+	do
-+		clock_gettime(CLOCK_MONOTONIC, &now);
-+	while (now.tv_sec < end.tv_sec ||
-+		(now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
-+}
++/* The OPL3, through libopl3: the address port, then the data port, each
++ * followed by reads of the status port as the AdLib's waits (Chocolate
++ * Doom's OPL_WriteRegister), 6 and 35 as id_sd_dos.c's SD_DOS_alOut reads
++ * it; bank 1 is the OPL3's second. Each access takes an ISA bus cycle's
++ * time, as it did on a card, so the reads wait as the original's did.
++ * libopl3's lock keeps the game's and the timer thread's writes apart. */
 +
 +static void SD_SM_OPLWrite(int bank, uint8_t reg, uint8_t val)
 +{
-+	struct timespec t;
-+
-+	if (!sd_sm_oplPorts)
-+		return;
-+	pthread_mutex_lock(&sd_sm_oplMutex);
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	sd_sm_oplPorts[bank * 2] = reg;
-+	for (int i = 0; i < 6; ++i)
-+		(void)sd_sm_oplPorts[0];
-+	SD_SM_IsaWaitFrom(&t, 1 + 6);
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	sd_sm_oplPorts[bank * 2 + 1] = val;
-+	for (int i = 0; i < 35; ++i)
-+		(void)sd_sm_oplPorts[0];
-+	SD_SM_IsaWaitFrom(&t, 1 + 35);
-+	pthread_mutex_unlock(&sd_sm_oplMutex);
++	opl3_write(bank << 8 | reg, val, 6, 35);
 +}
 +
 +static void SD_SM_alOut(uint8_t reg, uint8_t val)
@@ -1314,23 +1268,11 @@ index 0000000..734f033
 + * waveform select on */
 +static bool SD_SM_OPLOpen(void)
 +{
-+	void *ports;
-+
-+	sd_sm_oplFd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+	if (sd_sm_oplFd < 0)
++	if (opl3_open() < 0)
 +	{
 +		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "/dev/opl3: %s\n", strerror(errno));
 +		return false;
 +	}
-+	ports = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, sd_sm_oplFd, 0);
-+	if (ports == MAP_FAILED)
-+	{
-+		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "mmap /dev/opl3: %s\n", strerror(errno));
-+		close(sd_sm_oplFd);
-+		sd_sm_oplFd = -1;
-+		return false;
-+	}
-+	sd_sm_oplPorts = (volatile uint8_t *)ports;
 +
 +	SD_SM_OPLWrite(1, 0x05, 0x01); // OPL3 mode, to reach the second bank
 +	SD_SM_OPLWrite(1, 0x04, 0x00); // no 4-operator channels
@@ -1347,22 +1289,15 @@ index 0000000..734f033
 +	return true;
 +}
 +
++/* The kernel resets the chip as it's closed */
 +static void SD_SM_OPLClose(void)
 +{
-+	if (!sd_sm_oplPorts)
-+		return;
-+	for (int reg = 0xb0; reg <= 0xb8; reg++)
-+		SD_SM_alOut(reg, 0);
-+	SD_SM_alOut(0xbd, 0);
-+	munmap((void *)sd_sm_oplPorts, 4096);
-+	sd_sm_oplPorts = NULL;
-+	close(sd_sm_oplFd);
-+	sd_sm_oplFd = -1;
++	opl3_close();
 +}
 +
 +static unsigned int SD_SM_Detect()
 +{
-+	return sd_sm_oplPorts ? (SD_CARD_OPL2 | SD_CARD_OPL3) : 0;
++	return opl3_is_open() ? (SD_CARD_OPL2 | SD_CARD_OPL3) : 0;
 +}
 +
 +static void SD_SM_SetOPL3(bool on)

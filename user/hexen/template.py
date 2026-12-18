@@ -1,13 +1,13 @@
 pkgname = "hexen"
 pkgver = "3.1.1"
-pkgrel = 3
+pkgrel = 4
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches (patches/ is a link): Chocolate Hexen alone, as
 # heretic builds Chocolate Heretic
 make_build_args = ["-f", "skinkmax/Makefile", "GAME=hexen"]
 make_use_env = True
-makedepends = ["alsa-lib-devel", "libgus-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel", "libopl3-devel"]
 # the demo, so it plays as installed
 depends = ["hexen-demo"]
 pkgdesc = "Hexen on Skink Max's framebuffer, its sound on the GUS and OPL3"

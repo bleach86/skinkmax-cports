@@ -1,15 +1,15 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 00000000..114ae87a
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,62 @@
 +# Chocolate Heretic, Hexen or Strife for Skink Max (GAME=heretic, the
 +# default, GAME=hexen or GAME=strife): the game with skinkmax/'s config.h,
 +# and
 +# src/'s Skink Max files (i_video_fbdev.c, i_input_tty.c, i_mouse_evdev.c,
 +# i_gussound.c on libgus, i_alsasound.c, i_stubs_skinkmax.c,
-+# opl/opl_skinkmax.c) in place of its SDL ones. Run from the tree's top:
++# opl/opl_skinkmax.c on libopl3) in place of its SDL ones. Run from the
++# tree's top:
 +#   make -f skinkmax/Makefile GAME=... CC="..." CFLAGS="..." LDFLAGS="..."
 +
 +CC      ?= cc
@@ -20,7 +20,7 @@ index 00000000..114ae87a
 +BUILD := build-skinkmax/$(GAME)
 +
 +CPPFLAGS := -Iskinkmax -Isrc -Isrc/$(GAME) -Iopl -DHAVE_CONFIG_H
-+LDLIBS += -lgus -lasound -lpthread -lm
++LDLIBS += -lgus -lopl3 -lasound -lpthread -lm
 +
 +# src/'s, less SDL's: video, input, joystick, the SDL and PC speaker
 +# sound, FluidSynth and Windows music, and ENDTEXT and the network game's

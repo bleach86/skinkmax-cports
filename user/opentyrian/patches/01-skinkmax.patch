@@ -1,6 +1,5 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..f189c62
 --- /dev/null
 +++ b/skinkmax/Makefile
 @@ -0,0 +1,44 @@
@@ -22,7 +21,7 @@ index 0000000..f189c62
 +# skinkmax/SDL.h in place of SDL's, found first
 +CPPFLAGS := -I$(PORT) -I$(GAME) -DNDEBUG -DTARGET_UNIX -DSKINKMAX_OPL3 \
 +	-DTYRIAN_DIR='"$(TYRIAN_DIR)"' -DOPENTYRIAN_VERSION='"$(VERSION)"'
-+LDLIBS += -lasound -lpthread -lm
++LDLIBS += -lopl3 -lasound -lpthread -lm
 +
 +# src/'s parts replaced by skinkmax/'s. network.c is built without the
 +# network game, which needs SDL_net.
@@ -495,15 +494,12 @@ index 0000000..1722b06
 +#include "SDL.h"
 diff --git a/skinkmax/opl.c b/skinkmax/opl.c
 new file mode 100644
-index 0000000..158a4d5
 --- /dev/null
 +++ b/skinkmax/opl.c
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,232 @@
 +/*
 + * OpenTyrian on Skink Max: the music on a real OPL3, in place of
-+ * src/opl.c's emulated one. Linux's /dev/opl3 maps the chip's four
-+ * ports to the first four bytes of a page, as an ISA card's are at
-+ * 0x388: bank 0's address and data, then bank 1's.
++ * src/opl.c's emulated one, through libopl3.
 + *
 + * The game's Loudness player writes an OPL2's registers, as it did on
 + * DOS, from the sound callback, which still times the music. The chip
@@ -517,9 +513,9 @@ index 0000000..158a4d5
 + *
 + * Each write waits as the AdLib's documentation has it, 3.3 us after the
 + * address and 23 us after the data (the times ScummVM's driver for a real
-+ * chip, audio/opl2lpt.cpp, waits too), spinning on the clock: a sleep
-+ * would take the timer slack's 50 us more, and the writes come from the
-+ * sound callback.
++ * chip, audio/opl2lpt.cpp, waits too): 14 and 96 ISA accesses' time, the
++ * port's write and 13 or 95 more, spun on the clock by libopl3. The
++ * kernel resets the chip as the game exits, or is killed.
 + *
 + * This program is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU General Public License
@@ -535,18 +531,14 @@ index 0000000..158a4d5
 +#include "opl.h"
 +
 +#include "logging.h"
-+#include "sys.h"
 +
 +#include <errno.h>
-+#include <fcntl.h>
 +#include <pthread.h>
 +#include <stdlib.h>
 +#include <string.h>
-+#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
 +
-+static volatile Bit8u *ports;
++#include <libopl3.h>
++
 +static int opened;
 +
 +/* The game's calls come from the sound thread and, loading a song, from
@@ -564,30 +556,9 @@ index 0000000..158a4d5
 +	{ 0x10, 0x13 }, { 0x11, 0x14 }, { 0x12, 0x15 },
 +};
 +
-+static void spin_ns(long ns)
-+{
-+	struct timespec now, end;
-+
-+	clock_gettime(CLOCK_MONOTONIC, &end);
-+	end.tv_nsec += ns;
-+	if (end.tv_nsec >= 1000000000) {
-+		end.tv_nsec -= 1000000000;
-+		end.tv_sec++;
-+	}
-+	do
-+		clock_gettime(CLOCK_MONOTONIC, &now);
-+	while (now.tv_sec < end.tv_sec ||
-+	       (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
-+}
-+
 +static void chip_write(unsigned bank, Bit8u index, Bit8u value)
 +{
-+	if (!ports)
-+		return;
-+	ports[bank * 2] = index;
-+	spin_ns(3300);
-+	ports[bank * 2 + 1] = value;
-+	spin_ns(23000);
++	opl3_write(bank << 8 | index, value, 13, 95);
 +}
 +
 +/* Whether operator op (0 modulator, 1 carrier) of channel ch is heard:
@@ -693,34 +664,11 @@ index 0000000..158a4d5
 +	chip_write(0, 0xbd, 0);
 +}
 +
-+/* As the game exits, or is killed: no lock, which the killed thread may
-+ * hold, the chip silenced whatever it was in the middle of */
-+static void at_exit(void)
-+{
-+	silence();
-+}
-+
 +static void open_chip(void)
 +{
-+	int fd;
-+	void *p;
-+
 +	opened = 1;
-+	fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+	if (fd < 0)
-+	{
++	if (opl3_open() < 0)
 +		logWarn("/dev/opl3: %s; no music", strerror(errno));
-+		return;
-+	}
-+	p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-+	close(fd);
-+	if (p == MAP_FAILED)
-+	{
-+		logWarn("mmap /dev/opl3: %s; no music", strerror(errno));
-+		return;
-+	}
-+	ports = p;
-+	SM_AtRestore(at_exit);
 +}
 +
 +/* The chip reset, as the game asks before each song */

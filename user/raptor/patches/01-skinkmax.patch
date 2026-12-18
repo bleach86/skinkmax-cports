@@ -1,15 +1,15 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..b8677f8
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +# Raptor for Skink Max, in place of CMake and SDL: the game's sources as
 +# CMakeLists.txt lists them, less SDL's video (src/i_video.cpp), the OPL
 +# emulator (src/opl3.cpp), the MIDI devices (src/mpu*.cpp) and the setup
 +# program (src/setup, BUILD_WITH_SETUP off); the Skink Max backend
 +# (src/i_video_skinkmax.cpp) and what it stands on (skinkmax/sys.c, fb.c,
-+# opl.c), with libgus for the GUS. Run from the tree's top:
++# opl.c), with libopl3 for the OPL3 and libgus for the GUS. Run from the
++# tree's top:
 +#   make -f skinkmax/Makefile CC="..." CXX="..." CFLAGS="..." CXXFLAGS="..."
 +
 +CC       ?= cc
@@ -29,7 +29,7 @@ index 0000000..b8677f8
 +CXXSTD := -std=gnu++11
 +STD := -std=gnu99
 +WARN := -Wall
-+LDLIBS += -lgus -lpthread -lm
++LDLIBS += -lopl3 -lgus -lpthread -lm
 +
 +GAME := tile gssapi objects tile_a windows flame i_lastscr joyapi kbdapi \
 +	glbapi musapi movie_a ptrapi_a swdapi imsapi store i_oplmusic bonus \
@@ -279,19 +279,16 @@ index 0000000..6c87cf9
 +#endif
 diff --git a/skinkmax/opl.c b/skinkmax/opl.c
 new file mode 100644
-index 0000000..6754361
 --- /dev/null
 +++ b/skinkmax/opl.c
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,65 @@
 +/*
-+ * Raptor on Skink Max: the core's OPL3 (/dev/opl3), its four ports
-+ * mapped, written as Commander Keen 4's Skink Max port writes them
-+ * (skinkmax-cports user/keen4, src/id_sd_skinkmax.c), which is Chocolate
-+ * Doom's OPL_WriteRegister on a real chip: the address port, then the
-+ * data port, each followed by reads of the status port as the AdLib's
-+ * waits. Each access takes at least the shortest ISA bus cycle, as it did
-+ * on a card, so the reads wait as they did there. The music's thread and
-+ * the game's both write, so a register's two writes are under a lock.
++ * Raptor on Skink Max: the core's OPL3, through libopl3, written as
++ * Chocolate Doom's OPL_WriteRegister writes a real chip: the address
++ * port, then the data port, each followed by reads of the status port as
++ * the AdLib's waits (6 and 35), each access an ISA bus cycle's time, as on
++ * a card. libopl3's lock keeps the music's thread's writes and the game's
++ * apart; the kernel resets the chip as it's closed, or as the game exits.
 + *
 + * This program is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU General Public License
@@ -305,140 +302,53 @@ index 0000000..6754361
 + */
 +
 +#include <errno.h>
-+#include <fcntl.h>
-+#include <pthread.h>
-+#include <stdint.h>
 +#include <stdio.h>
 +#include <string.h>
-+#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
++
++#include <libopl3.h>
 +
 +#include "opl.h"
-+#include "sys.h"
-+
-+static int opl_fd = -1;
-+static volatile uint8_t *opl_ports;
-+static pthread_mutex_t opl_lock = PTHREAD_MUTEX_INITIALIZER;
-+
-+/* The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz */
-+#define ISA_ACCESS_NS 240
-+
-+/* Waits until n accesses' time after start */
-+static void isa_wait_from(const struct timespec *start, int n)
-+{
-+	struct timespec end = *start, now;
-+
-+	end.tv_nsec += n * ISA_ACCESS_NS;
-+	if (end.tv_nsec >= 1000000000)
-+	{
-+		end.tv_nsec -= 1000000000;
-+		end.tv_sec++;
-+	}
-+	do
-+		clock_gettime(CLOCK_MONOTONIC, &now);
-+	while (now.tv_sec < end.tv_sec ||
-+		(now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
-+}
-+
-+static void write_bank(int bank, int reg, int val)
-+{
-+	struct timespec t;
-+	int i;
-+
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	opl_ports[bank * 2] = (uint8_t)reg;
-+	for (i = 0; i < 6; i++)
-+		(void)opl_ports[0];
-+	isa_wait_from(&t, 1 + 6);
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	opl_ports[bank * 2 + 1] = (uint8_t)val;
-+	for (i = 0; i < 35; i++)
-+		(void)opl_ports[0];
-+	isa_wait_from(&t, 1 + 35);
-+}
 +
 +void SM_OplWrite(int reg, int val)
 +{
-+	if (!opl_ports)
-+		return;
-+	pthread_mutex_lock(&opl_lock);
-+	write_bank((reg >> 8) & 1, reg & 0xff, val);
-+	pthread_mutex_unlock(&opl_lock);
-+}
-+
-+/* At exit, or on a fatal signal, where the lock mustn't be waited on:
-+   every key off, both banks */
-+static void keys_off(void)
-+{
-+	int reg;
-+
-+	if (!opl_ports)
-+		return;
-+	for (reg = 0xb0; reg <= 0xb8; reg++)
-+	{
-+		write_bank(0, reg, 0);
-+		write_bank(1, reg, 0);
-+	}
-+	write_bank(0, 0xbd, 0);
++	opl3_write(reg & 0x1ff, val, 6, 35);
 +}
 +
 +int SM_OplOpen(void)
 +{
-+	void *ports;
 +	int reg;
 +
-+	if (opl_ports)
++	if (opl3_is_open())
 +		return 0;
-+	opl_fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+	if (opl_fd < 0)
++	if (opl3_open() < 0)
 +	{
 +		fprintf(stderr, "raptor: /dev/opl3: %s\n", strerror(errno));
 +		return -1;
 +	}
-+	ports = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, opl_fd, 0);
-+	if (ports == MAP_FAILED)
-+	{
-+		fprintf(stderr, "raptor: mmap /dev/opl3: %s\n", strerror(errno));
-+		close(opl_fd);
-+		opl_fd = -1;
-+		return -1;
-+	}
-+	opl_ports = (volatile uint8_t *)ports;
 +
 +	/* OPL3 mode, to reach the second bank; then both banks zeroed, the
 +	   music's InitRegisters setting what it uses */
-+	write_bank(1, 0x05, 0x01);
-+	write_bank(1, 0x04, 0x00);
++	SM_OplWrite(0x105, 0x01);
++	SM_OplWrite(0x104, 0x00);
 +	for (reg = 0xb0; reg <= 0xb8; reg++)
 +	{
-+		write_bank(0, reg, 0);
-+		write_bank(1, reg, 0);
++		SM_OplWrite(reg, 0);
++		SM_OplWrite(0x100 | reg, 0);
 +	}
 +	for (reg = 0x20; reg <= 0xf5; reg++)
 +	{
-+		write_bank(0, reg, 0);
-+		write_bank(1, reg, 0);
++		SM_OplWrite(reg, 0);
++		SM_OplWrite(0x100 | reg, 0);
 +	}
-+	SM_AtRestore(keys_off);
 +	return 0;
 +}
 +
 +void SM_OplClose(void)
 +{
-+	if (!opl_ports)
-+		return;
-+	pthread_mutex_lock(&opl_lock);
-+	keys_off();
-+	munmap((void *)opl_ports, 4096);
-+	opl_ports = NULL;
-+	pthread_mutex_unlock(&opl_lock);
-+	close(opl_fd);
-+	opl_fd = -1;
++	opl3_close();
 +}
 diff --git a/skinkmax/opl.h b/skinkmax/opl.h
 new file mode 100644
-index 0000000..3543ba6
 --- /dev/null
 +++ b/skinkmax/opl.h
 @@ -0,0 +1,24 @@
@@ -458,7 +368,7 @@ index 0000000..3543ba6
 +int SM_OplOpen(void);
 +/* A register, 0x100 up the second bank's */
 +void SM_OplWrite(int reg, int val);
-+/* Every key off, as the game exits */
++/* Closed: the kernel resets the chip */
 +void SM_OplClose(void);
 +
 +#ifdef __cplusplus

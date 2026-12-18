@@ -1,11 +1,11 @@
 pkgname = "wolf3d"
 pkgver = "2026.12.14"
-pkgrel = 3
+pkgrel = 4
 _tag = "20261214"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["libgus-devel", "linux-headers"]
+makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
 depends = ["wolf3d-shareware"]
 pkgdesc = "Wolfenstein 3D (Intenseflow), on Skink Max's framebuffer"
@@ -18,7 +18,7 @@ sha256 = "f9605a7aa15442f50bc9bcfc9bc4f03b055c31491c200aab53e838fa765629ae"
 # game's 320x200 screen in the framebuffer's 8-bit mode with the
 # hardware's palette, at the core's 70 Hz; the keyboard from the virtual
 # terminal, the mouse and pads from their event devices (cavestory's
-# code); the AdLib music and sound effects on the OPL3 (/dev/opl3), its
+# code); the AdLib music and sound effects on the OPL3 (libopl3), its
 # registers written at the AdLib timer's 700 Hz, in place of the OPL
 # emulator, and the digitized sounds and the PC speaker on the Gravis
 # Ultrasound (/dev/gus, libgus). Upstream's intenseflow, as

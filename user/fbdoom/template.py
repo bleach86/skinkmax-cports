@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 4
+pkgrel = 5
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom at its 2.1.0 release's commit, for the files fbDOOM lacks
 _choco = "d61a8018fd43137342a587b6e05a487e8c3a566b"
@@ -10,7 +10,7 @@ make_dir = "fbdoom"
 # fbDOOM's Makefile adds its own CFLAGS to the environment's, and sets CC
 # itself (gcc), so CC alone goes on the command line (pre_build)
 make_use_env = True
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libopl3-devel"]
 # the shareware episode, so it plays as installed
 depends = ["doom-wad-shareware"]
 pkgdesc = "Doom on Skink Max's framebuffer, its music on the OPL3"

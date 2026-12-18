@@ -1,14 +1,14 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..591d3d0
+index 0000000..82b46aa
 --- /dev/null
 +++ b/skinkmax/Makefile
 @@ -0,0 +1,47 @@
 +# Intenseflow for Skink Max, in place of CMake and SDL 3: the game's
 +# sources with the default options (ARTSEXTERN, DEBUGKEYS, DEMOSEXTERN,
 +# PLAYDEMOLIKEORIGINAL), less the OPL emulator; skinkmax/'s stand-in for
-+# SDL 3 (SDL3/SDL.h, sdl_skinkmax.c, sys.c, fb.c), with libgus for the
-+# GUS. Run from the tree's top:
++# SDL 3 (SDL3/SDL.h, sdl_skinkmax.c, sys.c, fb.c), with libopl3 for the
++# OPL3 and libgus for the GUS. Run from the tree's top:
 +#   make -f skinkmax/Makefile CC="..." CXX="..." CFLAGS="..." CXXFLAGS="..." LDFLAGS="..."
 +
 +CC       ?= cc
@@ -26,7 +26,7 @@ index 0000000..591d3d0
 +	-DARTSEXTERN -DDEBUGKEYS -DDEMOSEXTERN -DPLAYDEMOLIKEORIGINAL
 +CPPFLAGS := -Iskinkmax -Isrc $(DEFS)
 +WARN := -Wall -Wpointer-arith -Wreturn-type -Wwrite-strings -Wcast-align
-+LDLIBS += -lgus -lpthread -lm
++LDLIBS += -lopl3 -lgus -lpthread -lm
 +
 +GAME := datadir id_ca id_in id_pm id_sd id_us_1 id_vh id_vl layouts_gen \
 +	signon states wl_act1 wl_act2 wl_agent wl_debug wl_draw wl_game \
@@ -3418,16 +3418,16 @@ index 0000000..ec765af
 +
 +#endif
 diff --git a/src/id_sd.cpp b/src/id_sd.cpp
-index 6606f7e..815247a 100644
+index 6606f7e..73383d1 100644
 --- a/src/id_sd.cpp
 +++ b/src/id_sd.cpp
-@@ -27,8 +27,31 @@
+@@ -27,8 +27,29 @@
  //                      NeedsMusic - load music?
  //
  
 +//      Skink Max: the sound on its core's own chips, in place of SDL's
 +//              audio and the OPL emulator. The AdLib's registers are the
-+//              OPL3's (/dev/opl3), written as the game writes them, and
++//              OPL3's (libopl3), written as the game writes them, and
 +//              the music and AdLib sound effects are played by a thread
 +//              of their own at the AdLib timer's 700 Hz, as the original
 +//              did in its timer interrupt. The digitized sounds go into
@@ -3439,22 +3439,20 @@ index 6606f7e..815247a 100644
 +//
 +
 +#include <errno.h>
-+#include <fcntl.h>
 +#include <pthread.h>
 +#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
 +
  #include "wl_def.h"
 -#include "opl3.h"
 +
 +extern "C" {
 +#include <dosgus.h>
++#include <libopl3.h>
 +}
  
  #define ORIGSAMPLERATE 7042
  
-@@ -40,25 +63,56 @@ typedef struct
+@@ -40,25 +61,53 @@ typedef struct
  
  typedef struct
  {
@@ -3499,9 +3497,6 @@ index 6606f7e..815247a 100644
 +static unsigned int pcProgram;
 +static int pcFrequency;     // what the voice plays, 0: silent
 +
-+static int oplFd = -1;
-+static volatile uint8_t *oplPorts;
-+
 +static pthread_t timerThread;
 +static volatile boolean timerRunning;
 +
@@ -3515,62 +3510,21 @@ index 6606f7e..815247a 100644
  
  // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
  SDL_Mutex *audioMutex;
-@@ -110,9 +164,60 @@ static  int                     sqHackLen;
+@@ -110,9 +159,19 @@ static  int                     sqHackLen;
  static  int                     sqHackSeqLen;
  static  longword                sqHackTime;
  
 -opl3_chip oplChip;
-+// Skink Max: a register of the OPL3's, its first bank, the AdLib's: the
-+// address port, then the data port, each followed by reads of the status
-+// port as the AdLib's waits (Chocolate Doom's OPL_WriteRegister), 6 and
-+// 35 as id's ID_SD.C's alOut read it. Each access takes at least the
-+// shortest ISA bus cycle, as it did on a card, so the reads wait as
-+// alOut's did. Under audioMutex, as both the game and the timer thread
-+// write.
-+
-+// The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz
-+#define ISA_ACCESS_NS 240
-+
-+// Waits until n accesses' time after start
-+static void IsaWaitFrom(const struct timespec *start, int n)
-+{
-+    struct timespec end = *start, now;
-+
-+    end.tv_nsec += n * ISA_ACCESS_NS;
-+    if (end.tv_nsec >= 1000000000)
-+    {
-+        end.tv_nsec -= 1000000000;
-+        end.tv_sec++;
-+    }
-+    do
-+        clock_gettime(CLOCK_MONOTONIC, &now);
-+    while (now.tv_sec < end.tv_sec
-+        || (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
-+}
++// Skink Max: a register of the OPL3's, through libopl3: the address
++// port, then the data port, each followed by reads of the status port as
++// the AdLib's waits (Chocolate Doom's OPL_WriteRegister), 6 and 35 as
++// id's ID_SD.C's alOut read it. Each access takes an ISA bus cycle's
++// time, as it did on a card, so the reads wait as alOut's did. libopl3's
++// lock keeps the game's and the timer thread's writes apart.
 +
 +static void OPL_Write(int bank, int reg, int val)
 +{
-+    struct timespec t;
-+    int i;
-+
-+    if (!oplPorts)
-+        return;
-+
-+    SDL_LockMutex(audioMutex);
-+
-+    clock_gettime(CLOCK_MONOTONIC, &t);
-+    oplPorts[bank * 2] = (uint8_t) reg;
-+    for (i = 0; i < 6; ++i)
-+        (void) oplPorts[0];
-+    IsaWaitFrom(&t, 1 + 6);
-+
-+    clock_gettime(CLOCK_MONOTONIC, &t);
-+    oplPorts[bank * 2 + 1] = (uint8_t) val;
-+    for (i = 0; i < 35; ++i)
-+        (void) oplPorts[0];
-+    IsaWaitFrom(&t, 1 + 35);
-+
-+    SDL_UnlockMutex(audioMutex);
++    opl3_write(bank << 8 | reg, val, 6, 35);
 +}
  
 -#define alOut(n,b) OPL3_WriteRegBuffered(&oplChip, n, b)
@@ -3578,7 +3532,7 @@ index 6606f7e..815247a 100644
  
  static void SDL_SoundFinished(void)
  {
-@@ -156,136 +261,101 @@ SDL_ShutPC(void)
+@@ -156,136 +215,101 @@ SDL_ShutPC(void)
          pcSound = 0;
  }
  
@@ -3640,10 +3594,10 @@ index 6606f7e..815247a 100644
 +        if (*pcSound != pcLastSample)
          {
 -            oldfreq = current_freq;
--
--            // Get the next frequency to play
 +            pcLastSample = *pcSound;
  
+-            // Get the next frequency to play
+-
 -            if(pcSound)
 -            {
 -                if(*pcSound!=pcLastSample)
@@ -3784,7 +3738,7 @@ index 6606f7e..815247a 100644
  // Returns an idle general channel, or else the one playing the longest.
  static int FindDigiChannel(void)
  {
-@@ -344,11 +414,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
+@@ -344,11 +368,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
      switch (DigiMode)
      {
          case sds_SoundBlaster:
@@ -3815,7 +3769,7 @@ index 6606f7e..815247a 100644
          default:
              break;
      }
-@@ -366,19 +453,44 @@ void SD_PrepareSound(int which)
+@@ -366,19 +407,44 @@ void SD_PrepareSound(int which)
      if(origsamples + size >= PM_GetEnd())
          Quit("SD_PrepareSound(%i): Sound reaches out of page file!\n", which);
  
@@ -3871,7 +3825,7 @@ index 6606f7e..815247a 100644
  }
  
  int SD_PlayDigitized(word which,int leftpos,int rightpos)
-@@ -394,23 +506,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
+@@ -394,23 +460,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
      const int channel = SD_GetChannelForDigi(which);
      digichannel *const ch = &digichannels[channel];
  
@@ -3907,7 +3861,7 @@ index 6606f7e..815247a 100644
  
      SDL_UnlockMutex(audioMutex);
  
-@@ -730,165 +850,221 @@ SD_SetMusicMode(SMMode mode)
+@@ -730,165 +804,201 @@ SD_SetMusicMode(SMMode mode)
      return(result);
  }
  
@@ -4028,10 +3982,31 @@ index 6606f7e..815247a 100644
 -
 -        SDL_UnlockMutex(audioMutex);
      }
+-}
+-
+-// Adds all playing digitized sounds, panned and clipped, to the 16-bit stereo stream.
+-static void MixDigiChannels(Sint16 *const out, const int frames)
+-{
+-    SDL_LockMutex(audioMutex);
+-
+-    for (int i = 0; i < NUM_DIGI_CHANNELS; i++)
 +    if(sqActive)
-+    {
+     {
+-        digichannel *const ch = &digichannels[i];
+-        if (!ch->chunk)
+-            continue;
+-
+-        const Sint16 *const src = (const Sint16 *)(void *)(ch->chunk->abuf + ch->offset);
+-        const int remaining = (ch->chunk->alen - ch->offset) / 4;
+-        const int n = remaining < frames ? remaining : frames;
+-
+-        for (int j = 0; j < n; j++)
 +        do
-+        {
+         {
+-            const int l = out[2 * j] + src[2 * j] * ch->left / PAN_MAX;
+-            const int r = out[2 * j + 1] + src[2 * j + 1] * ch->right / PAN_MAX;
+-            out[2 * j] = SDL_clamp(l, SDL_MIN_SINT16, SDL_MAX_SINT16);
+-            out[2 * j + 1] = SDL_clamp(r, SDL_MIN_SINT16, SDL_MAX_SINT16);
 +            if(sqHackTime > alTimeCount) break;
 +            sqHackTime = alTimeCount + *(sqHackPtr+1);
 +            alOut(*(byte *) sqHackPtr, *(((byte *) sqHackPtr)+1));
@@ -4046,106 +4021,78 @@ index 6606f7e..815247a 100644
 +            sqHackLen = sqHackSeqLen;
 +            sqHackTime = 0;
 +            alTimeCount = 0;
-+        }
-+    }
-+
-+    SDL_UnlockMutex(audioMutex);
- }
- 
--// Adds all playing digitized sounds, panned and clipped, to the 16-bit stereo stream.
--static void MixDigiChannels(Sint16 *const out, const int frames)
--{
--    SDL_LockMutex(audioMutex);
-+// Skink Max: MusicTick at 700 Hz, each tick's time from the start, so the
-+// music keeps its tempo; after a stall of more than 50 ms the ticks
-+// missed are dropped, not hurried through
- 
--    for (int i = 0; i < NUM_DIGI_CHANNELS; i++)
--    {
--        digichannel *const ch = &digichannels[i];
--        if (!ch->chunk)
--            continue;
-+#define TICK_NS (1000000000L / 700)
-+
-+static void *TimerThread(void *arg)
-+{
-+    struct timespec next, now;
-+    long long nextNs;
- 
--        const Sint16 *const src = (const Sint16 *)(void *)(ch->chunk->abuf + ch->offset);
--        const int remaining = (ch->chunk->alen - ch->offset) / 4;
--        const int n = remaining < frames ? remaining : frames;
-+    (void) arg;
-+    clock_gettime(CLOCK_MONOTONIC, &now);
-+    nextNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
- 
--        for (int j = 0; j < n; j++)
-+    while (timerRunning)
-+    {
-+        nextNs += TICK_NS;
-+        next.tv_sec = (time_t) (nextNs / 1000000000LL);
-+        next.tv_nsec = (long) (nextNs % 1000000000LL);
-+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
-         {
--            const int l = out[2 * j] + src[2 * j] * ch->left / PAN_MAX;
--            const int r = out[2 * j + 1] + src[2 * j + 1] * ch->right / PAN_MAX;
--            out[2 * j] = SDL_clamp(l, SDL_MIN_SINT16, SDL_MAX_SINT16);
--            out[2 * j + 1] = SDL_clamp(r, SDL_MIN_SINT16, SDL_MAX_SINT16);
          }
- 
+-
 -        ch->offset += n * 4;
 -        if (n == remaining)
 -            HaltDigiChannel(i);
-+        MusicTick();
-+
-+        clock_gettime(CLOCK_MONOTONIC, &now);
-+        const long long nowNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
-+        if (nowNs - nextNs > 50000000LL)
-+            nextNs = nowNs;
      }
  
--    SDL_UnlockMutex(audioMutex);
-+    return NULL;
+     SDL_UnlockMutex(audioMutex);
  }
  
 -// Renders OPL music, digitized sounds and the PC speaker into the audio stream.
 -static void SDLCALL MixAudio(void *udata, SDL_AudioStream *stream,
 -                             int additional_amount, int total_amount)
--{
++// Skink Max: MusicTick at 700 Hz, each tick's time from the start, so the
++// music keeps its tempo; after a stall of more than 50 ms the ticks
++// missed are dropped, not hurried through
++
++#define TICK_NS (1000000000L / 700)
++
++static void *TimerThread(void *arg)
+ {
 -    Uint8 buf[4096];
-+// Skink Max: the OPL3, as the original's AdLib after SDL_DetectAdLib: its
-+// second bank silenced and the chip put in its OPL2 mode, every register
-+// of the first zeroed, then waveform select on (WSE) and CSM and
-+// keyboard split off
++    struct timespec next, now;
++    long long nextNs;
  
 -    // Amounts are in bytes, and a frame is 16-bit stereo.
 -    while (additional_amount >= 4)
-+static boolean OPL_Open(void)
-+{
-+    oplFd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+    if (oplFd < 0)
++    (void) arg;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    nextNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
++
++    while (timerRunning)
      {
 -        const int len = SDL_min(additional_amount, (int)sizeof(buf)) & ~3;
--
++        nextNs += TICK_NS;
++        next.tv_sec = (time_t) (nextNs / 1000000000LL);
++        next.tv_nsec = (long) (nextNs % 1000000000LL);
++        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
++        {
++        }
+ 
 -        memset(buf, 0, len);
 -        SDL_IMFMusicPlayer(udata, buf, len);
 -        MixDigiChannels((Sint16 *)(void *)buf, len / 4);
 -        SDL_PCMixCallback(udata, buf, len);
 -        SDL_PutAudioStreamData(stream, buf, len);
++        MusicTick();
+ 
+-        additional_amount -= len;
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        const long long nowNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
++        if (nowNs - nextNs > 50000000LL)
++            nextNs = nowNs;
+     }
++
++    return NULL;
+ }
+ 
+-static int GetSliceSize(void)
++// Skink Max: the OPL3, as the original's AdLib after SDL_DetectAdLib: its
++// second bank silenced and the chip put in its OPL2 mode, every register
++// of the first zeroed, then waveform select on (WSE) and CSM and
++// keyboard split off
++
++static boolean OPL_Open(void)
+ {
+-  int limit, n;
++    if (opl3_open() < 0)
++    {
 +        printf("/dev/opl3: %s\n", strerror(errno));
 +        return false;
 +    }
- 
--        additional_amount -= len;
-+    void *ports = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, oplFd, 0);
-+    if (ports == MAP_FAILED)
-+    {
-+        printf("mmap /dev/opl3: %s\n", strerror(errno));
-+        close(oplFd);
-+        oplFd = -1;
-+        return false;
-     }
-+    oplPorts = (volatile uint8_t *) ports;
 +
 +    OPL_Write(1, 0x05, 0x01);   // OPL3 mode, to reach the second bank
 +    OPL_Write(1, 0x04, 0x00);   // no 4-operator channels
@@ -4154,35 +4101,23 @@ index 6606f7e..815247a 100644
 +    for (int reg = 0x20; reg <= 0xf5; reg++)
 +        OPL_Write(1, reg, 0x00);
 +    OPL_Write(1, 0x05, 0x00);   // OPL2 mode
-+
+ 
+-  if (param_audiobuffer != -1)
+-    return param_audiobuffer;
 +    for (int reg = 1; reg <= 0xf5; reg++)
 +        alOut(reg, 0);
 +    alOut(1, 0x20);
 +    alOut(8, 0);
-+
-+    return true;
- }
- 
--static int GetSliceSize(void)
-+static void OPL_Close(void)
- {
--  int limit, n;
--
--  if (param_audiobuffer != -1)
--    return param_audiobuffer;
-+    if (!oplPorts)
-+        return;
  
 -  limit = 2048 / (44100 / param_samplerate);
-+    for (int reg = 0xb0; reg <= 0xb8; reg++)
-+        alOut(reg, 0);
-+    alOut(alEffects, 0);
++    return true;
++}
  
 -  // Try all powers of two, not exceeding the limit.
-+    munmap((void *) oplPorts, 4096);
-+    oplPorts = NULL;
-+    close(oplFd);
-+    oplFd = -1;
++// The kernel resets the chip as it's closed
++static void OPL_Close(void)
++{
++    opl3_close();
 +}
  
 -  for (n = 0; ; n++)
@@ -4244,14 +4179,16 @@ index 6606f7e..815247a 100644
  }
  
  ///////////////////////////////////////////////////////////////////////////
-@@ -910,28 +1086,11 @@ SD_Startup(void)
+@@ -910,28 +1020,11 @@ SD_Startup(void)
          return;
      }
  
 -    char slicesize[16];
 -    snprintf(slicesize, sizeof(slicesize), "%d", GetSliceSize());
 -    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, slicesize);
--
++    // Skink Max: the core's chips, the OPL3 as the AdLib and the GUS for
++    // the digitized sounds (as a Sound Blaster) and the PC speaker
+ 
 -    const SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, param_samplerate};
 -
 -    audiostream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
@@ -4267,9 +4204,7 @@ index 6606f7e..815247a 100644
 -    samplesPerMusicTick = param_samplerate / 700;    // SDL_t0FastAsmService played at 700Hz
 -
 -    OPL3_Reset(&oplChip, param_samplerate);
-+    // Skink Max: the core's chips, the OPL3 as the AdLib and the GUS for
-+    // the digitized sounds (as a Sound Blaster) and the PC speaker
- 
+-
 -    AdLibPresent = true;
 -    SoundBlasterPresent = true;
 +    AdLibPresent = OPL_Open();
@@ -4277,7 +4212,7 @@ index 6606f7e..815247a 100644
  
      alTimeCount = 0;
  
-@@ -940,7 +1099,12 @@ SD_Startup(void)
+@@ -940,7 +1033,12 @@ SD_Startup(void)
  
      SDL_SetupDigi();
  
@@ -4291,7 +4226,7 @@ index 6606f7e..815247a 100644
  
      SD_Started = true;
  }
-@@ -960,10 +1124,20 @@ SD_Shutdown(void)
+@@ -960,10 +1058,20 @@ SD_Shutdown(void)
      SD_MusicOff();
      SD_StopSound();
  
@@ -4299,9 +4234,7 @@ index 6606f7e..815247a 100644
 +    // Skink Max: the timer stopped, then the chips let go
 +
 +    if (timerRunning)
-     {
--        SDL_DestroyAudioStream(audiostream);
--        audiostream = NULL;
++    {
 +        timerRunning = false;
 +        pthread_join(timerThread, NULL);
 +    }
@@ -4309,13 +4242,15 @@ index 6606f7e..815247a 100644
 +    OPL_Close();
 +
 +    if (gusOpen)
-+    {
+     {
+-        SDL_DestroyAudioStream(audiostream);
+-        audiostream = NULL;
 +        gus_close(0);
 +        gusOpen = false;
      }
  
      // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
-@@ -973,11 +1147,9 @@ SD_Shutdown(void)
+@@ -973,11 +1081,9 @@ SD_Shutdown(void)
          audioMutex = NULL;
      }
  

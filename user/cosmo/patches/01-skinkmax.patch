@@ -1,13 +1,12 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..a3d901f
 --- /dev/null
 +++ b/skinkmax/Makefile
 @@ -0,0 +1,42 @@
 +# Cosmo-Engine for Skink Max, in place of CMake, SDL and SDL_mixer: the
 +# engine's sources as CMakeLists.txt lists them, less the OPL emulator
 +# (src/sound/opl.c), with the Skink Max backend (skinkmax/: the console,
-+# keyboard and pad, framebuffer, OPL3 and GUS, the GUS through libgus).
++# keyboard and pad, framebuffer, OPL3 and GUS, through libopl3 and libgus).
 +# SDL's headers are used for its types alone; no SDL
 +# library is linked. Run from the tree's top:
 +#   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
@@ -23,7 +22,7 @@ index 0000000..a3d901f
 +CPPFLAGS := -Isrc -I. $(SDL_CFLAGS) -DSKINKMAX_GAME='"cosmo"'
 +# gnu11 for skinkmax/'s POSIX and Linux calls (upstream: C11)
 +STD := -std=gnu11
-+LDLIBS += -lgus -lpthread -lm
++LDLIBS += -lopl3 -lgus -lpthread -lm
 +
 +GAME := actor main player game palette util map input dialog tile \
 +	files/vol files/file video sound/music backdrop save status \
@@ -696,20 +695,18 @@ index 0000000..5cbecd8
 +#endif
 diff --git a/skinkmax/opl.c b/skinkmax/opl.c
 new file mode 100644
-index 0000000..9e76eeb
 --- /dev/null
 +++ b/skinkmax/opl.c
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,73 @@
 +/*
-+ * Cosmo-Engine on Skink Max: the core's OPL3 (/dev/opl3), its four ports
-+ * mapped, as Raptor's Skink Max port has it (skinkmax-cports user/raptor,
-+ * skinkmax/opl.c). A register is written as the game wrote it
-+ * (SetAdLibRegister, Cosmore's game2.c, which is id's alOut): the address
-+ * port, 6 reads of the status port, the data port, 35 reads. Each access
-+ * takes at least the shortest ISA bus cycle, as it did on a card, so the
-+ * reads wait as they did there. The chip is left in OPL2 mode, the
-+ * AdLib's, which the game's music was written for. The sound's thread
-+ * and the game's both write, so a register's two writes are under a lock.
++ * Cosmo-Engine on Skink Max: the core's OPL3, through libopl3. A register
++ * is written as the game wrote it (SetAdLibRegister, Cosmore's game2.c,
++ * which is id's alOut): the address port, 6 reads of the status port, the
++ * data port, 35 reads, each access an ISA bus cycle's time, as on a card.
++ * The chip is left in OPL2 mode, the AdLib's, which the game's music was
++ * written for. libopl3's lock keeps the sound's thread's writes and the
++ * game's apart; the kernel resets the chip as it's closed, or as the game
++ * exits.
 + *
 + * This program is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU General Public License
@@ -723,103 +720,35 @@ index 0000000..9e76eeb
 + */
 +
 +#include <errno.h>
-+#include <fcntl.h>
-+#include <pthread.h>
-+#include <stdint.h>
 +#include <stdio.h>
 +#include <string.h>
-+#include <time.h>
-+#include <unistd.h>
-+#include <sys/mman.h>
++
++#include <libopl3.h>
 +
 +#include "opl.h"
 +#include "sys.h"
 +
-+static int opl_fd = -1;
-+static volatile uint8_t *opl_ports;
-+static pthread_mutex_t opl_lock = PTHREAD_MUTEX_INITIALIZER;
-+
-+/* The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz */
-+#define ISA_ACCESS_NS 240
-+
-+/* Waits until n accesses' time after start */
-+static void isa_wait_from(const struct timespec *start, int n)
-+{
-+	struct timespec end = *start, now;
-+
-+	end.tv_nsec += n * ISA_ACCESS_NS;
-+	if (end.tv_nsec >= 1000000000)
-+	{
-+		end.tv_nsec -= 1000000000;
-+		end.tv_sec++;
-+	}
-+	do
-+		clock_gettime(CLOCK_MONOTONIC, &now);
-+	while (now.tv_sec < end.tv_sec ||
-+		(now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
-+}
-+
 +static void write_bank(int bank, int reg, int val)
 +{
-+	struct timespec t;
-+	int i;
-+
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	opl_ports[bank * 2] = (uint8_t)reg;
-+	for (i = 0; i < 6; i++)
-+		(void)opl_ports[0];
-+	isa_wait_from(&t, 1 + 6);
-+	clock_gettime(CLOCK_MONOTONIC, &t);
-+	opl_ports[bank * 2 + 1] = (uint8_t)val;
-+	for (i = 0; i < 35; i++)
-+		(void)opl_ports[0];
-+	isa_wait_from(&t, 1 + 35);
++	opl3_write(bank << 8 | reg, val, 6, 35);
 +}
 +
 +void SM_OplWrite(int reg, int val)
 +{
-+	if (!opl_ports)
-+		return;
-+	pthread_mutex_lock(&opl_lock);
 +	write_bank(0, reg & 0xff, val);
-+	pthread_mutex_unlock(&opl_lock);
-+}
-+
-+/* At exit, or on a fatal signal, where the lock mustn't be waited on:
-+   every key off */
-+static void keys_off(void)
-+{
-+	int reg;
-+
-+	if (!opl_ports)
-+		return;
-+	for (reg = 0xb0; reg <= 0xb8; reg++)
-+		write_bank(0, reg, 0);
-+	write_bank(0, 0xbd, 0);
 +}
 +
 +int SM_OplOpen(void)
 +{
-+	void *ports;
 +	int reg;
 +
-+	if (opl_ports)
++	if (opl3_is_open())
 +		return 0;
-+	opl_fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
-+	if (opl_fd < 0)
++	if (opl3_open() < 0)
 +	{
 +		fprintf(stderr, SKINKMAX_GAME ": /dev/opl3: %s\n", strerror(errno));
 +		return -1;
 +	}
-+	ports = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, opl_fd, 0);
-+	if (ports == MAP_FAILED)
-+	{
-+		fprintf(stderr, SKINKMAX_GAME ": mmap /dev/opl3: %s\n", strerror(errno));
-+		close(opl_fd);
-+		opl_fd = -1;
-+		return -1;
-+	}
-+	opl_ports = (volatile uint8_t *)ports;
 +
 +	/* The second bank silenced and zeroed, in OPL3 mode, where it's
 +	   reached; then OPL2 mode; then as the game's DetectAdLib leaves the
@@ -835,25 +764,15 @@ index 0000000..9e76eeb
 +		write_bank(0, reg, 0);
 +	write_bank(0, 0x01, 0x20);
 +	write_bank(0, 0x08, 0x00);
-+	SM_AtRestore(keys_off);
 +	return 0;
 +}
 +
 +void SM_OplClose(void)
 +{
-+	if (!opl_ports)
-+		return;
-+	pthread_mutex_lock(&opl_lock);
-+	keys_off();
-+	munmap((void *)opl_ports, 4096);
-+	opl_ports = NULL;
-+	pthread_mutex_unlock(&opl_lock);
-+	close(opl_fd);
-+	opl_fd = -1;
++	opl3_close();
 +}
 diff --git a/skinkmax/opl.h b/skinkmax/opl.h
 new file mode 100644
-index 0000000..891c7aa
 --- /dev/null
 +++ b/skinkmax/opl.h
 @@ -0,0 +1,24 @@
@@ -873,7 +792,7 @@ index 0000000..891c7aa
 +int SM_OplOpen(void);
 +/* A register of the AdLib's */
 +void SM_OplWrite(int reg, int val);
-+/* Every key off, as the game exits */
++/* Closed: the kernel resets the chip */
 +void SM_OplClose(void);
 +
 +#ifdef __cplusplus

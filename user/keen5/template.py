@@ -1,13 +1,13 @@
 pkgname = "keen5"
 pkgver = "1.1_git20261212"
-pkgrel = 3
+pkgrel = 4
 _commit = "64652f1b3f5005c928c9867630e2008c7a5f34b1"
 archs = ["riscv64"]
 build_style = "makefile"
 # keen4's patches (patches/ is a link): Omnispeak with Keen 5 alone, as
 # keen4 builds it with Keen 4
 make_build_args = ["-f", "skinkmax/Makefile", "EPISODE=5"]
-makedepends = ["libgus-devel", "linux-headers"]
+makedepends = ["libgus-devel", "libopl3-devel", "linux-headers"]
 pkgdesc = "Commander Keen 5 (Omnispeak), on Skink Max's framebuffer"
 license = "GPL-2.0-or-later"
 url = "https://github.com/sulix/omnispeak"

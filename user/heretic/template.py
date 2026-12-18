@@ -1,6 +1,6 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 4
+pkgrel = 5
 archs = ["riscv64"]
 build_style = "makefile"
 # patches/ add skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
@@ -9,7 +9,7 @@ build_style = "makefile"
 # through ALSA without one, and the music on the OPL3, no SDL
 make_build_args = ["-f", "skinkmax/Makefile"]
 make_use_env = True
-makedepends = ["alsa-lib-devel", "libgus-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel", "libopl3-devel"]
 # the shareware episode, so it plays as installed
 depends = ["heretic-shareware"]
 pkgdesc = "Heretic on Skink Max's framebuffer, its sound on the GUS and OPL3"

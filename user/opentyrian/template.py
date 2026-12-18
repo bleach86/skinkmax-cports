@@ -1,10 +1,10 @@
 pkgname = "opentyrian"
 pkgver = "2.1.20260913"
-pkgrel = 3
+pkgrel = 4
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libopl3-devel"]
 # the game's data, Tyrian 2.1, freeware
 depends = ["tyrian-data"]
 pkgdesc = "OpenTyrian, the Tyrian 2.1 shoot 'em up, on Skink Max's framebuffer"

@@ -1,11 +1,12 @@
 pkgname = "urquan"
 pkgver = "0.8.0"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_wrksrc = "sc2"
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 makedepends = [
+    "libgus-devel",
     "libmikmod-devel",
     "libpng-devel",
     "libvorbis-devel",
@@ -27,7 +28,7 @@ sha256 = "bf65c4346ed316800e45f67805a14cf22bf96bb7585a5e42ad4999176b8301ed"
 # software; the keyboard from the virtual terminal and pads from their
 # event devices (Cave Story's code); the sound on the GUS, as the DOS game
 # had it: the music, the original's MOD files, by MikMod's own GUS driver
-# (drv_ultra on DOS's libgus) and the effects on voices of their own,
+# (drv_ultra on libgus) and the effects on voices of their own,
 # their samples in the card's memory. Not Chimera's uqm, which is the
 # SDL 2 build, for X: this one is urquan, its content apart, in
 # /usr/share/games/urquan. Each player's settings and saves in ~/.uqm, as

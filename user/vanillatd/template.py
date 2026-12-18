@@ -1,6 +1,6 @@
 pkgname = "vanillatd"
 pkgver = "0_git20261118"
-pkgrel = 2
+pkgrel = 3
 _commit = "9103a8e5aa9189ac222b74b5e439d0ae2c4fc39a"
 archs = ["riscv64"]
 build_style = "cmake"
@@ -10,7 +10,7 @@ configure_args = [
     "-DBUILD_VANILLARA=OFF",
 ]
 hostmakedepends = ["cmake", "git", "ninja"]
-makedepends = ["linux-headers"]
+makedepends = ["libgus-devel", "linux-headers"]
 pkgdesc = "Command & Conquer (Vanilla Conquer), on Skink Max's framebuffer"
 license = "GPL-3.0-or-later"
 url = "https://github.com/TheAssemblyArmada/Vanilla-Conquer"
@@ -24,7 +24,7 @@ sha256 = "f075f2cd0249f873bd1197dbc7c298aa89f0c3c4829a5d50af1148d4fb9e4f8d"
 # their event devices (Raptor's Skink Max layer), the pad as SDL2's game
 # controller has it, its d-pad moving the pointer as its left stick does;
 # the sounds, speech, music and the movies' sound on the Gravis
-# Ultrasound (/dev/gus, Raptor's library), each a voice of the card's
+# Ultrasound (/dev/gus, libgus), each a voice of the card's
 # playing its two buffers round in the card's memory, the card mixing
 # them. A movie that falls behind sets the palette of a frame it skipped,
 # not the empty one of the frame it draws, which upstream sets, the

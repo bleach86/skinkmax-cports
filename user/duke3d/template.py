@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20261208"
-pkgrel = 4
+pkgrel = 5
 _commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -9,7 +9,7 @@ _jfaudiolib = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel"]
 # the shareware episode, so it plays as installed
 depends = ["duke3d-shareware"]
 pkgdesc = "Duke Nukem 3D (JFDuke3D) on Skink Max's framebuffer"

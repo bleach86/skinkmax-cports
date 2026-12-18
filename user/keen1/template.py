@@ -1,6 +1,6 @@
 pkgname = "keen1"
 pkgver = "0.9.4_git20260328"
-pkgrel = 1
+pkgrel = 2
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -8,7 +8,7 @@ make_dir = "build/skinkmax"
 make_build_args = ["EPISODE=1"]
 hostmakedepends = ["pkgconf"]
 # SDL's headers alone, for its types: no SDL library is linked
-makedepends = ["linux-headers", "sdl2-compat-devel"]
+makedepends = ["libgus-devel", "linux-headers", "sdl2-compat-devel"]
 # the shareware episode, which is the whole of Keen 1, so it plays as
 # installed
 depends = ["keen1-shareware"]
@@ -24,7 +24,7 @@ sha256 = "fce11949c3c1867ec30af1c9c9ba21cef8de5d92acb7a6ee674d4264d49c5035"
 # the keyboard from the virtual terminal, the pads and the mouse from
 # their event devices, as SDL's events for upstream's input mapping; the
 # sounds' beeps on the PC speaker, a voice of the Gravis Ultrasound
-# (/dev/gus, heretic's library), at ticks of the PC's timer from a
+# (/dev/gus, libgus), at ticks of the PC's timer from a
 # thread. No launcher (upstream's needs SDL's renderer). Keen 1 only:
 # its files in ~/.local/share/games/keen1 first, then in
 # /usr/share/games/keen1; each player's settings and saves in

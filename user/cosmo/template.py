@@ -1,13 +1,13 @@
 pkgname = "cosmo"
 pkgver = "0_git20260324"
-pkgrel = 1
+pkgrel = 2
 _commit = "6fff1a31cf12e33d48b51c56e1880fc20b4e6ceb"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 # SDL's headers alone, for its types: no SDL library is linked
-makedepends = ["linux-headers", "sdl2-compat-devel"]
+makedepends = ["libgus-devel", "linux-headers", "sdl2-compat-devel"]
 # the shareware episode, so it plays as installed
 depends = ["cosmo-shareware"]
 pkgdesc = "Cosmo's Cosmic Adventure (Cosmo-Engine), on Skink Max's framebuffer"
@@ -23,8 +23,8 @@ sha256 = "1aa34dc989008b14e72a64eaadce9444c70e6f21ed937ab0dbf214b45f3322bc"
 # it (Cosmore's reconstruction of its source), from a thread at the PC
 # timer's rate it set: the music on the OPL3 (/dev/opl3), written as the
 # game wrote the AdLib, in place of the OPL emulator; the effects' beeps
-# on the PC speaker, a voice of the Gravis Ultrasound (/dev/gus, heretic's
-# library). It finds the game's files in ~/.local/share/games/cosmo
+# on the PC speaker, a voice of the Gravis Ultrasound (/dev/gus,
+# libgus). It finds the game's files in ~/.local/share/games/cosmo
 # first, then in /usr/share/games/cosmo, and keeps each player's
 # settings, high scores and saves in ~/.local/share/cosmo-engine
 tool_flags = {

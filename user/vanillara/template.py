@@ -1,6 +1,6 @@
 pkgname = "vanillara"
 pkgver = "0_git20261118"
-pkgrel = 1
+pkgrel = 2
 _commit = "9103a8e5aa9189ac222b74b5e439d0ae2c4fc39a"
 archs = ["riscv64"]
 build_style = "cmake"
@@ -10,7 +10,7 @@ configure_args = [
     "-DBUILD_VANILLARA=ON",
 ]
 hostmakedepends = ["cmake", "git", "ninja"]
-makedepends = ["linux-headers"]
+makedepends = ["libgus-devel", "linux-headers"]
 pkgdesc = "Red Alert (Vanilla Conquer), on Skink Max's framebuffer"
 license = "GPL-3.0-or-later"
 url = "https://github.com/TheAssemblyArmada/Vanilla-Conquer"

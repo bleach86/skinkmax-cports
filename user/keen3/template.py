@@ -1,6 +1,6 @@
 pkgname = "keen3"
 pkgver = "0.9.4_git20260328"
-pkgrel = 1
+pkgrel = 2
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -10,7 +10,7 @@ make_dir = "build/skinkmax"
 make_build_args = ["EPISODE=3"]
 hostmakedepends = ["pkgconf"]
 # SDL's headers alone, for its types: no SDL library is linked
-makedepends = ["linux-headers", "sdl2-compat-devel"]
+makedepends = ["libgus-devel", "linux-headers", "sdl2-compat-devel"]
 pkgdesc = "Commander Keen 3 (Chocolate Keen), on Skink Max's framebuffer"
 license = "GPL-2.0-or-later"
 url = "https://github.com/jamesfmackenzie/chocolatekeen"

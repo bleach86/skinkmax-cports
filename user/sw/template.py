@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 3
+pkgrel = 4
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -9,7 +9,7 @@ _jfaudiolib = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel"]
 # the shareware episode, so it plays as installed
 depends = ["sw-shareware"]
 pkgdesc = "Shadow Warrior (JFShadowWarrior) on Skink Max's framebuffer"

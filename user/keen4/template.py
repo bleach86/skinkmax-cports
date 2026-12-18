@@ -1,11 +1,11 @@
 pkgname = "keen4"
 pkgver = "1.1_git20261212"
-pkgrel = 3
+pkgrel = 4
 _commit = "64652f1b3f5005c928c9867630e2008c7a5f34b1"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["linux-headers"]
+makedepends = ["libgus-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
 depends = ["keen4-shareware"]
 pkgdesc = "Commander Keen 4 (Omnispeak), on Skink Max's framebuffer"
@@ -20,7 +20,7 @@ sha256 = "9968a72c0cfade11ec7d7c05c521af13a269c95acd0137fe6ad11b8efd90ca4d"
 # the XT's scancodes, the pads from their event devices; the AdLib music
 # and sound effects on the OPL3 (/dev/opl3), the PIT's timer 0 a thread,
 # in place of the OPL emulator, and the PC speaker on the Gravis
-# Ultrasound (/dev/gus, heretic's library). Keen 4 only, the episode
+# Ultrasound (/dev/gus, libgus). Keen 4 only, the episode
 # whose data is packaged; it finds the data in ~/.local/share/games/keen4
 # first, then in /usr/share/games/keen4, and keeps each player's settings
 # and saves in ~/.local/share/omnispeak

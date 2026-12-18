@@ -1,13 +1,13 @@
 pkgname = "strife"
 pkgver = "3.1.1"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches (patches/ is a link): Chocolate Strife alone, as
 # heretic builds Chocolate Heretic
 make_build_args = ["-f", "skinkmax/Makefile", "GAME=strife"]
 make_use_env = True
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel"]
 pkgdesc = "Strife on Skink Max's framebuffer, its sound on the GUS and OPL3"
 license = "GPL-2.0-or-later"
 url = "https://www.chocolate-doom.org"

@@ -1,6 +1,6 @@
 pkgname = "rott"
 pkgver = "2026.11.29"
-pkgrel = 6
+pkgrel = 7
 _tag = "20261129"
 # jfaudiolib as duke3d has it, with the same ALSA, OPL3 and GUS drivers (02,
 # 03, 04)
@@ -8,7 +8,7 @@ _jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["alsa-lib-devel"]
+makedepends = ["alsa-lib-devel", "libgus-devel"]
 # the shareware episode, so it plays as installed
 depends = ["rott-shareware"]
 pkgdesc = "Rise of the Triad (Taradino) on Skink Max's framebuffer"

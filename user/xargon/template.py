@@ -1,12 +1,17 @@
 pkgname = "xargon"
 pkgver = "0_git20150712"
-pkgrel = 1
+pkgrel = 2
 _commit = "adda88b1de96f112ad57882459a5444f756abe69"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
-makedepends = ["adplug-devel", "libbinio-devel", "linux-headers"]
+makedepends = [
+    "adplug-devel",
+    "libbinio-devel",
+    "libgus-devel",
+    "linux-headers",
+]
 # the three episodes, so it plays as installed
 depends = ["xargon-data"]
 pkgdesc = "Xargon, Epic MegaGames' platformer, on Skink Max's framebuffer"
@@ -23,7 +28,7 @@ sha256 = "d8284aa6ea065847c9a238aade4d6003aad4cc4dd6480c158f533b99dbe39803"
 # 18.2 Hz tick; WORX's Sound Blaster calls on Skink Max's hardware, the
 # CMF music on the OPL3 (/dev/opl3) by AdPlug's CMF player and real OPL,
 # in place of the OPL emulator and libgamemusic, the sound effects on the
-# Gravis Ultrasound (/dev/gus, heretic's library). The game's code is
+# Gravis Ultrasound (/dev/gus, libgus). The game's code is
 # compiled as the C it is. Its data in /usr/share/games/xargon; each
 # player's settings, high scores and saves in ~/.local/share/xargon
 tool_flags = {

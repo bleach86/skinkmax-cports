@@ -1180,45 +1180,40 @@ index 4033304..9dfede5 100644
  int iGLOBAL_HEALTH_Y;
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..8b903bf
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,56 @@
-+# Rise of the Triad (Taradino) for Skink Max: the game, jfaudiolib for its
-+# sound and music, and skinkmax/ in place of SDL. Run from the tree's top:
+@@ -0,0 +1,48 @@
++# Rise of the Triad (Taradino) for Skink Max: the game, jfaudiolib (the
++# shared library) for its sound and music, and skinkmax/ in place of SDL.
++# Run from the tree's top:
 +#   make -f skinkmax/Makefile CC="..." CFLAGS="..." LDFLAGS="..."
 +
 +CC      ?= cc
 +CFLAGS  ?= -O3 -flto
 +LDFLAGS ?=
++PKG_CONFIG ?= pkg-config
 +
 +GAME  := rott
-+AUDIO := jfaudiolib
 +PORT  := skinkmax
 +BUILD := build-skinkmax
 +
 +VERSION := 2026.11.29
 +
-+GAME_CPPFLAGS := -I$(GAME) -I$(PORT) \
++# The game's own FX_ and MUSIC_ renamed ROTT_..., under jfaudiolib's
++GAME_CPPFLAGS := -I$(GAME) -I$(PORT) -include $(PORT)/rottrename.h \
 +	-DPACKAGE_STRING='"Taradino $(VERSION)"' -DPACKAGE_TARNAME='"taradino"' \
 +	-DHAVE_DIRENT_H
 +# The glue sees the game's headers first, then jfaudiolib's sndcards.h
-+PORT_CPPFLAGS := $(GAME_CPPFLAGS) -I$(AUDIO)/include
-+# jfaudiolib's FX_ and MUSIC_ renamed JF_..., under the game's own
-+AUDIO_CPPFLAGS := -I$(AUDIO)/include -I$(AUDIO)/src -include $(PORT)/jfrename.h \
-+	-DHAVE_ALSA_PCM -DHAVE_OPL3
++PORT_CPPFLAGS := $(GAME_CPPFLAGS) $(shell $(PKG_CONFIG) --cflags jfaudiolib)
 +UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
-+LDLIBS += -lasound -lpthread -lm
++LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lpthread -lm
 +
 +# SDL's parts of the game, replaced by skinkmax/
 +NOT_GAME := modexlib fx_mixer sdlmusic adlmusic dukemusc vgatext
 +GAME_SRCS := $(filter-out $(NOT_GAME),$(basename $(notdir $(wildcard $(GAME)/*.c))))
-+AUDIO_SRCS := drivers fx_man cd multivoc mix mixst pitch vorbis music midi \
-+	driver_nosound asssys driver_alsa_pcm driver_opl3 al_midi gmtimbre
 +PORT_SRCS := sys modexlib fx_skinkmax music_skinkmax
 +
 +OBJS := $(addprefix $(BUILD)/game/,$(addsuffix .o,$(GAME_SRCS))) \
-+	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
 +	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))
 +
 +$(BUILD)/rott: $(OBJS)
@@ -1227,10 +1222,6 @@ index 0000000..8b903bf
 +$(BUILD)/game/%.o: $(GAME)/%.c
 +	@mkdir -p $(dir $@)
 +	$(CC) $(GAME_CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
-+
-+$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
-+	@mkdir -p $(dir $@)
-+	$(CC) $(AUDIO_CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
 +
 +$(BUILD)/port/%.o: $(PORT)/%.c
 +	@mkdir -p $(dir $@)
@@ -1242,18 +1233,18 @@ index 0000000..8b903bf
 +.PHONY: clean
 diff --git a/skinkmax/fx_skinkmax.c b/skinkmax/fx_skinkmax.c
 new file mode 100644
-index 0000000..57e2f41
 --- /dev/null
 +++ b/skinkmax/fx_skinkmax.c
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,333 @@
 +/*
 + * Rise of the Triad (Taradino) on Skink Max: the sound effects, in place
 + * of rott/fx_mixer.c's SDL_mixer. Taradino's FX_ interface (eight
-+ * channels the game picks by number) on jfaudiolib's, renamed JF_FX_ by
-+ * jfrename.h: Apogee's own multivoc mixer, which the DOS game used, with
-+ * its pitch shifts, out through the ALSA PCM driver Duke Nukem 3D uses on
-+ * Skink Max. The sounds stay in the WAD's cache, as the DOS game played
-+ * them, and play as they are (Creative Voice or WAVE).
++ * channels the game picks by number) on jfaudiolib's, the shared library
++ * Duke Nukem 3D's also on: on the GUS's voices, the card mixing them, or
++ * without one Apogee's own multivoc mixer, which the DOS game used, with
++ * its pitch shifts, out through ALSA. The sounds stay in the WAD's cache,
++ * as the DOS game played them, and play as they are (Creative Voice or
++ * WAVE).
 + *
 + * Copyright (C) 1994-1995 Apogee Software, Ltd.
 + * Copyright (C) 2023 Fabian Greffrath
@@ -1282,24 +1273,26 @@ index 0000000..57e2f41
 +
 +#include "snd_tables.h"
 +
-+#include "sndcards.h" /* jfaudiolib's: ASS_ALSA */
++#include "sndcards.h" /* jfaudiolib's: ASS_AutoDetect */
 +
-+/* jfaudiolib's, renamed (jfrename.h) */
-+const char *JF_FX_ErrorString(int ErrorNumber);
++/* jfaudiolib's, under its own names (rottrename.h renames the game's) */
++#define JF(name) __asm__(#name)
++const char *JF_FX_ErrorString(int ErrorNumber) JF(FX_ErrorString);
 +int JF_FX_Init(int SoundCard, int numvoices, int *numchannels, int *samplebits,
-+			   int *mixrate, void *initdata);
-+int JF_FX_Shutdown(void);
-+void JF_FX_SetVolume(int volume);
-+void JF_FX_SetReverseStereo(int setting);
-+int JF_FX_GetReverseStereo(void);
-+int JF_FX_SetPan(int handle, int vol, int left, int right);
-+int JF_FX_SetPitch(int handle, int pitchoffset);
-+int JF_FX_Pan3D(int handle, int angle, int distance);
-+int JF_FX_SoundActive(int handle);
-+int JF_FX_StopSound(int handle);
++			   int *mixrate, void *initdata) JF(FX_Init);
++int JF_FX_Shutdown(void) JF(FX_Shutdown);
++const char *JF_FX_GetCurrentDriverName(void) JF(FX_GetCurrentDriverName);
++void JF_FX_SetVolume(int volume) JF(FX_SetVolume);
++void JF_FX_SetReverseStereo(int setting) JF(FX_SetReverseStereo);
++int JF_FX_GetReverseStereo(void) JF(FX_GetReverseStereo);
++int JF_FX_SetPan(int handle, int vol, int left, int right) JF(FX_SetPan);
++int JF_FX_SetPitch(int handle, int pitchoffset) JF(FX_SetPitch);
++int JF_FX_Pan3D(int handle, int angle, int distance) JF(FX_Pan3D);
++int JF_FX_SoundActive(int handle) JF(FX_SoundActive);
++int JF_FX_StopSound(int handle) JF(FX_StopSound);
 +int JF_FX_PlayAuto3D(char *ptr, unsigned int length, int pitchoffset,
 +					 int angle, int distance, int priority,
-+					 unsigned int callbackval);
++					 unsigned int callbackval) JF(FX_PlayAuto3D);
 +
 +#define MAX_CHANNELS 8
 +
@@ -1365,8 +1358,9 @@ index 0000000..57e2f41
 +	int channels_out = 2, bits = 16, rate = 48000;
 +	int status;
 +
-+	status = JF_FX_Init(ASS_ALSA, MAX_CHANNELS, &channels_out, &bits, &rate,
-+						NULL);
++	/* The GUS when there's one, ALSA when there isn't */
++	status = JF_FX_Init(ASS_AutoDetect, MAX_CHANNELS, &channels_out, &bits,
++						&rate, NULL);
 +	if (status != FX_Ok)
 +	{
 +		fx_error = status;
@@ -1375,8 +1369,11 @@ index 0000000..57e2f41
 +		return FX_Error;
 +	}
 +
-+	printf("\n Configured audio device with %.1f kHz (S%d), %d channels.",
-+		   (float)rate / 1000, bits, channels_out);
++	if (!strcmp(JF_FX_GetCurrentDriverName(), "GUS"))
++		printf("\n Configured audio device: GUS, %d voices.", MAX_CHANNELS);
++	else
++		printf("\n Configured audio device with %.1f kHz (S%d), %d channels.",
++			   (float)rate / 1000, bits, channels_out);
 +
 +	FX_Installed = true;
 +
@@ -1572,110 +1569,6 @@ index 0000000..57e2f41
 +
 +	return FX_Ok;
 +}
-diff --git a/skinkmax/jfrename.h b/skinkmax/jfrename.h
-new file mode 100644
-index 0000000..38c88d2
---- /dev/null
-+++ b/skinkmax/jfrename.h
-@@ -0,0 +1,98 @@
-+/* jfaudiolib's FX_ and MUSIC_ functions and variables, renamed JF_..., so the
-+ * game's own FX_ and MUSIC_ (Taradino's, a different interface by the same
-+ * names) can be built on them: included first in each jfaudiolib file and
-+ * in the glue (fx_skinkmax.c, music_skinkmax.c). Generated from
-+ * jfaudiolib's sources; its enum values and macros keep their names. */
-+
-+#ifndef SKINKMAX_JFRENAME_H
-+#define SKINKMAX_JFRENAME_H
-+
-+#define FX_EndLooping JF_FX_EndLooping
-+#define FX_ErrorCode JF_FX_ErrorCode
-+#define FX_ErrorString JF_FX_ErrorString
-+#define FX_GetCurrentDriver JF_FX_GetCurrentDriver
-+#define FX_GetCurrentDriverName JF_FX_GetCurrentDriverName
-+#define FX_GetFrequency JF_FX_GetFrequency
-+#define FX_GetMaxReverbDelay JF_FX_GetMaxReverbDelay
-+#define FX_GetReverbDelay JF_FX_GetReverbDelay
-+#define FX_GetReverseStereo JF_FX_GetReverseStereo
-+#define FX_GetVolume JF_FX_GetVolume
-+#define FX_Init JF_FX_Init
-+#define FX_Installed JF_FX_Installed
-+#define FX_Pan3D JF_FX_Pan3D
-+#define FX_PauseSound JF_FX_PauseSound
-+#define FX_PlayAuto JF_FX_PlayAuto
-+#define FX_PlayAuto3D JF_FX_PlayAuto3D
-+#define FX_PlayLoopedAuto JF_FX_PlayLoopedAuto
-+#define FX_PlayLoopedRaw JF_FX_PlayLoopedRaw
-+#define FX_PlayLoopedVOC JF_FX_PlayLoopedVOC
-+#define FX_PlayLoopedWAV JF_FX_PlayLoopedWAV
-+#define FX_PlayRaw JF_FX_PlayRaw
-+#define FX_PlayRaw3D JF_FX_PlayRaw3D
-+#define FX_PlayVOC JF_FX_PlayVOC
-+#define FX_PlayVOC3D JF_FX_PlayVOC3D
-+#define FX_PlayWAV JF_FX_PlayWAV
-+#define FX_PlayWAV3D JF_FX_PlayWAV3D
-+#define FX_SetCallback JF_FX_SetCallback
-+#define FX_SetCallBack JF_FX_SetCallBack
-+#define FX_SetErrorCode JF_FX_SetErrorCode
-+#define FX_SetFastReverb JF_FX_SetFastReverb
-+#define FX_SetFrequency JF_FX_SetFrequency
-+#define FX_SetPan JF_FX_SetPan
-+#define FX_SetPitch JF_FX_SetPitch
-+#define FX_SetReverb JF_FX_SetReverb
-+#define FX_SetReverbDelay JF_FX_SetReverbDelay
-+#define FX_SetReverseStereo JF_FX_SetReverseStereo
-+#define FX_SetVolume JF_FX_SetVolume
-+#define FX_Shutdown JF_FX_Shutdown
-+#define FX_SoundActive JF_FX_SoundActive
-+#define FX_SoundsPlaying JF_FX_SoundsPlaying
-+#define FX_StartDemandFeedPlayback JF_FX_StartDemandFeedPlayback
-+#define FX_StartRecording JF_FX_StartRecording
-+#define FX_StopAllSounds JF_FX_StopAllSounds
-+#define FX_StopRecord JF_FX_StopRecord
-+#define FX_StopSound JF_FX_StopSound
-+#define FX_VoiceAvailable JF_FX_VoiceAvailable
-+#define MUSIC_Continue JF_MUSIC_Continue
-+#define MUSIC_CurrentFadeVolume JF_MUSIC_CurrentFadeVolume
-+#define MUSIC_EMIDIPersonality JF_MUSIC_EMIDIPersonality
-+#define MUSIC_EndingFadeVolume JF_MUSIC_EndingFadeVolume
-+#define MUSIC_ErrorCode JF_MUSIC_ErrorCode
-+#define MUSIC_ErrorString JF_MUSIC_ErrorString
-+#define MUSIC_FadeActive JF_MUSIC_FadeActive
-+#define MUSIC_FadeLength JF_MUSIC_FadeLength
-+#define MUSIC_FadeRate JF_MUSIC_FadeRate
-+#define MUSIC_FadeRoutine JF_MUSIC_FadeRoutine
-+#define MUSIC_FadeTask JF_MUSIC_FadeTask
-+#define MUSIC_FadeVolume JF_MUSIC_FadeVolume
-+#define MUSIC_GetContext JF_MUSIC_GetContext
-+#define MUSIC_GetCurrentDriver JF_MUSIC_GetCurrentDriver
-+#define MUSIC_GetCurrentDriverName JF_MUSIC_GetCurrentDriverName
-+#define MUSIC_GetSongLength JF_MUSIC_GetSongLength
-+#define MUSIC_GetSongPosition JF_MUSIC_GetSongPosition
-+#define MUSIC_GetVolume JF_MUSIC_GetVolume
-+#define MUSIC_Init JF_MUSIC_Init
-+#define MUSIC_InitFM JF_MUSIC_InitFM
-+#define MUSIC_LastFadeVolume JF_MUSIC_LastFadeVolume
-+#define MUSIC_MidiFunctions JF_MUSIC_MidiFunctions
-+#define MUSIC_Pause JF_MUSIC_Pause
-+#define MUSIC_PlaySong JF_MUSIC_PlaySong
-+#define MUSIC_RegisterTimbreBank JF_MUSIC_RegisterTimbreBank
-+#define MUSIC_RerouteMidiChannel JF_MUSIC_RerouteMidiChannel
-+#define MUSIC_ResetMidiChannelVolumes JF_MUSIC_ResetMidiChannelVolumes
-+#define MUSIC_SetContext JF_MUSIC_SetContext
-+#define MUSIC_SetErrorCode JF_MUSIC_SetErrorCode
-+#define MUSIC_SetLoopFlag JF_MUSIC_SetLoopFlag
-+#define MUSIC_SetMaxFMMidiChannel JF_MUSIC_SetMaxFMMidiChannel
-+#define MUSIC_SetMidiChannelVolume JF_MUSIC_SetMidiChannelVolume
-+#define MUSIC_SetSongPosition JF_MUSIC_SetSongPosition
-+#define MUSIC_SetSongTick JF_MUSIC_SetSongTick
-+#define MUSIC_SetSongTime JF_MUSIC_SetSongTime
-+#define MUSIC_SetVolume JF_MUSIC_SetVolume
-+#define MUSIC_Shutdown JF_MUSIC_Shutdown
-+#define MUSIC_SongPlaying JF_MUSIC_SongPlaying
-+#define MUSIC_SoundDevice JF_MUSIC_SoundDevice
-+#define MUSIC_StopFade JF_MUSIC_StopFade
-+#define MUSIC_StopSong JF_MUSIC_StopSong
-+
-+#endif
 diff --git a/skinkmax/modexlib.c b/skinkmax/modexlib.c
 new file mode 100644
 index 0000000..1571221
@@ -2220,17 +2113,16 @@ index 0000000..1571221
 +}
 diff --git a/skinkmax/music_skinkmax.c b/skinkmax/music_skinkmax.c
 new file mode 100644
-index 0000000..c447eb4
 --- /dev/null
 +++ b/skinkmax/music_skinkmax.c
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,172 @@
 +/*
 + * Rise of the Triad (Taradino) on Skink Max: the music, in place of
 + * rott/dukemusc.c, sdlmusic.c and adlmusic.c. Taradino's MUSIC_ interface
-+ * on jfaudiolib's, renamed JF_MUSIC_ by jfrename.h: Apogee's own MIDI
-+ * player and AL_MIDI, with the instruments of Rise of the Triad's source
-+ * release (gmtimbre.c), on Skink Max's OPL3 chip, as the DOS game played
-+ * them on an FM card. Music mode 1 is the chip, 0 none.
++ * on jfaudiolib's, the shared library Duke Nukem 3D's also on: Apogee's
++ * own MIDI player and AL_MIDI, with the instruments of Rise of the Triad's
++ * source release (gmtimbre.c), on Skink Max's OPL3 chip, as the DOS game
++ * played them on an FM card. Music mode 1 is the chip, 0 none.
 + *
 + * Copyright (C) 1994-1995 Apogee Software, Ltd.
 + *
@@ -2251,7 +2143,7 @@ index 0000000..c447eb4
 +
 +#include "sndcards.h" /* jfaudiolib's: ASS_OPL3 */
 +
-+/* jfaudiolib's, renamed (jfrename.h) */
++/* jfaudiolib's, under its own names (rottrename.h renames the game's) */
 +typedef struct
 +{
 +	unsigned int tickposition;
@@ -2261,20 +2153,22 @@ index 0000000..c447eb4
 +	unsigned int tick;
 +} jf_songposition;
 +
-+const char *JF_MUSIC_ErrorString(int ErrorNumber);
-+int JF_MUSIC_Init(int SoundCard, const char *params);
-+int JF_MUSIC_Shutdown(void);
-+void JF_MUSIC_SetVolume(int volume);
-+int JF_MUSIC_SongPlaying(void);
-+void JF_MUSIC_Continue(void);
-+void JF_MUSIC_Pause(void);
-+int JF_MUSIC_StopSong(void);
-+int JF_MUSIC_PlaySong(void *song, unsigned int length, int loopflag);
-+void JF_MUSIC_SetSongTime(unsigned int milliseconds);
-+void JF_MUSIC_GetSongPosition(jf_songposition *pos);
-+int JF_MUSIC_FadeVolume(int tovolume, int milliseconds);
-+int JF_MUSIC_FadeActive(void);
-+extern int JF_MUSIC_ErrorCode;
++#define JF(name) __asm__(#name)
++const char *JF_MUSIC_ErrorString(int ErrorNumber) JF(MUSIC_ErrorString);
++int JF_MUSIC_Init(int SoundCard, const char *params) JF(MUSIC_Init);
++int JF_MUSIC_Shutdown(void) JF(MUSIC_Shutdown);
++void JF_MUSIC_SetVolume(int volume) JF(MUSIC_SetVolume);
++int JF_MUSIC_SongPlaying(void) JF(MUSIC_SongPlaying);
++void JF_MUSIC_Continue(void) JF(MUSIC_Continue);
++void JF_MUSIC_Pause(void) JF(MUSIC_Pause);
++int JF_MUSIC_StopSong(void) JF(MUSIC_StopSong);
++int JF_MUSIC_PlaySong(void *song, unsigned int length, int loopflag)
++	JF(MUSIC_PlaySong);
++void JF_MUSIC_SetSongTime(unsigned int milliseconds) JF(MUSIC_SetSongTime);
++void JF_MUSIC_GetSongPosition(jf_songposition *pos) JF(MUSIC_GetSongPosition);
++int JF_MUSIC_FadeVolume(int tovolume, int milliseconds) JF(MUSIC_FadeVolume);
++int JF_MUSIC_FadeActive(void) JF(MUSIC_FadeActive);
++extern int JF_MUSIC_ErrorCode JF(MUSIC_ErrorCode);
 +
 +/* Off and the chip: the menu's choice between two players goes */
 +const int num_music_modules = 2;
@@ -3053,5 +2947,55 @@ index 0000000..0b932fe
 +/* X and Y from -32768 to 32767, and buttons 0-15 */
 +void SM_PollJoy(int n, int *x, int *y, unsigned *buttons);
 +void SM_JoyClose(int n);
++
++#endif
+diff --git a/skinkmax/rottrename.h b/skinkmax/rottrename.h
+new file mode 100644
+--- /dev/null
++++ b/skinkmax/rottrename.h
+@@ -0,0 +1,45 @@
++/* Taradino's own FX_ and MUSIC_ functions (rott/fx_man.h, rott/music.h),
++ * renamed ROTT_..., so they don't take the names of jfaudiolib's, a
++ * different interface by the same names, which the glue (fx_skinkmax.c,
++ * music_skinkmax.c) calls in the shared library. Included first in each of
++ * the game's files and the glue's. */
++
++#ifndef SKINKMAX_ROTTRENAME_H
++#define SKINKMAX_ROTTRENAME_H
++
++#define FX_AllSoundsRTP ROTT_FX_AllSoundsRTP
++#define FX_ErrorString ROTT_FX_ErrorString
++#define FX_GetReverseStereo ROTT_FX_GetReverseStereo
++#define FX_Init ROTT_FX_Init
++#define FX_Pan3D ROTT_FX_Pan3D
++#define FX_Play ROTT_FX_Play
++#define FX_SetCallBack ROTT_FX_SetCallBack
++#define FX_SetPan ROTT_FX_SetPan
++#define FX_SetPitch ROTT_FX_SetPitch
++#define FX_SetReverb ROTT_FX_SetReverb
++#define FX_SetReverseStereo ROTT_FX_SetReverseStereo
++#define FX_SetupCard ROTT_FX_SetupCard
++#define FX_SetVolume ROTT_FX_SetVolume
++#define FX_SetXY ROTT_FX_SetXY
++#define FX_Shutdown ROTT_FX_Shutdown
++#define FX_SoundActive ROTT_FX_SoundActive
++#define FX_StartDemandFeedPlayback ROTT_FX_StartDemandFeedPlayback
++#define FX_StartRecording ROTT_FX_StartRecording
++#define FX_StopAllSounds ROTT_FX_StopAllSounds
++#define FX_StopRecord ROTT_FX_StopRecord
++#define FX_StopSound ROTT_FX_StopSound
++#define FX_VoiceAvailable ROTT_FX_VoiceAvailable
++#define MUSIC_Continue ROTT_MUSIC_Continue
++#define MUSIC_FadeActive ROTT_MUSIC_FadeActive
++#define MUSIC_FadeVolume ROTT_MUSIC_FadeVolume
++#define MUSIC_GetSongPosition ROTT_MUSIC_GetSongPosition
++#define MUSIC_Init ROTT_MUSIC_Init
++#define MUSIC_Pause ROTT_MUSIC_Pause
++#define MUSIC_PlaySong ROTT_MUSIC_PlaySong
++#define MUSIC_SetSongTime ROTT_MUSIC_SetSongTime
++#define MUSIC_SetVolume ROTT_MUSIC_SetVolume
++#define MUSIC_Shutdown ROTT_MUSIC_Shutdown
++#define MUSIC_SongPlaying ROTT_MUSIC_SongPlaying
++#define MUSIC_StopSong ROTT_MUSIC_StopSong
 +
 +#endif

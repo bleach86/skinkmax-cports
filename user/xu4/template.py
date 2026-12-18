@@ -1,16 +1,15 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 1
+pkgrel = 2
 _boron = "2.0.8"
-_jfaudiolib = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 _faun = "0.2.3"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 make_use_env = True
-hostmakedepends = ["bash", "libvorbis-devel", "zlib-ng-compat-devel"]
+hostmakedepends = ["bash", "libvorbis-devel", "pkgconf", "zlib-ng-compat-devel"]
 makedepends = [
-    "alsa-lib-devel",
+    "jfaudiolib-devel",
     "libpng-devel",
     "linux-headers",
     "zlib-ng-compat-devel",
@@ -21,16 +20,14 @@ url = "https://xu4.sourceforge.net"
 source = [
     f"$(SOURCEFORGE_SITE)/xu4/1.4/xu4-{pkgver}.tar.gz",
     f"$(SOURCEFORGE_SITE)/urlan/Boron/boron-{_boron}.tar.gz",
-    f"https://github.com/jonof/jfaudiolib/archive/{_jfaudiolib}.tar.gz",
     f"https://codeberg.org/WickedSmoke/faun/archive/v{_faun}.tar.gz",
     "http://markus.brenner.de/ultima/binary/u4-midi.zip",
     "!$(SOURCEFORGE_SITE)/xu4/Ultima%204%20VGA%20Upgrade/1.3/u4upgrad.zip",
 ]
-source_paths = [".", "boron", "jfaudiolib", "faun", "u4-midi", "."]
+source_paths = [".", "boron", "faun", "u4-midi", "."]
 sha256 = [
     "25e72cd62f8710d1932d735c7801663a99fb4e4e695b16ad50d27ea7f455741b",
     "362fcb260380042db05c332c835640b9959241d153f7f15ae251f8f95d20cbc3",
-    "8d09653d6e91ffc66ebde14880d7d964a37c47cdaef99516d98f829d226b5583",
     "cd8ce8501d48b35ecd31e2c78d840ec791bb07da027064a089ae3c54d955de10",
     "28fde1b6df8239371cf5f0e95263be8ff82f90aab058dadf80a7acdc180a7605",
     "400ac37311f3be74c1b2d7836561b2ead2b146f5162586865b0f4881225cca58",
@@ -39,8 +36,8 @@ sha256 = [
 # and Faun: the 320x200 picture drawn by the CPU onto the framebuffer,
 # with the game browser and pause screen OpenGL drew (its MSDF text), the
 # keyboard from the virtual terminal, pads from their event devices, the
-# sound effects through ALSA and the music on the OPL3 by jfaudiolib (02,
-# 03, as Duke Nukem 3D's). The music is the Apple II score in Markus
+# sound effects through ALSA and the music on the OPL3 by jfaudiolib, the
+# shared library Duke Nukem 3D's also on. The music is the Apple II score in Markus
 # Brenner's MIDI files, as xu4 1.0 played it; the module's Ogg and rFX
 # effects are made WAV files at build time (skinkmax/sndconv.c, with
 # Faun's rFX synthesiser). The game's own data isn't free: each player

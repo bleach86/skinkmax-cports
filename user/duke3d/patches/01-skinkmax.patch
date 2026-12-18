@@ -1,6 +1,5 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..7d023dd
 --- /dev/null
 +++ b/skinkmax/Makefile
 @@ -0,0 +1,60 @@
@@ -16,29 +15,33 @@ index 0000000..7d023dd
 +
 +ENGINE := jfbuild
 +MACT   := jfmact
-+AUDIO  := jfaudiolib
 +GAME   := src
 +BUILD  := build-skinkmax
 +
-+CPPFLAGS += -I$(ENGINE)/include -I$(ENGINE)/src -I$(MACT) -I$(AUDIO)/include -I$(AUDIO)/src -I$(GAME)
++PKG_CONFIG ?= pkg-config
++
++CPPFLAGS += -I$(ENGINE)/include -I$(ENGINE)/src -I$(MACT) -I$(GAME)
 +# Software renderer only, no assembly; RENDERTYPESDL is the engine's
 +# generic Unix code, its SDL layer replaced by skinkmax/layer.c
-+CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX -DHAVE_ALSA_PCM -DHAVE_OPL3
++CPPFLAGS += -DRENDERTYPESDL=1 -DSKINKMAX
++# The game data shared by every player, as upstream's Makefile has it
++# (DATADIR), where duke3d-shareware puts the shareware episode; each
++# player's own, in ~/.jfduke3d, is searched first
++CPPFLAGS += -DDATADIR=\"/usr/share/games/jfduke3d\"
++# The sound: jfaudiolib, Skink Max's, with its ALSA, OPL3 and GUS drivers
++CPPFLAGS += $(shell $(PKG_CONFIG) --cflags jfaudiolib)
 +UPSTREAM_CFLAGS := -std=gnu99 -fno-strict-aliasing -w
-+LDLIBS += -lasound -lpthread -lm
++LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lpthread -lm
 +
 +ENGINE_SRCS := a-c asmprot baselayer cache1d compat crc32 defs engine kplib mmulti \
 +	osd pragmas scriptfile textfont talltextfont smalltextfont version
 +MACT_SRCS   := util_lib file_lib control keyboard mouse mathutil scriplib animlib
-+AUDIO_SRCS  := drivers fx_man cd multivoc mix mixst pitch vorbis music midi driver_nosound asssys \
-+	driver_alsa_pcm driver_opl3 al_midi gmtimbre
 +GAME_SRCS   := game actors gamedef global menues player premap sector rts config \
 +	osdfuncs osdcmds grpscan sounds version
 +PORT_SRCS   := layer
 +
 +OBJS := $(addprefix $(BUILD)/engine/,$(addsuffix .o,$(ENGINE_SRCS))) \
 +	$(addprefix $(BUILD)/mact/,$(addsuffix .o,$(MACT_SRCS))) \
-+	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
 +	$(addprefix $(BUILD)/game/,$(addsuffix .o,$(GAME_SRCS))) \
 +	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS)))
 +
@@ -50,10 +53,6 @@ index 0000000..7d023dd
 +	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
 +
 +$(BUILD)/mact/%.o: $(MACT)/%.c
-+	@mkdir -p $(dir $@)
-+	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
-+
-+$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
 +	@mkdir -p $(dir $@)
 +	$(CC) $(CPPFLAGS) $(CFLAGS) $(UPSTREAM_CFLAGS) -c $< -o $@
 +

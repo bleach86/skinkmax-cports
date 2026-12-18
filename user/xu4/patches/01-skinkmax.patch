@@ -100,13 +100,12 @@ index 097c0a9..c59d339 100644
  layouts: [
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..f848228
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,66 @@
 +# xu4 for Skink Max: the game with src/screen_skinkmax.cpp,
 +# src/gpu_skinkmax.cpp and src/sound_skinkmax.cpp in place of GLV, OpenGL
-+# and Faun; jfaudiolib for the sound (its ALSA and OPL3 drivers); Boron's
++# and Faun; jfaudiolib, the shared library, for the sound; Boron's
 +# library, configured as xu4's own builds configure it (its configure's
 +# --no-execute --no-socket --static --thread). Run from the tree's top:
 +#   make -f skinkmax/Makefile CC="..." CXX="..." LDFLAGS="..."
@@ -116,17 +115,16 @@ index 0000000..f848228
 +CFLAGS   ?= -O2
 +CXXFLAGS ?= -O2
 +LDFLAGS  ?=
++PKG_CONFIG ?= pkg-config
 +
 +VERSION := 1.4.3
 +BUILD   := build-skinkmax
-+AUDIO   := jfaudiolib
 +BORON   := boron
 +
-+CPPFLAGS += -Isrc -Isrc/support -I$(BORON)/include -I$(AUDIO)/include \
-+	-I$(AUDIO)/src -DUSE_BORON -DCONF_MODULE -DNDEBUG \
++CPPFLAGS += -Isrc -Isrc/support -I$(BORON)/include \
++	$(shell $(PKG_CONFIG) --cflags jfaudiolib) -DUSE_BORON -DCONF_MODULE -DNDEBUG \
 +	-DVERSION=\"$(VERSION)\" -DSKINKMAX
-+AUDIO_CPPFLAGS := -DHAVE_ALSA_PCM -DHAVE_OPL3
-+LDLIBS += -lpng -lz -lasound -lpthread -lm
++LDLIBS += -lpng -lz $(shell $(PKG_CONFIG) --libs jfaudiolib) -lpthread -lm
 +BORON_CPPFLAGS := -I$(BORON)/include -I$(BORON)/urlan -I$(BORON)/eval \
 +	-I$(BORON)/support -DCONFIG_CHECKSUM -DCONFIG_COMPRESS=1 -DCONFIG_HASHMAP \
 +	-DCONFIG_RANDOM -DCONFIG_LINENOISE -DCONFIG_STATIC -DCONFIG_THREAD
@@ -148,12 +146,9 @@ index 0000000..f848228
 +	urlan/parse_string urlan/hashmap support/str support/mem_util \
 +	support/quickSortIndex support/fpconv support/well512 unix/os \
 +	eval/boron eval/port_file eval/wait eval/random eval/port_thread
-+AUDIO_SRCS := drivers fx_man multivoc mix mixst pitch music midi \
-+	driver_nosound asssys driver_alsa_pcm driver_opl3 al_midi gmtimbre
 +
 +OBJS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CSRCS) $(CXXSRCS))) \
 +	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS))) \
-+	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
 +	$(addprefix $(BUILD)/boron/,$(addsuffix .o,$(BORON_SRCS)))
 +
 +$(BUILD)/xu4: $(OBJS)
@@ -170,11 +165,6 @@ index 0000000..f848228
 +$(BUILD)/port/%.o: skinkmax/%.c
 +	@mkdir -p $(dir $@)
 +	$(CC) $(CFLAGS) -std=gnu99 -Wall -c $< -o $@
-+
-+$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
-+	@mkdir -p $(dir $@)
-+	$(CC) -I$(AUDIO)/include -I$(AUDIO)/src $(AUDIO_CPPFLAGS) $(CFLAGS) \
-+		-std=gnu99 -fno-strict-aliasing -w -c $< -o $@
 +
 +$(BUILD)/boron/%.o: $(BORON)/%.c
 +	@mkdir -p $(dir $@)

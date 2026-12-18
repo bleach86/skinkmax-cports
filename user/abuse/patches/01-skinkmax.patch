@@ -1,11 +1,11 @@
 diff --git a/skinkmax/Makefile b/skinkmax/Makefile
 new file mode 100644
-index 0000000..602b14d
 --- /dev/null
 +++ b/skinkmax/Makefile
-@@ -0,0 +1,68 @@
-+# Abuse for Skink Max: the game, jfaudiolib for its sound and music, and
-+# skinkmax/ in place of src/sdlport's SDL parts. Run from the tree's top:
+@@ -0,0 +1,61 @@
++# Abuse for Skink Max: the game, jfaudiolib (the shared library) for its
++# sound and music, and skinkmax/ in place of src/sdlport's SDL parts. Run
++# from the tree's top:
 +#   make -f skinkmax/Makefile CC="..." CXX="..." CFLAGS="..." CXXFLAGS="..."
 +
 +CC       ?= cc
@@ -13,9 +13,9 @@ index 0000000..602b14d
 +CFLAGS   ?= -O3 -flto
 +CXXFLAGS ?= -O3 -flto
 +LDFLAGS  ?=
++PKG_CONFIG ?= pkg-config
 +
 +SRC   := src
-+AUDIO := jfaudiolib
 +PORT  := skinkmax
 +BUILD := build-skinkmax
 +
@@ -23,30 +23,26 @@ index 0000000..602b14d
 +
 +# skinkmax/ first: its config.h, as CMake would make it
 +GAME_CPPFLAGS := -I$(PORT) -I$(SRC) -I$(SRC)/imlib -I$(SRC)/lisp \
-+	-I$(SRC)/net -I$(SRC)/sdlport -I$(AUDIO)/include \
++	-I$(SRC)/net -I$(SRC)/sdlport $(shell $(PKG_CONFIG) --cflags jfaudiolib) \
 +	-DHAVE_CONFIG_H -DSKINKMAX -DNO_CHECK \
 +	-DPACKAGE_NAME='"abuse"' -DPACKAGE_VERSION='"0.9"' \
 +	-DASSETDIR='"$(ASSETDIR)"'
-+AUDIO_CPPFLAGS := -I$(AUDIO)/include -I$(AUDIO)/src -DHAVE_ALSA_PCM -DHAVE_OPL3
 +# C++14: upstream's code has C++17's removed register; and narrowing in
 +# braces, an error in clang. Its Lisp calls methods on nil, a null
 +# pointer, which check for it (LObject::Eval's ptr_is_null(this)): checks
 +# clang deletes, as this can't be null, without the last flag
 +UPSTREAM_CXXFLAGS := -std=gnu++14 -Wno-narrowing -fno-strict-aliasing -w \
 +	-fno-delete-null-pointer-checks
-+LDLIBS += -lasound -lpthread -lm
++LDLIBS += $(shell $(PKG_CONFIG) --libs jfaudiolib) -lpthread -lm
 +
 +GAME_SRCS := $(wildcard $(SRC)/*.cpp $(SRC)/imlib/*.cpp $(SRC)/lisp/*.cpp \
 +	$(SRC)/net/*.cpp) \
 +	$(SRC)/lol/matrix.cpp $(SRC)/lol/timer.cpp $(SRC)/ui/volumewindow.cpp \
 +	$(addprefix $(SRC)/sdlport/,jdir.cpp setup.cpp hmi.cpp timing.cpp)
-+AUDIO_SRCS := drivers fx_man cd multivoc mix mixst pitch vorbis music midi \
-+	driver_nosound asssys driver_alsa_pcm driver_opl3 al_midi gmtimbre
 +PORT_CXX_SRCS := video event sound joystick errorui
 +PORT_C_SRCS := sys
 +
 +OBJS := $(patsubst $(SRC)/%.cpp,$(BUILD)/game/%.o,$(GAME_SRCS)) \
-+	$(addprefix $(BUILD)/audio/,$(addsuffix .o,$(AUDIO_SRCS))) \
 +	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_CXX_SRCS) $(PORT_C_SRCS)))
 +
 +$(BUILD)/abuse: $(OBJS)
@@ -55,10 +51,6 @@ index 0000000..602b14d
 +$(BUILD)/game/%.o: $(SRC)/%.cpp
 +	@mkdir -p $(dir $@)
 +	$(CXX) $(GAME_CPPFLAGS) $(CXXFLAGS) $(UPSTREAM_CXXFLAGS) -c $< -o $@
-+
-+$(BUILD)/audio/%.o: $(AUDIO)/src/%.c
-+	@mkdir -p $(dir $@)
-+	$(CC) $(AUDIO_CPPFLAGS) $(CFLAGS) -std=gnu99 -fno-strict-aliasing -w -c $< -o $@
 +
 +$(BUILD)/port/%.o: $(PORT)/%.cpp
 +	@mkdir -p $(dir $@)

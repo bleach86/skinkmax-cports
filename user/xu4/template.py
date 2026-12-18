@@ -1,6 +1,6 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 0
+pkgrel = 1
 _boron = "2.0.8"
 _jfaudiolib = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 _faun = "0.2.3"

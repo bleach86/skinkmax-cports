@@ -28,14 +28,14 @@ index 85f841d..012b81f 100644
  
      void end()
 diff --git a/Music/st3play.cpp b/Music/st3play.cpp
-index 868d4c1..6628ead 100644
+index 868d4c1..0641aa6 100644
 --- a/Music/st3play.cpp
 +++ b/Music/st3play.cpp
 @@ -148,6 +148,7 @@ uint16_t st3play_GetRow(void); // 0..256
  #include "st3play.h"
  
  #include "audioPlayer.h"
-+#include "skinkmax/gus.h"
++#include <gusvoice.h>
  
  #include <stdlib.h>
  #include <string.h>
@@ -93,11 +93,11 @@ index 868d4c1..6628ead 100644
          soundcardtype = FORCE_SOUNDCARD_TYPE;
  #endif
 +        // Skink Max: on its GUS, the song plays as ST3 played it on one
-+        if (Gus::active()) soundcardtype = SOUNDCARD_GUS;
++        if (gus_voice_memory(nullptr)) soundcardtype = SOUNDCARD_GUS;
  
          setspeed(6);
          settempo(125);
-@@ -2970,8 +2987,158 @@ namespace
+@@ -2970,8 +2987,160 @@ namespace
      };
  }
  
@@ -110,6 +110,7 @@ index 868d4c1..6628ead 100644
 +    ** sends the card what dorow() changed. 16-bit samples go as their
 +    ** high bytes.
 +    */
++    constexpr int GusVoices = 14; // mixed at 44100 Hz
 +
 +    // Level: as st3play's own mixer in GUS mode (mastermul 32). There, an
 +    // 8-bit sample at full volume (4032) panned to one side comes out at
@@ -119,15 +120,16 @@ index 868d4c1..6628ead 100644
 +    {
 +        const int64_t mix = 32 * 256 * (512 + 64);
 +        int64_t linear = ((int64_t)CLAMP(vol, 0, 4032) * 255 * mix * 65535) / (4096LL << 32);
-+        return Gus::volume((uint32_t)linear);
++        return gus_voice_gvol((uint32_t)linear);
 +    }
 +
 +    static void gusLoad()
 +    {
-+        uint8_t * mem = Gus::memory();
++        size_t memSize;
++        uint8_t * mem = gus_voice_memory(&memSize);
 +        uint32_t at = 0;
 +
-+        Gus::hold();
++        gus_voice_hold();
 +        for (uint32_t i = 0; i < 100; i++)
 +        {
 +            ins_t * inst = &ins[i];
@@ -135,7 +137,7 @@ index 868d4c1..6628ead 100644
 +            if (inst->memseg == nullptr || inst->length == 0) continue;
 +
 +            uint32_t n = inst->length + SAMPLE_UNROLL_BYTES;
-+            if (at + n > Gus::memorySize()) continue;
++            if (at + n > memSize) continue;
 +
 +            if ((inst->flags >> 2) & 1)
 +            {
@@ -151,7 +153,7 @@ index 868d4c1..6628ead 100644
 +            inst->onGus = true;
 +            at += n;
 +        }
-+        Gus::start();
++        gus_voice_start();
 +
 +        for (int i = 0; i < 32; i++)
 +            voice[i].gusOn = false;
@@ -160,10 +162,10 @@ index 868d4c1..6628ead 100644
 +    // Before a tick: voices the card ended, as the mixer ends them
 +    static void gusEnded()
 +    {
-+        for (int i = 0; i < Gus::Voices; i++)
++        for (int i = 0; i < GusVoices; i++)
 +        {
 +            voice_t * v = &voice[i];
-+            if (v->gusOn && !v->m_loopflag && Gus::stopped(i))
++            if (v->gusOn && !v->m_loopflag && gus_voice_stopped(i))
 +            {
 +                v->gusOn = false;
 +                v->m_mixfunc = nullptr;
@@ -174,7 +176,7 @@ index 868d4c1..6628ead 100644
 +    // After a tick: what it changed
 +    static void gusUpdate()
 +    {
-+        for (int i = 0; i < Gus::Voices; i++)
++        for (int i = 0; i < GusVoices; i++)
 +        {
 +            voice_t * v = &voice[i];
 +            ins_t * inst = v->gusIns;
@@ -183,12 +185,12 @@ index 868d4c1..6628ead 100644
 +
 +            if (v->m_mixfunc == nullptr || inst == nullptr || !inst->onGus)
 +            {
-+                if (v->gusOn) Gus::stop(i);
++                if (v->gusOn) gus_voice_stop(i);
 +                v->gusOn = false;
 +                continue;
 +            }
 +
-+            uint16_t fc = Gus::frequency(v->m_speed);
++            uint16_t fc = gus_voice_fc(v->m_speed);
 +            uint16_t level = gusLevel(v->gusVol);
 +            uint8_t pan = (uint8_t)(v->gusPan >> 4);
 +
@@ -203,26 +205,26 @@ index 868d4c1..6628ead 100644
 +                    // the card loops lbeg..lend; the mixer's unrolled copy
 +                    // of it after lend is the same samples
 +                    if (pos >= inst->lend) pos = inst->lbeg + (pos - inst->lbeg) % (inst->lend - inst->lbeg);
-+                    Gus::play(i, base + pos, base + inst->lbeg, base + inst->lend, true, fc, level, pan);
++                    gus_voice_play(i, base + pos, base + inst->lbeg, base + inst->lend, true, fc, level, pan);
 +                }
 +                else
 +                {
 +                    if (pos >= v->m_end)
 +                    {
-+                        if (v->gusOn) Gus::stop(i);
++                        if (v->gusOn) gus_voice_stop(i);
 +                        v->gusOn = false;
 +                        v->m_mixfunc = nullptr;
 +                        continue;
 +                    }
-+                    Gus::play(i, base + pos, base, base + v->m_end, false, fc, level, pan);
++                    gus_voice_play(i, base + pos, base, base + v->m_end, false, fc, level, pan);
 +                }
 +                v->gusOn = true;
 +            }
 +            else
 +            {
-+                if (fc != v->gusFc) Gus::setFrequency(i, fc);
-+                if (level != v->gusLevel) Gus::setVolume(i, level);
-+                if (pan != v->gusPanReg) Gus::setPan(i, pan);
++                if (fc != v->gusFc) gus_voice_set_frequency(i, fc);
++                if (level != v->gusLevel) gus_voice_set_volume(i, level);
++                if (pan != v->gusPanReg) gus_voice_set_pan(i, pan);
 +            }
 +            v->gusFc = fc;
 +            v->gusLevel = level;
@@ -234,7 +236,7 @@ index 868d4c1..6628ead 100644
  namespace st3play
  {
 +    // Skink Max's GUS: one replayer tick, as FillAudioBuffer runs one, the
-+    // card playing it; returns its length in samples at Gus::Rate
++    // card playing it; returns its length in samples at the card's rate
 +    uint32_t Tick()
 +    {
 +        if (totalSampleCount == 0 && !musicPaused) insertSampleMarker();
@@ -256,30 +258,30 @@ index 868d4c1..6628ead 100644
      bool FillAudioBuffer(int16_t * audioBuffer, int32_t samples)
      {
          int32_t a, b;
-@@ -3019,6 +3186,9 @@ namespace st3play
+@@ -3019,6 +3188,9 @@ namespace st3play
  
          memset(songname, 0, sizeof(songname));
  
 +        // Skink Max: the GUS plays at its own rate
-+        if (Gus::open()) audioFreq = Gus::Rate;
++        if (gus_voice_open(GusVoices) == 0) audioFreq = gus_voice_rate();
 +
          if (audioFreq == 0) audioFreq = 44100;
  
          audioFreq = CLAMP(audioFreq, 11025, 96000);
-@@ -3058,6 +3228,8 @@ namespace st3play
+@@ -3058,6 +3230,8 @@ namespace st3play
              return false;
          }
  
-+        if (Gus::active()) gusLoad();
++        if (gus_voice_memory(nullptr)) gusLoad();
 +
          mixingVol = mastermul * mastervol * (512 + 64); // +64 for slight boost to compensate for 2^n-1 instead of 2^n values
  
          randSeed = INITIAL_DITHER_SEED;
-@@ -3072,6 +3244,8 @@ namespace st3play
+@@ -3072,6 +3246,8 @@ namespace st3play
      {
          AudioPlayer::closeMixer();
  
-+        if (Gus::active()) Gus::hold(); // silent
++        if (gus_voice_memory(nullptr)) gus_voice_hold(); // silent
 +
          if (mixBufferL != nullptr)
          {

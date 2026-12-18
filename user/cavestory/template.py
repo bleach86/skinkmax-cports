@@ -1,11 +1,16 @@
 pkgname = "cavestory"
 pkgver = "2.6.5_git20261023"
-pkgrel = 2
+pkgrel = 3
 _commit = "decfe2406e5b640153d0b77d34fc2d5c486ea433"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-makedepends = ["libpng-devel", "libskinkmax-devel", "linux-headers"]
+makedepends = [
+    "libgus-devel",
+    "libpng-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 # the game's data, Cave Story, freeware
 depends = ["cavestory-data"]
 pkgdesc = "Cave Story (NXEngine-evo), on Skink Max's framebuffer"
@@ -17,10 +22,10 @@ sha256 = "c98453aed87ebe9f92098a2970728e11b65fbaca698857725c708664399d48c1"
 # SDL_mixer and SDL_image: the game's 320x240 screen drawn in software and
 # shown in the framebuffer's 320x240 mode, doubled by the hardware; the
 # keyboard from the virtual terminal and pads from their event devices;
-# its Organya music played on the Gravis Ultrasound (/dev/gus), its
-# instruments the card's voices, or, without one, mixed in software with
-# its sound effects, which go to ALSA at 48 kHz either way. The data is
-# cavestory-data's.
+# its Organya music played on the Gravis Ultrasound (/dev/gus, through
+# libgus), its instruments the card's voices, or, without one, mixed in
+# software with its sound effects, which go to ALSA at 48 kHz either way.
+# The data is cavestory-data's.
 # Not Chimera's nxengine-evo, which is the SDL 2 build, for X: this one is
 # cavestory, its data apart, in /usr/share/games/cavestory. Each player's
 # settings and saves in ~/.local/share/nxengine, as upstream has them

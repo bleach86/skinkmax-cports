@@ -1,5 +1,5 @@
 # Second Reality++ on Skink Max: the demo with skinkmax/'s picture and
-# music (graphics.cpp, audio.cpp, on libskinkmax) in place of
+# music (graphics.cpp, audio.cpp, on libskinkmax and libgus) in place of
 # Graphics/Graphics.cpp's window and OpenGL and Music/audioPlayer.cpp's
 # SDL. Built from the source's top: make -f skinkmax/Makefile
 
@@ -15,7 +15,7 @@ OBJECTS := $(CXX_SOURCES:%.cpp=$(OUT)/%.o)
 all: $(OUT)/secondreality
 
 $(OUT)/secondreality: $(OBJECTS)
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ -lskinkmax -pthread
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ -lgus -lskinkmax -pthread
 
 $(OUT)/%.o: %.cpp
 	@mkdir -p $(@D)

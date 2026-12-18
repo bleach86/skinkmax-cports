@@ -23,7 +23,8 @@
 
 #include "organya_gus.h"
 
-#include "gus.h"
+#include <gusvoice.h>
+
 #include "src/settings.h"
 #include "src/sound/Organya.h"
 
@@ -52,7 +53,6 @@ const int panning_table[13] = {0, 43, 86, 129, 172, 215, 256, 297, 340, 383, 426
 
 // A voice an instrument, the drums 8-13 after the waves' 0-7
 constexpr int Played = 14;
-static_assert(Played == Gus::Voices, "a voice for each instrument played");
 constexpr int Waves = 8;
 
 // Each wave's 256 samples, then its first again: the card interpolates
@@ -99,7 +99,7 @@ Voice g_voice[Played];
 int vol12(double linear)
 {
   long v = lround(linear * 65535.0);
-  return Gus::volume(static_cast<uint32_t>(v < 0 ? 0 : v > 65535 ? 65535 : v)) >> 4;
+  return gus_voice_gvol(static_cast<uint32_t>(v < 0 ? 0 : v > 65535 ? 65535 : v)) >> 4;
 }
 
 // An instrument's level as Synth makes it, each side cur_vol and the far
@@ -148,14 +148,14 @@ void relevel(int n)
   if (!g_voice[n].sounding || g_paused)
     return;
   level(g_song->ins[n], vol, pan);
-  Gus::setVolume(n, vol);
-  Gus::setPan(n, pan);
+  gus_voice_set_volume(n, vol);
+  gus_voice_set_pan(n, pan);
 }
 
 // Source samples a second to the card's step
 uint16_t fc(double rate)
 {
-  return Gus::frequency(static_cast<uint32_t>(rate / Gus::Rate * 65536.0 + 0.5));
+  return gus_voice_fc(static_cast<uint32_t>(rate / gus_voice_rate() * 65536.0 + 0.5));
 }
 
 // One beat's events, at the beat's time: Synth's, but voices for samples
@@ -211,7 +211,7 @@ void beat(Clock::time_point at)
         pos = start;
         if (v.step != 0)
         {
-          const double phase = ((Gus::position(n) - start) % WaveSamples) / (double)v.step;
+          const double phase = ((gus_voice_position(n) - start) % WaveSamples) / (double)v.step;
           pos = start + (uint32_t)(fmod(phase, wave_length_table[octave]) * step) % WaveSamples;
         }
         v.step = step;
@@ -239,12 +239,12 @@ void beat(Clock::time_point at)
         uint8_t pan;
 
         level(i, vol, pan);
-        Gus::play(n, pos, start, end, v.loop, fc(rate), vol, pan);
+        gus_voice_play(n, pos, start, end, v.loop, fc(rate), vol, pan);
         v.sounding = true;
       }
       else if (v.sounding)
       {
-        Gus::stop(n);
+        gus_voice_stop(n);
         v.sounding = false;
       }
     }
@@ -271,7 +271,7 @@ void run()
       Voice &v = g_voice[n];
       if (v.sounding && v.end <= now)
       {
-        Gus::stop(n);
+        gus_voice_stop(n);
         v.sounding = false;
       }
     }
@@ -301,7 +301,7 @@ void silence()
 {
   for (int n = 0; n < Played; n++)
   {
-    Gus::stop(n);
+    gus_voice_stop(n);
     g_voice[n] = Voice{};
   }
 }
@@ -309,7 +309,7 @@ void silence()
 void atExit()
 {
   stop();
-  Gus::hold();
+  gus_voice_hold();
 }
 } // namespace
 
@@ -317,13 +317,14 @@ bool open(const int16_t *waves, const std::vector<int16_t> *drums)
 {
   if (g_open)
     return true;
-  if (!Gus::open())
+  if (gus_voice_open(Played) != 0)
     return false;
 
-  uint8_t *mem = Gus::memory();
+  size_t memSize;
+  uint8_t *mem = gus_voice_memory(&memSize);
   uint32_t at = 0;
 
-  Gus::hold();
+  gus_voice_hold();
   for (uint32_t w = 0; w < 100; w++, at += WaveStride)
   {
     for (uint32_t k = 0; k < WaveSamples; k++)
@@ -333,7 +334,7 @@ bool open(const int16_t *waves, const std::vector<int16_t> *drums)
   for (int d = 0; d < 8; d++)
   {
     const uint32_t len = static_cast<uint32_t>(drums[d].size());
-    if (at + len + 1 > Gus::memorySize())
+    if (at + len + 1 > memSize)
       break;
     g_drumAddr[d] = at;
     g_drumLen[d] = len;
@@ -342,7 +343,7 @@ bool open(const int16_t *waves, const std::vector<int16_t> *drums)
     mem[at + len] = 0;
     at += len + 1;
   }
-  Gus::start();
+  gus_voice_start();
   g_open = true;
   atexit(atExit);
   return true;
@@ -396,9 +397,9 @@ void pause()
   for (int n = 0; n < Played; n++)
   {
     Voice &v = g_voice[n];
-    v.going = v.sounding && !Gus::stopped(n);
+    v.going = v.sounding && !gus_voice_stopped(n);
     if (v.going)
-      Gus::stop(n);
+      gus_voice_stop(n);
   }
 }
 
@@ -418,7 +419,7 @@ void resume()
     if (v.going)
     {
       relevel(n);
-      Gus::go(n, v.loop);
+      gus_voice_go(n, v.loop);
     }
   }
   g_wake.notify_all();

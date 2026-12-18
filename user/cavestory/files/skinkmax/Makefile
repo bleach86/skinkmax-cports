@@ -22,7 +22,7 @@ GAME_CPPFLAGS := -I$(PORT) -I. -Ideps -DSKINKMAX -DHAVE_UNIX_LIKE \
 	-DDATADIR='"$(DATADIR)"'
 # C++11, as upstream's CMakeLists.txt asks
 UPSTREAM_CXXFLAGS := -std=gnu++11
-LDLIBS += -lskinkmax -lpng -lpthread -lm
+LDLIBS += -lgus -lskinkmax -lpng -lpthread -lm
 
 # CMakeLists.txt's lists
 GAME_SRCS := $(wildcard $(SRC)/[a-zA-Z]*.cpp $(SRC)/TextBox/[a-zA-Z]*.cpp \
@@ -35,8 +35,8 @@ GAME_SRCS := $(wildcard $(SRC)/[a-zA-Z]*.cpp $(SRC)/TextBox/[a-zA-Z]*.cpp \
 EXTRACT_SRCS := $(wildcard $(SRC)/extract/[a-zA-Z]*.cpp) \
 	$(SRC)/common/misc.cpp $(SRC)/Utils/Logger.cpp $(SRC)/stagedata.cpp
 PORT_SRCS := sdl_skinkmax sdl_tables video mixer
-# the Gravis Ultrasound's, for the Organya music
-PORT_CXX_SRCS := gus organya_gus
+# the Organya music on the Gravis Ultrasound, through libgus
+PORT_CXX_SRCS := organya_gus
 
 OBJS := $(patsubst $(SRC)/%.cpp,$(BUILD)/game/%.o,$(GAME_SRCS)) \
 	$(addprefix $(BUILD)/port/,$(addsuffix .o,$(PORT_SRCS) $(PORT_CXX_SRCS)))

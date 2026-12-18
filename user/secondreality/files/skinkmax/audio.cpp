@@ -12,13 +12,13 @@
  * This file is in the public domain, as Second Reality++ is.
  */
 
+#include <gusvoice.h>
 #include <libskinkmax.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <time.h>
 
 #include "Music/audioPlayer.h"
-#include "skinkmax/gus.h"
 
 namespace AudioPlayer
 {
@@ -48,7 +48,7 @@ namespace AudioPlayer
             uint64_t samples = 0;
             while (!g_stopping)
             {
-                uint64_t at = start + samples * 1000000000u / Gus::Rate;
+                uint64_t at = start + samples * 1000000000u / gus_voice_rate();
                 timespec t = { static_cast<time_t>(at / 1000000000u), static_cast<long>(at % 1000000000u) };
                 clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr);
                 if (!g_stopping)
@@ -72,7 +72,7 @@ namespace AudioPlayer
         {
             timespec now;
             clock_gettime(CLOCK_MONOTONIC, &now);
-            return static_cast<uint32_t>((nanoseconds(now) - nanoseconds(g_start)) * Gus::Rate / 1000000000u);
+            return static_cast<uint32_t>((nanoseconds(now) - nanoseconds(g_start)) * gus_voice_rate() / 1000000000u);
         }
         return g_alsa ? static_cast<uint32_t>(SM_AudioPlayed()) : 0;
     }
@@ -84,7 +84,7 @@ namespace AudioPlayer
         samplesLeft = 0;
         totalSampleCount = 0;
 
-        if (Gus::active())
+        if (gus_voice_memory(nullptr))
         {
             g_stopping = false;
             clock_gettime(CLOCK_MONOTONIC, &g_start);

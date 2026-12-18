@@ -195,7 +195,7 @@ new file mode 100644
 index 0000000..86fda44
 --- /dev/null
 +++ b/jfaudiolib/src/al_midi.c
-@@ -0,0 +1,1354 @@
+@@ -0,0 +1,1391 @@
 +/*
 +Copyright (C) 1994-1995 Apogee Software, Ltd.
 +
@@ -230,8 +230,9 @@ index 0000000..86fda44
 +   (audiolib/SOURCE/AL_MIDI.C), on its OPL3, the chip's four ports the
 +   first four bytes of /dev/opl3's page, as an ISA card's are at 0x388
 +   (driver_opl3.c maps it). Changed only where DOS was: the ports are
-+   written through that page, with no delay loops (the core holds a write
-+   until the chip takes it); no DPMI locking; no interrupts to disable
++   written through that page, the delay loops' reads of the port as the
++   time they took on an ISA card's bus (AL_IsaWait); no DPMI locking; no
++   interrupts to disable
 +   (driver_opl3.c's lock keeps the game's calls off the music thread's);
 +   AL_DetectFM waits for the timer by the clock, not by reading the port;
 +   the card is what AL_Init takes a Sound Blaster 16 to be; the voice
@@ -254,6 +255,35 @@ index 0000000..86fda44
 +
 +#define outp( port, value ) ( AL_Ports[ ( port ) - ADLIB_PORT ] = ( value ) )
 +#define inp( port )         ( AL_Ports[ ( port ) - ADLIB_PORT ] )
++
++/* The time of n accesses of an ISA card's ports, each the shortest ISA
++   bus cycle (2 bus clocks at 8.33 MHz): the delay loops' reads of the
++   port, and the writes, took that long at least, and the chip needs
++   them (a key off and the key on after it must reach it a sample apart) */
++#define ISA_ACCESS_NS 240
++
++static void AL_IsaWait
++   (
++   int n
++   )
++
++   {
++   struct timespec now, end;
++
++   clock_gettime( CLOCK_MONOTONIC, &end );
++   end.tv_nsec += n * ISA_ACCESS_NS;
++   if ( end.tv_nsec >= 1000000000 )
++      {
++      end.tv_nsec -= 1000000000;
++      end.tv_sec++;
++      }
++   do
++      {
++      clock_gettime( CLOCK_MONOTONIC, &now );
++      }
++   while ( now.tv_sec < end.tv_sec ||
++      ( now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec ) );
++   }
 +
 +/* LL_MAN.C's, for the voice lists */
 +#define OFFSET( structure, offset ) \
@@ -448,7 +478,14 @@ index 0000000..86fda44
 +
 +   {
 +   outp( port, reg );
++
++   // The out, then for( delay = 6; delay > 0 ; delay-- ) inp( port );
++   AL_IsaWait( 1 + 6 );
++
 +   outp( port + 1, data );
++
++   // The out, then for( delay = 27; delay > 0 ; delay-- ) inp( port );
++   AL_IsaWait( 1 + 27 );
 +   }
 +
 +

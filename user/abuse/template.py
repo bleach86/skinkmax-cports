@@ -1,6 +1,6 @@
 pkgname = "abuse"
 pkgver = "0.9.1"
-pkgrel = 2
+pkgrel = 3
 # jfaudiolib as duke3d and rott have it, with the same ALSA and OPL3
 # drivers (02, 03)
 _jfaudiolib = "68be97f6d33d7be2421a6bea437f21c60d70f8bb"

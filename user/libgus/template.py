@@ -1,6 +1,6 @@
 pkgname = "libgus"
 pkgver = "3.3.13"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_use_env = True
 pkgdesc = "Library for Skink Max's Gravis Ultrasound"

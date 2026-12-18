@@ -23,7 +23,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
 +  gus_boolean (programs may have their own). The detection stops voice 0's
 +  volume ramp as well as the voice. Freeing an instrument stops the
 +  voices playing it and drops the commands not yet carried out, which
-+  could name it.
++  could name it. A looping wave raises no IRQ at each pass of its loop.
 +==============================================================================*/
  
 +#include <errno.h>
@@ -663,7 +663,18 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	/* Reset the card */
  	__gus_reset(1);
-@@ -771,7 +551,13 @@
+@@ -757,7 +537,9 @@
+ {
+ 	unsigned char vc;
+ 
+-	vc = GF1VC_IRQ;
++	/* A looping wave's voice raises no IRQ at its loop's end: nothing
++	   waits for one there, and a short loop raised thousands a second */
++	vc = (wave->format & GUS_WAVE_LOOP) ? 0 : GF1VC_IRQ;
+ 	if (wave->format & GUS_WAVE_16BIT)
+ 		vc |= GF1VC_DATA16;
+ 	if (wave->format & GUS_WAVE_BACKWARD)
+@@ -771,7 +553,13 @@
  	if (wave->format & GUS_WAVE_LOOP)
  		__gus_set_loop_end(vc, (wave->begin.memory << 4) + wave->loop_end);
  	else
@@ -678,7 +689,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	__gus_set_current(vc, (wave->begin.memory << 4) + wave_offset + 100);
  	__gus_outregb_slow(GF1R_VOICE_CONTROL, vc);
  }
-@@ -793,8 +579,6 @@
+@@ -793,8 +581,6 @@
  	top = gus.cmd_pool + gus.cmd_pool_top;
  
  #define GET_B	*src
@@ -687,7 +698,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	while (src < top) {
  		__gus_delay();
-@@ -804,33 +588,37 @@
+@@ -804,33 +590,37 @@
  			vmask = (1 << gus.cur_voice);
  			break;
  		  case PCMD_FREQ:
@@ -739,7 +750,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			gus.cur_wave[gus.cur_voice] = wave;
  			gus.kick_offs[gus.cur_voice] = wave_offset;
  			if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ)) {
-@@ -866,8 +654,6 @@
+@@ -866,8 +656,6 @@
  	}
  
  #undef GET_B
@@ -748,7 +759,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	gus.cmd_pool_ready = 0;
  	gus.cmd_pool_top = 0;
-@@ -908,12 +694,12 @@
+@@ -908,12 +696,12 @@
  	while (cur) {
  		__gus_mcb *next = cur->next;
  		if (cur != gus.mcb)
@@ -763,7 +774,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	gus.mcb->next = gus.mcb->prev = NULL;
  	gus.mcb->addr = 0;
-@@ -1092,7 +878,7 @@
+@@ -1092,7 +880,7 @@
  	/* If we have a considerable hole at the beginning of sample,
  	   create a free node describing the hole */
  	if (memaddr - best_min->addr >= DRAM_SPLIT_THRESHOLD) {
@@ -772,7 +783,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		newmcb->prev = best_min->prev;
  		newmcb->next = best_min;
  		newmcb->addr = best_min->addr;
-@@ -1112,7 +898,7 @@
+@@ -1112,7 +900,7 @@
  	if (memsize > DRAM_SPLIT_THRESHOLD) {
  		/* The next node cannot be free since free blocks are always glued
  		   together */
@@ -781,7 +792,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		best_min->size -= memsize;
  		newmcb->prev = best_min;
  		newmcb->next = best_min->next;
-@@ -1143,7 +929,7 @@
+@@ -1143,7 +931,7 @@
  				cur->next = next->next;
  				if (next->next)
  					next->next->prev = cur;
@@ -790,7 +801,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			}
  
  			/* If previous block is free, link current block with it */
-@@ -1152,7 +938,7 @@
+@@ -1152,7 +940,7 @@
  				cur->prev->next = cur->next;
  				if (cur->next)
  					cur->next->prev = cur->prev;
@@ -799,7 +810,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			}
  			return;
  		}
-@@ -1189,6 +975,7 @@
+@@ -1189,6 +977,7 @@
  	gus_instrument_t **cur_instr;
  	gus_layer_t *cur_layer;
  	gus_wave_t *cur_wave, *wave_head;
@@ -807,7 +818,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	/* Remove the instrument from the list of registered instruments */
  	cur_instr = (gus_instrument_t **) & gus.instr;
-@@ -1202,6 +989,28 @@
+@@ -1202,6 +991,28 @@
  	return -1;
  
  instr_loaded:
@@ -836,7 +847,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	wave_head = NULL;
  	for (cur_layer = instrument->info.layer; cur_layer;
  		 cur_layer = cur_layer->next)
-@@ -1213,12 +1022,12 @@
+@@ -1213,12 +1024,12 @@
  				__gus_mem_free(cur_wave->begin.memory);
  		}
  	if (wave_head)
@@ -853,7 +864,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	return 0;
  }
  
-@@ -1246,20 +1055,20 @@
+@@ -1246,20 +1057,20 @@
  	if (__gus_instrument_get(instrument->number.instrument))
  		return NULL;
  
@@ -879,7 +890,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		return NULL;
  	}
  	for (waves = 0, cur_layer = instrument->info.layer; cur_layer;
-@@ -1277,11 +1086,11 @@
+@@ -1277,11 +1088,11 @@
  	}
  
  	/* Allocate memory for waves */
@@ -895,7 +906,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		return NULL;
  	}
  	for (cur_layer = instrument->info.layer, dest_layer = instr->info.layer;
-@@ -1357,78 +1166,45 @@
+@@ -1357,78 +1168,45 @@
  
  int gus_open(int card, size_t queue_buffer_size, int non_block)
  {
@@ -993,7 +1004,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	gus_do_tempo(60);			/* Default is 60 Hz */
  
  	return 0;
-@@ -1436,9 +1212,12 @@
+@@ -1436,9 +1214,12 @@
  
  int gus_close(int card)
  {
@@ -1006,7 +1017,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	/* First reset the card: disable any operation it can currently perform */
  	__gus_reset(0);
  
-@@ -1446,22 +1225,26 @@
+@@ -1446,22 +1227,26 @@
  
  	/* Stop the timer */
  	gus_timer_stop();
@@ -1044,7 +1055,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	return 0;
  }
-@@ -1881,10 +1664,7 @@
+@@ -1881,10 +1666,7 @@
  
  int gus_dma_usage (int use)
  {

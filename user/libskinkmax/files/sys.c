@@ -470,6 +470,11 @@ int SM_MouseOpen(void)
 	return mouse_fd < 0 ? -1 : 0;
 }
 
+int SM_MouseFd(void)
+{
+	return mouse_fd;
+}
+
 void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
 {
 	struct input_event ie[32];

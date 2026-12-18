@@ -84,6 +84,9 @@ int SM_HasBit(const unsigned long *bits, int bit);
 
 /* The mouse: 0, or -1 without one (printed either way) */
 int SM_MouseOpen(void);
+/* Its descriptor, readable when it has moved (for poll), or -1 without
+   one */
+int SM_MouseFd(void);
 /* The movement and wheel since the last call, and the buttons held
    (bit 0 left, 1 right, 2 middle) */
 void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel);

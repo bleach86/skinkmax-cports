@@ -1,0 +1,1282 @@
+diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
+--- a/drivers/dos/dosgus.c	2026-12-18 10:59:20.845001209 -0600
++++ b/drivers/dos/dosgus.c	2026-12-18 10:59:28.197398632 -0600
+@@ -21,59 +21,63 @@
+ /*==============================================================================
+   Driver for GUS cards under DOS
+   Written by Andrew Zabolotny <bit@eltech.ru>
+-==============================================================================*/
+-
+-#ifdef HAVE_CONFIG_H
+-#include "config.h"
+-#endif
+ 
+-#ifdef DRV_ULTRA
++  libgus on Skink Max, for its games and players: MikMod's
++  drivers/dos/dosgus.c, from libmikmod 3.3.13, for Skink Max's GUS
++  through /dev/gus (Skink Max's skinkmax_gus driver): its ports and its
++  1 MB of memory. The GF1's IRQ comes as a read of /dev/gus, in a thread
++  of its own that runs the IRQ handler; a mutex stands for DOS's
++  disable() and enable(). Samples go into the card's memory through its
++  DRAM port, the only way while it plays (Skink Max's GUS has no DMA).
++  MikMod's allocation calls are the C library's, and its boolean
++  gus_boolean (programs may have their own). The detection stops voice 0's
++  volume ramp as well as the voice. Freeing an instrument stops the
++  voices playing it and drops the commands not yet carried out, which
++  could name it.
++==============================================================================*/
+ 
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <dos.h>
+-
+-#ifdef __DJGPP__
+-#include <dpmi.h>
+-#include <sys/farptr.h>
+-#include <sys/nearptr.h>
+-#include <go32.h>
+-#else
+-#define _farsetsel(seg)
+-#define _farnspeekl(addr)  (*((unsigned long *)(addr)))
+-#endif
++#include <time.h>
++#include <unistd.h>
++#include <sys/mman.h>
+ 
+ #include "dosgus.h"
+-#include "mikmod.h"
+ 
+ /********************************************* Private variables/routines *****/
+ 
+ /* The Gravis Ultrasound state/info */
+ __gus_state gus;
+ 
++/* /dev/gus: the ports' page, then the memory */
++#define GUS_PORTS_SIZE		4096
++#define GUS_MEMORY_SIZE		(1024 * 1024)
++
++volatile uint8_t *__gus_ports;
++static pthread_mutex_t gus_mutex;
++static pthread_t gus_irq_thread;
++static int gus_irq_thread_running;
++
++void __gus_lock(void)
++{
++	pthread_mutex_lock(&gus_mutex);
++}
++
++void __gus_unlock(void)
++{
++	pthread_mutex_unlock(&gus_mutex);
++}
++
+ /* Try to avoid holes in DRAM less than this size */
+ #define DRAM_HOLE_THRESHOLD	8192
+ /* If hole is larger than that, create a free block describing it */
+ #define DRAM_SPLIT_THRESHOLD	64
+-/* The size of DMA buffer used for RAM->DRAM transfers */
+-#define GF1_DMA_BUFFER_SIZE	8192
+-
+-/* Debug macro: useful to change screen locations when some event occurs */
+-#ifdef MIKMOD_DEBUG
+-#  define DEBUG_PRINT(x) printf x;
+-#  define DEBUG_OFS(addr, attr)			\
+-   {						\
+-     unsigned short x;				\
+-     _dosmemgetw (0xb8780 + addr*2, 1, &x);	\
+-     if ((x >> 8) != attr) x = '0';		\
+-     x = ((x + 1) & 0xff) | (attr << 8);	\
+-     _dosmemputw (&x, 1, 0xb8780 + addr*2);	\
+-   }
+-#else
+-#  define DEBUG_PRINT(x)
+-#  define DEBUG_OFS(addr, attr)
+-#endif
++#define DEBUG_PRINT(x)
++#define DEBUG_OFS(addr, attr)
+ 
+ static unsigned short __gus_volume_table[512] = {
+ 	0x0000, 0x7000, 0x7ff0, 0x8800, 0x8ff0, 0x9400, 0x9800, 0x9c00,
+@@ -146,18 +150,20 @@
+  * Mark function as volatile: don't allow it to be inlined.
+  * It *should* be slow, no need to make it work faster :-)
+  */
++/* Reads of the DRAM port, as Linux's OSS driver (gus_wave.c) waits: the
++   mixer control is write only */
+ _func_noinline
+ _func_noclone
+  void __gus_delay()
+ {
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
+-	inportb(GF1_MIX_CTRL);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
++	inportb(GF1_DRAM);
+ }
+ 
+ static void __gus_stop_controller(unsigned char gf1reg)
+@@ -168,7 +174,7 @@
+ }
+ 
+ /* Returns 1 if volume is already at given position */
+-static boolean __gus_volume_ramp_to(unsigned short volume,
++static gus_boolean __gus_volume_ramp_to(unsigned short volume,
+                                     unsigned char rate,
+                                     unsigned char vol_ctrl)
+ {
+@@ -221,57 +227,52 @@
+ 	__gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
+ }
+ 
+-#if defined(__WATCOMC__)
+-static void nop (void);
+-#pragma aux nop = "nop"
+-#else
+-#define nop()
+-#endif
+-
+-/* The GUS IRQ handler */
+-static void INTERRUPT_ATTRIBUTES NO_REORDER gf1_irq()
++/* The GUS IRQ handler, run by gus_irq_run with the mutex held */
++static void gf1_irq()
+ {
+ 	unsigned char irq_source;	/* The contents of GF1_IRQ_STATUS register */
+-	boolean timer_cb = 0;		/* Call timer callback function */
++	gus_boolean timer_cb = 0;		/* Call timer callback function */
+ 
+ 	DEBUG_OFS(0, 0xCE)
+ 	gus.eow_ignore = 0;
+ 	while ((irq_source = inportb(GF1_IRQ_STATUS))) {
+ 		DEBUG_OFS(1, 0xCE)
+ 
+-		  if (irq_source & GF1M_IRQ_DMA_COMPLETE) {
+-			DEBUG_OFS(4, 0x9F)
+-			  /* reset the IRQ pending bit */
+-			  __gus_inregb(GF1R_DMA_CONTROL);
+-			gus.dma_active = 0;
+-
+-			if (gus.dma_callback)
+-				gus.dma_callback();
+-		}
+-
+ 		if (irq_source & (GF1M_IRQ_WAVETABLE | GF1M_IRQ_ENVELOPE)) {
+ 			unsigned char vcirq;
+ 			unsigned int done_mask = 0;
++			int rounds = 0;
+ 
+ 			/* IRQ bits are inverse (i.e. 0 = IRQ pending) */
+-			while ((vcirq = __gus_inregb(GF1R_IRQ_SOURCE) ^
++			while (rounds++ < 64 &&
++			       (vcirq = __gus_inregb(GF1R_IRQ_SOURCE) ^
+                                (GF1IRQ_WAVE | GF1IRQ_VOLUME)) &
+                                (GF1IRQ_WAVE | GF1IRQ_VOLUME)) {
+ 				unsigned long voice = (vcirq & 0x1f);
+ 				unsigned char voice_ctl, volume_ctl;
+ 				unsigned int voice_mask = (1 << voice);
+ 
++				/* Read voice/volume selection registers */
++				__gus_select_voice(voice);
++				voice_ctl = __gus_inregb(GF1R_VOICE_CONTROL);
++				volume_ctl = __gus_inregb(GF1R_VOLUME_CONTROL);
++
++				/* Skink Max's GF1 raises a voice's IRQ again if
++				   0x8F is read before the voice's pending bit is
++				   clear: clear it first, every time */
++				if (voice_ctl & GF1VC_IRQ_PENDING)
++					__gus_outregb_slow(GF1R_VOICE_CONTROL,
++					                   voice_ctl & ~GF1VC_IRQ_PENDING);
++				if (volume_ctl & GF1VL_IRQ_PENDING)
++					__gus_outregb_slow(GF1R_VOLUME_CONTROL,
++					                   volume_ctl & ~GF1VL_IRQ_PENDING);
++
+ 				/* Don't handle more than one IRQ from same voice */
+ 				if (done_mask & voice_mask)
+ 					continue;
+ 
+ 				done_mask |= voice_mask;
+ 
+-				/* Read voice/volume selection registers */
+-				__gus_select_voice(voice);
+-				voice_ctl = __gus_inregb(GF1R_VOICE_CONTROL);
+-				volume_ctl = __gus_inregb(GF1R_VOLUME_CONTROL);
+-
+ 				if ((vcirq & GF1IRQ_WAVE) && (gus.wt_callback)
+ 					&& !(gus.eow_ignore & voice_mask)) {
+ 					DEBUG_OFS(5, 0xAF)
+@@ -329,18 +330,32 @@
+ #endif
+ 	}
+ 
+-	irq_ack(gus.gf1_irq);
+-
+ 	if (timer_cb && gus.timer_callback)
+ 		gus.timer_callback();
+ }
+ 
+-static void INTERRUPT_ATTRIBUTES NO_REORDER gf1_irq_end()
+-{
+-	nop();
++/* The IRQ, from /dev/gus: a read waits for it, and the driver holds the
++   IRQ back until 1 is written */
++static void *gus_irq_run(void *arg)
++{
++	unsigned int count, one = 1;
++
++	(void)arg;
++	for (;;) {
++		if (read(gus.fd, &count, sizeof(count)) != sizeof(count)) {
++			if (errno == EINTR)
++				continue;
++			break;
++		}
++		__gus_lock();
++		gf1_irq();
++		__gus_unlock();
++		write(gus.fd, &one, sizeof(one));
++	}
++	return NULL;
+ }
+ 
+-static boolean __gus_detect()
++static gus_boolean __gus_detect()
+ {
+ 	/* A relatively relaxed autodetection;
+ 	   We don't count on DRAM: GUS PnP could not have it
+@@ -348,39 +363,38 @@
+ 	 */
+ 	__gus_select_voice(0);
+ 	__gus_stop_voice();
++	/* Out of reset, Skink Max's GF1 can have voice 0's volume ramp
++	   running (its control reads 0): left so, it overwrites the volume
++	   written below */
++	__gus_stop_controller(GF1R_VOLUME_CONTROL);
++	__gus_delay();
+ 	__gus_outregw(GF1R_FREQUENCY, 0x1234);
+ 	__gus_outregw(GF1R_VOLUME, 0x5670);
+ 	return ((__gus_inregw(GF1R_FREQUENCY) & 0xfffe) == 0x1234)
+ 	  && ((__gus_inregw(GF1R_VOLUME) & 0xfff0) == 0x5670);
+ }
+ 
+-static void __gus_reset(boolean reset_io_dma)
++static void __gus_reset(gus_boolean reset_io_dma)
+ {
+-	static unsigned char irqctl[16] = { 0, 0, 1, 3, 0, 2, 0, 4, 0, 0, 0, 5, 6, 0, 0, 7 };
+-	static unsigned char dmactl[8] = { 0, 1, 0, 2, 0, 3, 4, 5 };
+-	unsigned char irqtmp, dmatmp;
+-
+-	/* Disable interrupts while resetting to avoid spurious IRQs */
+-	int i, timer, old_ints = disable();
++	int i, timer;
+ 
+ 	/* Stop the timer so that GUS IRQ won't clobber registers */
+ 	timer = (gus.timer_ctl_reg & GF1M_TIMER1);
+ 	if (timer)
+ 		gus_timer_stop();
+ 
+-	gus.dma_active = 0;
+-
+ 	__gus_outregb(GF1R_RESET, 0);
+ 	for (i = 0; i < 10; i++)
+ 		__gus_delay();
+ 	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET);
+ 	for (i = 0; i < 10; i++)
+ 		__gus_delay();
+-
+-	outportb(GF1_MIDI_CTRL, GF1M_MIDI_RESET);
+-	for (i = 0; i < 10; i++)
+-		__gus_delay();
+-	outportb(GF1_MIDI_CTRL, 0);
++	/* Out of reset a while before the DAC goes on: straight on, Skink
++	   Max's GF1 loses the DAC (as Cave Story's Skink Max layer found) */
++	{
++		struct timespec ms = { 0, 1000000 };
++		nanosleep(&ms, NULL);
++	}
+ 
+ 	/* Reset all IRQ sources */
+ 	__gus_outregb(GF1R_DMA_CONTROL, 0);
+@@ -396,36 +410,6 @@
+ 	__gus_inregb(GF1R_SAMPLE_CONTROL);
+ 	__gus_inregb(GF1R_IRQ_SOURCE);
+ 
+-	if (reset_io_dma) {
+-		/* Now set up the GUS card to required IRQs and DMAs */
+-		if (gus.irq[0] == gus.irq[1])
+-			irqtmp = irqctl[gus.irq[0]] | GF1M_IRQ_EQUAL;
+-		else
+-			irqtmp = irqctl[gus.irq[0]] | (irqctl[gus.irq[1]] << 3);
+-
+-		if (gus.dma[0] == gus.dma[1])
+-			dmatmp = dmactl[gus.dma[0]] | GF1M_DMA_EQUAL;
+-		else
+-			dmatmp = dmactl[gus.dma[0]] | (dmactl[gus.dma[1]] << 3);
+-
+-		/* Reset IRQs if possible */
+-		gus.mixer =
+-		  GF1M_MIXER_NO_LINE_IN | GF1M_MIXER_NO_OUTPUT | GF1M_MIXER_GF1_IRQ;
+-		if (gus.version >= GUS_CARD_VERSION_CLASSIC1) {
+-			outportb(GF1_REG_CTRL, 0x05);
+-			outportb(GF1_MIX_CTRL, gus.mixer);
+-			outportb(GF1_IRQ_CTRL, 0x00);	/* Reset IRQs */
+-			outportb(GF1_REG_CTRL, 0x00);
+-		}
+-
+-		/* Set up DMA channels: NEVER disable MIXER_GF1_IRQ in the future */
+-		outportb(GF1_MIX_CTRL, gus.mixer);
+-		outportb(GF1_IRQ_CTRL, dmatmp);
+-
+-		/* Set up IRQ channels */
+-		outportb(GF1_MIX_CTRL, gus.mixer | GF1M_CONTROL_SELECT);
+-		outportb(GF1_IRQ_CTRL, irqtmp);
+-	}
+ 
+ 	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET | GF1M_OUTPUT_ENABLE | GF1M_MASTER_IRQ);
+ 	__gus_delay();
+@@ -436,39 +420,15 @@
+ 	__gus_inregb(GF1R_SAMPLE_CONTROL);
+ 	__gus_inregb(GF1R_IRQ_SOURCE);
+ 
+-	_irq_ack(gus.irq[0]);
+-	_irq_ack(gus.irq[1]);
++	(void)reset_io_dma;
+ 
+ 	if (timer)
+ 		gus_timer_continue();
+ 
+-	if (old_ints)
+-		enable();
+-
+ 	/* Enable output */
+ 	__gus_mixer_output(1);
+ }
+ 
+-/* Transfer a block of data from GUS DRAM to main RAM through port I/O */
+-static void __gus_transfer_io_in(unsigned long address, unsigned char *source,
+-                                 unsigned long size)
+-{
+-	while (size) {
+-		register unsigned int size64k;
+-
+-		size64k = 0x10000 - (address & 0xffff);
+-		if (size64k > size)
+-			size64k = size;
+-		size -= size64k;
+-
+-		__gus_outregb(GF1R_DRAM_HIGH, address >> 16);
+-		while (size64k--) {
+-			__gus_outregw(GF1R_DRAM_LOW, address++);
+-			*source++ = inportb(GF1_DRAM);
+-		}
+-	}
+-}
+-
+ /* Transfer a block of data into GUS DRAM through port I/O */
+ static void __gus_transfer_io(unsigned long address, unsigned char *source,
+                               unsigned long size, int flags)
+@@ -501,204 +461,6 @@
+ 	}
+ }
+ 
+-/* Wait for DMA transfer to finish between 8-9 1/18sec timer ticks */
+-static int __gus_wait_dma()
+-{
+-	unsigned long timer;
+-	_farsetsel(_dos_ds);
+-	timer = _farnspeekl(0x46c);
+-	while (gus.dma_active)
+-		if (_farnspeekl(0x46c) - timer > 8) {
+-			/* Force DMA abort since something went wrong */
+-			__gus_reset(0);
+-			return -1;
+-		}
+-
+-	return 0;
+-}
+-
+-/* Transfer a block of data into GUS DRAM through DMA controller */
+-static void __gus_transfer_dma(unsigned long address, unsigned char *source,
+-                               unsigned long size, int flags)
+-{
+-	unsigned char dma_control;
+-	unsigned long bytes_left;
+-	unsigned long cur_size;
+-	unsigned long dest_addr;
+-
+-	if ((gus.dma[0] > 3) || (flags & GUS_WAVE_16BIT))
+-		size = (size + 1) & ~1;
+-
+-	bytes_left = size;
+-	while (bytes_left) {
+-		__gus_wait_dma();
+-
+-		cur_size = gus.dma_buff->size;
+-		if (cur_size > bytes_left)
+-			cur_size = bytes_left;
+-		bytes_left -= cur_size;
+-		dest_addr = address;
+-
+-		if (gus.dma_buff->linear != source)
+-			memmove(gus.dma_buff->linear, source, cur_size);
+-		source += cur_size;
+-		address += cur_size;
+-
+-		/* Disable GUS -> DMA tie */
+-		__gus_outregb(GF1R_DMA_CONTROL, 0);
+-		__gus_delay();
+-
+-		/* Set up the DMA */
+-		dma_start(gus.dma_buff, cur_size, DMA_MODE_WRITE);
+-		gus.dma_active = 1;
+-
+-		/* Reset the DMA IRQ pending bit if set */
+-		__gus_inregb(GF1R_DMA_CONTROL);
+-
+-		/* The 16-bit DMA channels needs a slightly different approach */
+-		dma_control = GF1M_DMAR_ENABLE | GF1M_DMAR_IRQ_ENABLE | gus.dma_rate;
+-		if (gus.dma[0] > 3) {
+-			dest_addr = __gus_convert_addr16(dest_addr);
+-			dma_control |= GF1M_DMAR_CHAN16;
+-		}
+-
+-		__gus_outregw(GF1R_DMA_ADDRESS, dest_addr >> 4);
+-
+-		if (flags & GUS_WAVE_16BIT)
+-			dma_control |= GF1M_DMAR_DATA16;
+-		if (flags & GUS_WAVE_INVERT)
+-			dma_control |= GF1M_DMAR_TOGGLE_SIGN;
+-
+-		/* Tell GUS to start transfer */
+-		__gus_outregb(GF1R_DMA_CONTROL, dma_control);
+-	}
+-}
+-
+-static void __gus_detect_version()
+-{
+-	unsigned char tmp;
+-
+-	switch (gus.version = inportb(GF1_REVISION)) {
+-	  case 5:
+-		gus.version = GUS_CARD_VERSION_CLASSIC_ICS;
+-		gus.ics = 1;
+-		gus.ics_flipped = 1;
+-		break;
+-	  case 6:
+-	  case 7:
+-	  case 8:
+-	  case 9:
+-		gus.version = GUS_CARD_VERSION_CLASSIC_ICS;
+-		gus.ics = 1;
+-		break;
+-	  case 10:
+-		gus.version = GUS_CARD_VERSION_MAX;
+-		gus.codec = 1;
+-		break;
+-	  case 11:
+-		gus.version = GUS_CARD_VERSION_MAX1;
+-		gus.codec = 1;
+-		break;
+-	  case 0x30:
+-		gus.version = GUS_CARD_VERSION_ACE;
+-		break;
+-	  case 0x50:
+-		gus.version = GUS_CARD_VERSION_EXTREME;
+-		break;
+-	  case 0xff:
+-		/* Pre-3.7 board */
+-		outportb(GF1_REG_CTRL, 0x20);
+-		tmp = inportb(GF1_REG_CTRL);
+-		if ((tmp != 0xff) && (tmp & 0x06))
+-			gus.version = GUS_CARD_VERSION_CLASSIC1;
+-		else
+-			gus.version = GUS_CARD_VERSION_CLASSIC;
+-		break;
+-	  default:
+-		/* Hmm... unknown revision. Assume a safe Classic model */
+-#ifdef MIKMOD_DEBUG
+-		fprintf(stderr, "libgus: Unknown board revision (%02x)\n",
+-				gus.version);
+-#endif
+-		gus.version = GUS_CARD_VERSION_CLASSIC;
+-		break;
+-	}
+-}
+-
+-static void __gus_detect_transfer()
+-{
+-	unsigned char *outbuff, *inbuff;
+-	unsigned int i, j, seed = 0x13243546;
+-	__gus_transfer_func func;
+-
+-#define TRANSFER_SIZE	0x4000
+-
+-	outbuff = (unsigned char *) MikMod_malloc(TRANSFER_SIZE);
+-	inbuff = (unsigned char *) MikMod_malloc(TRANSFER_SIZE);
+-
+-	/* Suppose we have an malfunctioning GUS */
+-	gus.transfer = NULL;
+-
+-	for (i = (gus.dma_buff ? 0 : 4); i <= 4; i++) {
+-		switch (i) {
+-		  case 0:
+-			gus.dma_rate = GF1M_DMAR_RATE0;
+-			func = __gus_transfer_dma;
+-			break;
+-		  case 1:
+-			gus.dma_rate = GF1M_DMAR_RATE1;
+-			func = __gus_transfer_dma;
+-			break;
+-		  case 2:
+-			gus.dma_rate = GF1M_DMAR_RATE2;
+-			func = __gus_transfer_dma;
+-			break;
+-		  case 3:
+-			gus.dma_rate = GF1M_DMAR_RATE3;
+-			func = __gus_transfer_dma;
+-			break;
+-		  case 4:
+-			func = __gus_transfer_io;
+-			break;
+-		}
+-
+-		/* Fill data array each time with pseudo-random values */
+-		for (j = 0; j < TRANSFER_SIZE; j++)
+-			outbuff[j] = seed, seed =
+-			  ((seed + 358979323) ^ (seed >> 16)) * 314159265;
+-
+-		/* Transfer the random array to GUS */
+-		/* Poke a security fence around dest block */
+-		__gus_poke(0x100 - 1, 0xAA);
+-		__gus_poke(0x100 - 2, 0x55);
+-		__gus_poke(0x100 + TRANSFER_SIZE + 0, 0xAA);
+-		__gus_poke(0x100 + TRANSFER_SIZE + 1, 0x55);
+-
+-		func(0x100, outbuff, TRANSFER_SIZE, 0);
+-
+-		if (__gus_wait_dma() == 0) {
+-			/* Check if the security fence was not damaged */
+-			if ((__gus_peek(0x100 - 1) != 0xAA)
+-				|| (__gus_peek(0x100 - 2) != 0x55)
+-				|| (__gus_peek(0x100 + TRANSFER_SIZE + 0) != 0xAA)
+-				|| (__gus_peek(0x100 + TRANSFER_SIZE + 1) != 0x55))
+-				continue;
+-
+-			/* Now check if GUS DRAM really data that we expects to be transferred */
+-			__gus_transfer_io_in(0x100, inbuff, TRANSFER_SIZE);
+-			if (memcmp(outbuff, inbuff, TRANSFER_SIZE) == 0) {
+-				gus.transfer = func;
+-				break;
+-			}
+-		}
+-	}
+-
+-#undef TRANSFER_SIZE
+-
+-	MikMod_free(inbuff);
+-	MikMod_free(outbuff);
+-}
+-
+ static void __gus_detect_memory()
+ {
+ 	unsigned int size;
+@@ -713,36 +475,54 @@
+ 	gus.ram = size;
+ }
+ 
++/* /dev/gus, in place of the ULTRASND variable: one program at a time has
++   it, so it stays open from the first look until gus_close */
+ static void __gus_init()
+ {
+-	char *gusenv = getenv("ULTRASND");
++	pthread_mutexattr_t attr;
++	void *ports;
++	int fd;
+ 
+ 	memset((void *)&gus, 0, sizeof(gus));
+ 	gus.cmd_voice = -1;
++	gus.fd = -1;
+ 
+-	if (!gusenv)
++	fd = open("/dev/gus", O_RDWR | O_CLOEXEC);
++	if (fd < 0)
+ 		return;
+-
+-	sscanf(gusenv, "%x,%d,%d,%d,%d", &gus.port, &gus.dma[0], &gus.dma[1],
+-		   &gus.irq[0], &gus.irq[1]);
+-
+-	/* A relaxed sanity check */
+-	if ((gus.port < 0x100) || (gus.port > 0x1000)
+-		|| (gus.irq[0] < 2) || (gus.irq[0] > 15)
+-		|| (gus.irq[1] < 2) || (gus.irq[1] > 15)
+-	/*	|| (gus.dma[0] < 0) || (gus.dma[1] < 0)*/
+-		|| (gus.dma[0] > 7) || (gus.dma[1] > 7))
++	ports = mmap(NULL, GUS_PORTS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED,
++	             fd, 0);
++	if (ports == MAP_FAILED) {
++		close(fd);
+ 		return;
++	}
++	gus.fd = fd;
++	__gus_ports = (volatile uint8_t *)ports;
++
++	/* Recursive: the library's own calls nest, as on DOS */
++	pthread_mutexattr_init(&attr);
++	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
++	pthread_mutex_init(&gus_mutex, &attr);
++	pthread_mutexattr_destroy(&attr);
+ 
+ 	gus.voices = 32;
+ 	gus.timer_ctl = GF1M_MASK_TIMER1 | GF1M_MASK_TIMER2;
+ 
++	/* Out of the reset /dev/gus holds it in, so that the detection's
++	   writes are kept */
++	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET);
++	__gus_delay();
++
+ 	/* Detect if the card is really there */
+-	if (__gus_detect() == 0)
++	if (__gus_detect() == 0) {
++		munmap((void *)__gus_ports, GUS_PORTS_SIZE);
++		close(fd);
++		gus.fd = -1;
+ 		return;
++	}
+ 
+-	/* Detect the version of Gravis Ultrasound */
+-	__gus_detect_version();
++	/* A Classic: the GF1 alone */
++	gus.version = GUS_CARD_VERSION_CLASSIC;
+ 
+ 	/* Reset the card */
+ 	__gus_reset(1);
+@@ -771,7 +551,13 @@
+ 	if (wave->format & GUS_WAVE_LOOP)
+ 		__gus_set_loop_end(vc, (wave->begin.memory << 4) + wave->loop_end);
+ 	else
+-		__gus_set_loop_end(vc, (wave->begin.memory + wave->size) << 4);
++		/* A sample's last: the chip stops there still sounding it,
++		   interpolated toward the next byte, until its volume comes
++		   down. At the block's end that byte is the next sample's, and
++		   the sound ends in a pop */
++		__gus_set_loop_end(vc, (wave->begin.memory + wave->size -
++		                        ((wave->format & GUS_WAVE_16BIT) ? 2 : 1))
++		                       << 4);
+ 	__gus_set_current(vc, (wave->begin.memory << 4) + wave_offset + 100);
+ 	__gus_outregb_slow(GF1R_VOICE_CONTROL, vc);
+ }
+@@ -793,8 +579,6 @@
+ 	top = gus.cmd_pool + gus.cmd_pool_top;
+ 
+ #define GET_B	*src
+-#define GET_W	*((unsigned short *)src)
+-#define GET_L	*((unsigned long *)src)
+ 
+ 	while (src < top) {
+ 		__gus_delay();
+@@ -804,33 +588,37 @@
+ 			vmask = (1 << gus.cur_voice);
+ 			break;
+ 		  case PCMD_FREQ:
+-		/*	__gus_outregw(GF1R_FREQUENCY, GET_W++);*/
+-			__gus_outregw(GF1R_FREQUENCY, *(unsigned short *)src);
++			{
++				unsigned short w;
++				memcpy(&w, src, sizeof(w));
++				__gus_outregw(GF1R_FREQUENCY, w);
++			}
+ 			src += 2;
+ 			break;
+ 		  case PCMD_PAN:
+ 			__gus_outregb(GF1R_BALANCE, GET_B++);
+ 			break;
+ 		  case PCMD_VOLUME:
+-			__gus_volume_ramp_to(gus.cur_vol[gus.cur_voice] =
+-							/*	 GET_W++, GUS_VOLCHANGE_RAMP, GF1VL_IRQ);*/
+-						  *(unsigned short *)src, GUS_VOLCHANGE_RAMP, GF1VL_IRQ);
+-								src += 2;
++			memcpy(&gus.cur_vol[gus.cur_voice], src, sizeof(unsigned short));
++			__gus_volume_ramp_to(gus.cur_vol[gus.cur_voice],
++			                     GUS_VOLCHANGE_RAMP, GF1VL_IRQ);
++			src += 2;
+ 			break;
+ 		  case PCMD_VOLUME_PREPARE:
+-		/*	gus.cur_vol[gus.cur_voice] = GET_W++;*/
+-			gus.cur_vol[gus.cur_voice] = *(unsigned short *)src;
++			memcpy(&gus.cur_vol[gus.cur_voice], src, sizeof(unsigned short));
+ 			src += 2;
+ 			break;
+ 		  case PCMD_OFFSET:
+-		/*	wave_offset = GET_L++;*/
+-			wave_offset = *(unsigned long *)src;
+-			src += 4;
++			memcpy(&wave_offset, src, sizeof(unsigned long));
++			src += sizeof(unsigned long);
+ 			break;
+ 		  case PCMD_START:
+-		/*	wave = (gus_wave_t *) GET_L++;*/
+-			wave = (gus_wave_t *) *(unsigned long *)src;
+-			src += 4;
++			{
++				unsigned long l;
++				memcpy(&l, src, sizeof(l));
++				wave = (gus_wave_t *) l;
++			}
++			src += sizeof(unsigned long);
+ 			gus.cur_wave[gus.cur_voice] = wave;
+ 			gus.kick_offs[gus.cur_voice] = wave_offset;
+ 			if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ)) {
+@@ -866,8 +654,6 @@
+ 	}
+ 
+ #undef GET_B
+-#undef GET_W
+-#undef GET_L
+ 
+ 	gus.cmd_pool_ready = 0;
+ 	gus.cmd_pool_top = 0;
+@@ -908,12 +694,12 @@
+ 	while (cur) {
+ 		__gus_mcb *next = cur->next;
+ 		if (cur != gus.mcb)
+-			MikMod_free(cur);
++			free(cur);
+ 		cur = next;
+ 	}
+ 
+ 	if (!gus.mcb)
+-		gus.mcb = (__gus_mcb *) MikMod_malloc(sizeof(__gus_mcb));
++		gus.mcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
+ 
+ 	gus.mcb->next = gus.mcb->prev = NULL;
+ 	gus.mcb->addr = 0;
+@@ -1092,7 +878,7 @@
+ 	/* If we have a considerable hole at the beginning of sample,
+ 	   create a free node describing the hole */
+ 	if (memaddr - best_min->addr >= DRAM_SPLIT_THRESHOLD) {
+-		__gus_mcb *newmcb = (__gus_mcb *) MikMod_malloc(sizeof(__gus_mcb));
++		__gus_mcb *newmcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
+ 		newmcb->prev = best_min->prev;
+ 		newmcb->next = best_min;
+ 		newmcb->addr = best_min->addr;
+@@ -1112,7 +898,7 @@
+ 	if (memsize > DRAM_SPLIT_THRESHOLD) {
+ 		/* The next node cannot be free since free blocks are always glued
+ 		   together */
+-		__gus_mcb *newmcb = (__gus_mcb *) MikMod_malloc(sizeof(__gus_mcb));
++		__gus_mcb *newmcb = (__gus_mcb *) malloc(sizeof(__gus_mcb));
+ 		best_min->size -= memsize;
+ 		newmcb->prev = best_min;
+ 		newmcb->next = best_min->next;
+@@ -1143,7 +929,7 @@
+ 				cur->next = next->next;
+ 				if (next->next)
+ 					next->next->prev = cur;
+-				MikMod_free(next);
++				free(next);
+ 			}
+ 
+ 			/* If previous block is free, link current block with it */
+@@ -1152,7 +938,7 @@
+ 				cur->prev->next = cur->next;
+ 				if (cur->next)
+ 					cur->next->prev = cur->prev;
+-				MikMod_free(cur);
++				free(cur);
+ 			}
+ 			return;
+ 		}
+@@ -1189,6 +975,7 @@
+ 	gus_instrument_t **cur_instr;
+ 	gus_layer_t *cur_layer;
+ 	gus_wave_t *cur_wave, *wave_head;
++	int voice;
+ 
+ 	/* Remove the instrument from the list of registered instruments */
+ 	cur_instr = (gus_instrument_t **) & gus.instr;
+@@ -1202,6 +989,28 @@
+ 	return -1;
+ 
+ instr_loaded:
++	/* A voice still playing one of its waves, or a command not yet
++	   carried out, would use the wave after it's freed, when the voice's
++	   IRQ or the next timer tick comes: the voices are stopped now, and
++	   the commands dropped */
++	for (voice = 0; voice < 32; voice++)
++		for (cur_layer = instrument->info.layer; cur_layer;
++			 cur_layer = cur_layer->next)
++			for (cur_wave = cur_layer->wave; cur_wave;
++				 cur_wave = cur_wave->next)
++				if (gus.cur_wave[voice] == cur_wave) {
++					__gus_select_voice(voice);
++					__gus_stop_voice();
++					gus.cur_wave[voice] = NULL;
++					gus.cur_vol[voice] = 0;
++					gus.voice_kick[voice] = 0;
++				}
++	if (gus.open)
++		__gus_select_voice(gus.cur_voice);
++	gus.cmd_pool_ready = 0;
++	gus.cmd_pool_top = 0;
++	gus.cmd_voice = gus.cur_voice;
++
+ 	wave_head = NULL;
+ 	for (cur_layer = instrument->info.layer; cur_layer;
+ 		 cur_layer = cur_layer->next)
+@@ -1213,12 +1022,12 @@
+ 				__gus_mem_free(cur_wave->begin.memory);
+ 		}
+ 	if (wave_head)
+-		MikMod_free(wave_head);
++		free(wave_head);
+ 
+-	MikMod_free(instrument->info.layer);
++	free(instrument->info.layer);
+ 	if (instrument->name)
+-		MikMod_free(instrument->name);
+-	MikMod_free(instrument);
++		free(instrument->name);
++	free(instrument);
+ 	return 0;
+ }
+ 
+@@ -1246,20 +1055,20 @@
+ 	if (__gus_instrument_get(instrument->number.instrument))
+ 		return NULL;
+ 
+-	instr = (gus_instrument_t *) MikMod_malloc(sizeof(gus_instrument_t));
++	instr = (gus_instrument_t *) malloc(sizeof(gus_instrument_t));
+ 	*instr = *instrument;
+ 
+ 	if (instrument->name)
+-		instr->name = MikMod_strdup(instrument->name);
++		instr->name = strdup(instrument->name);
+ 
+ 	/* Make a copy of all layers at once */
+ 	for (layers = 0, cur_layer = instrument->info.layer; cur_layer; layers++)
+ 		cur_layer = cur_layer->next;
+ 
+-	if (!(dest_layer = instr->info.layer = (gus_layer_t *) MikMod_malloc(sizeof(gus_layer_t) * layers))) {
++	if (!(dest_layer = instr->info.layer = (gus_layer_t *) malloc(sizeof(gus_layer_t) * layers))) {
+ 		if (instr->name)
+-			MikMod_free(instr->name);
+-		MikMod_free(instr);
++			free(instr->name);
++		free(instr);
+ 		return NULL;
+ 	}
+ 	for (waves = 0, cur_layer = instrument->info.layer; cur_layer;
+@@ -1277,11 +1086,11 @@
+ 	}
+ 
+ 	/* Allocate memory for waves */
+-	if (!(dest_wave = (gus_wave_t *) MikMod_malloc(sizeof(gus_wave_t) * waves))) {
+-		MikMod_free(instr->info.layer);
++	if (!(dest_wave = (gus_wave_t *) malloc(sizeof(gus_wave_t) * waves))) {
++		free(instr->info.layer);
+ 		if (instr->name)
+-			MikMod_free(instr->name);
+-		MikMod_free(instr);
++			free(instr->name);
++		free(instr);
+ 		return NULL;
+ 	}
+ 	for (cur_layer = instrument->info.layer, dest_layer = instr->info.layer;
+@@ -1357,78 +1166,45 @@
+ 
+ int gus_open(int card, size_t queue_buffer_size, int non_block)
+ {
++	unsigned int one = 1;
++
+ 	if (!gus.ok)
+ 		__gus_init();
+ 
+ 	if (!gus.ok || gus.open || card != 0)
+ 		return -1;
+ 
+-	/* Now lock the gus structure in memory */
+-	if (dpmi_lock_linear_region_base(&gus, sizeof(gus)))
+-		return -1;
+-
+-	/* And hook the GF1 interrupt */
+-	__irq_stack_count = 4;
+-	gus.gf1_irq = irq_hook(gus.irq[0], gf1_irq, gf1_irq_end);
+-	__irq_stack_count = 1;
+-	if (!gus.gf1_irq) {
+-		dpmi_unlock_linear_region_base(&gus, sizeof(gus));
+-		return -1;
+-	}
+-
+-	/* Enable the interrupt */
+-	irq_enable(gus.gf1_irq);
+-	if (gus.irq[0] > 7)
+-		_irq_enable(2);
+-
+-	/* Allocate a DMA buffer: if we fail, we just use I/O so don't fail */
+-	if ((gus.transfer == NULL) || (gus.transfer == __gus_transfer_dma))
+-		gus.dma_buff = dma_allocate(gus.dma[0], GF1_DMA_BUFFER_SIZE);
+-	else
+-		gus.dma_buff = NULL;
+-
+-	/* Detect the best available RAM -> DRAM transfer function */
+-	if (!gus.transfer) {
+-		__gus_detect_transfer();
+-		if (gus.transfer != __gus_transfer_dma || !gus.transfer)
+-			dma_free(gus.dma_buff), gus.dma_buff = NULL;
+-
+-		/* If no transfer function worked, fail */
+-		if (!gus.transfer) {
+-			if (gus.dma_buff) {
+-				dma_free(gus.dma_buff);
+-				gus.dma_buff = NULL;
+-			}
+-			dpmi_unlock_linear_region_base(&gus, sizeof(gus));
+-			irq_unhook(gus.gf1_irq);
+-			gus.gf1_irq = NULL;
+-			return -1;
+-		}
+-	}
++	/* Skink Max's GUS has no DMA: samples go in through the DRAM port */
++	gus.transfer = __gus_transfer_io;
+ 
+ 	/* Allocate and lock command pool buffer */
+ 	if (queue_buffer_size < 64)
+ 		queue_buffer_size = 64;
+ 	if (queue_buffer_size > 16384)
+ 		queue_buffer_size = 16384;
+-	gus.cmd_pool = (unsigned char *) MikMod_malloc(queue_buffer_size);
+-	if (dpmi_lock_linear_region_base(&gus.cmd_pool, sizeof(queue_buffer_size))) {
+-		if (gus.dma_buff) {
+-			dma_free(gus.dma_buff);
+-			gus.dma_buff = NULL;
+-		}
+-		dpmi_unlock_linear_region_base(&gus, sizeof(gus));
+-		irq_unhook(gus.gf1_irq);
+-		gus.gf1_irq = NULL;
++	gus.cmd_pool = (unsigned char *) malloc(queue_buffer_size);
++	if (!gus.cmd_pool)
+ 		return -1;
+-	}
+ 
++	__gus_lock();
+ 	gus.open++;
+ 
+ 	__gus_mem_clear();
+ 	gus.t1_callback = __gus_timer_update;
+ 	gus.wt_callback = __gus_wavetable_update;
+ 	gus.vl_callback = __gus_volume_update;
++	__gus_unlock();
++
++	/* And hook the GF1 interrupt: the thread waits for it at /dev/gus */
++	if (pthread_create(&gus_irq_thread, NULL, gus_irq_run, NULL) != 0) {
++		gus.open--;
++		free(gus.cmd_pool);
++		gus.cmd_pool = NULL;
++		return -1;
++	}
++	gus_irq_thread_running = 1;
++	write(gus.fd, &one, sizeof(one));
++
+ 	gus_do_tempo(60);			/* Default is 60 Hz */
+ 
+ 	return 0;
+@@ -1436,9 +1212,12 @@
+ 
+ int gus_close(int card)
+ {
++	unsigned int zero = 0;
++
+ 	if (!gus.open || card != 0)
+ 		return -1;
+ 
++	__gus_lock();
+ 	/* First reset the card: disable any operation it can currently perform */
+ 	__gus_reset(0);
+ 
+@@ -1446,22 +1225,26 @@
+ 
+ 	/* Stop the timer */
+ 	gus_timer_stop();
+-
+-	/* Free DMA buffer if used */
+-	if (gus.dma_buff) {
+-		dma_free(gus.dma_buff);
+-		gus.dma_buff = NULL;
+-	}
++	__gus_unlock();
+ 
+ 	/* And unhook the GF1 interrupt */
+-	irq_unhook(gus.gf1_irq);
+-	gus.gf1_irq = NULL;
+-
+-	/* Unlock the gus structure */
+-	dpmi_unlock_linear_region_base(&gus, sizeof(gus));
++	write(gus.fd, &zero, sizeof(zero));
++	if (gus_irq_thread_running) {
++		pthread_cancel(gus_irq_thread);
++		pthread_join(gus_irq_thread, NULL);
++		gus_irq_thread_running = 0;
++	}
+ 
+ 	__gus_mem_clear();
+ 	__gus_instruments_clear();
++	free(gus.cmd_pool);
++	gus.cmd_pool = NULL;
++
++	/* Closing /dev/gus holds the chip in reset */
++	munmap((void *)__gus_ports, GUS_PORTS_SIZE);
++	close(gus.fd);
++	gus.fd = -1;
++	gus.ok = 0;
+ 
+ 	return 0;
+ }
+@@ -1881,10 +1664,7 @@
+ 
+ int gus_dma_usage (int use)
+ {
+-	if (gus.dma_buff)
+-		return -1;
++	(void)use;
+ 	gus.transfer = __gus_transfer_io;
+ 	return 0;
+ }
+-
+-#endif /* DRV_ULTRA */
+diff -ruN a/drivers/dos/dosgus.h b/drivers/dos/dosgus.h
+--- a/drivers/dos/dosgus.h	2026-12-18 10:59:20.846009304 -0600
++++ b/drivers/dos/dosgus.h	2026-12-18 10:59:28.197677743 -0600
+@@ -20,38 +20,65 @@
+ 
+ /*==============================================================================
+   libGUS-alike definitions for DOS
++
++  libgus on Skink Max, for its games and players: MikMod's
++  drivers/dos/dosgus.h, from libmikmod 3.3.13, for Skink Max's GUS (the
++  GF1, rebuilt in the FPGA) through /dev/gus: its ports are bytes of a
++  mapped page (the ISA card's 0x2X0 at 0x00, 0x3X0 at 0x10), taking
++  8-bit accesses only; the ports a Skink Max GUS doesn't have (MIDI, the
++  IRQ and DMA latches, the register control and the revision) are gone,
++  and DMA with them. Its boolean is gus_boolean (programs may have their
++  own). Programs that drive the card themselves include it, for the
++  card's state (gus), its lock (__gus_lock, __gus_unlock) and its
++  registers.
+ ==============================================================================*/
+ 
+ #ifndef __DOSGUS_H__
+ #define __DOSGUS_H__
+ 
+-#include "dosdma.h"
+-#include "dosirq.h"
++#include <stdint.h>
++#include <string.h>
+ #include "libgus.h"
+ 
+ /* Private header file for a libGUS-alike library for DOS */
+ 
+-#define JOYSTICK_TIMER			(gus.port+0x201)	/* 201 */
+-#define JOYSTICK_DATA			(gus.port+0x201)	/* 201 */
++/* The ports, mapped by gus_open */
++extern volatile uint8_t *__gus_ports;
+ 
+-#define GF1_MIDI_CTRL			(gus.port+0x100)	/* 3X0 */
+-#define GF1_MIDI_DATA			(gus.port+0x101)	/* 3X1 */
++static inline void outportb(unsigned int port, unsigned char value)
++{
++	__gus_ports[port] = value;
++}
+ 
+-#define GF1_VOICESEL			(gus.port+0x102)	/* 3X2 */
+-#define GF1_REGSEL			(gus.port+0x103)	/* 3X3 */
+-#define GF1_DATA			(gus.port+0x104)	/* 3X4 */
+-#define GF1_DATA_LOW			(gus.port+0x104)	/* 3X4 */
+-#define GF1_DATA_HIGH			(gus.port+0x105)	/* 3X5 */
+-#define GF1_IRQ_STATUS			(gus.port+0x006)	/* 2X6 */
+-#define GF1_DRAM			(gus.port+0x107)	/* 3X7 */
+-
+-#define GF1_MIX_CTRL			(gus.port+0x000)	/* 2X0 */
+-#define GF1_TIMER_CTRL			(gus.port+0x008)	/* 2X8 */
+-#define GF1_TIMER_DATA			(gus.port+0x009)	/* 2X9 */
+-#define GF1_IRQ_CTRL			(gus.port+0x00B)	/* 2XB */
+-#define GF1_REG_CTRL			(gus.port+0x00F)	/* 2XF */
++static inline unsigned char inportb(unsigned int port)
++{
++	return __gus_ports[port];
++}
+ 
+-#define GF1_REVISION			(gus.port+0x506)	/* 7X6 */
++/* A word as two bytes, low then high, as the ISA bus splits it */
++static inline void outportw(unsigned int port, unsigned short value)
++{
++	__gus_ports[port] = (uint8_t)value;
++	__gus_ports[port + 1] = (uint8_t)(value >> 8);
++}
++
++static inline unsigned short inportw(unsigned int port)
++{
++	unsigned short lo = __gus_ports[port];
++	return lo | (unsigned short)(__gus_ports[port + 1] << 8);
++}
++
++#define GF1_VOICESEL			0x12	/* 3X2 */
++#define GF1_REGSEL			0x13	/* 3X3 */
++#define GF1_DATA			0x14	/* 3X4 */
++#define GF1_DATA_LOW			0x14	/* 3X4 */
++#define GF1_DATA_HIGH			0x15	/* 3X5 */
++#define GF1_IRQ_STATUS			0x06	/* 2X6 */
++#define GF1_DRAM			0x17	/* 3X7 */
++
++#define GF1_MIX_CTRL			0x00	/* 2X0 */
++#define GF1_TIMER_CTRL			0x08	/* 2X8 */
++#define GF1_TIMER_DATA			0x09	/* 2X9 */
+ 
+ /* The GF1 hardware clock rate */
+ #define CLOCK_RATE			9878400L
+@@ -272,8 +299,8 @@
+ 
+ #define GUS_VOLCHANGE_RAMP		0x20	/* Volume change ramp speed */
+ 
+-/* Definition for the boolean type */
+-typedef unsigned char boolean;
++/* Definition for the gus_boolean type */
++typedef unsigned char gus_boolean;
+ /* Prototype for functions that do block transfers to GUS DRAM:
+    flags can contain any of the following bits:
+    GUS_WAVE_16BIT    - sample is 16-bit
+@@ -311,9 +338,7 @@
+ 	volatile unsigned int t2_countdown;	/* t2_callback is called when this reaches zero */
+ 	unsigned int t1_multiple;		/* Timer1 handler is called once per such many ticks */
+ 	unsigned int t2_multiple;		/* Timer2 handler is called once per such many ticks */
+-	struct irq_handle *gf1_irq;		/* The interrupt handler for GF1 events */
+-	dma_buffer *dma_buff;			/* Pre-allocated DMA buffer */
+-	__gus_callback dma_callback;		/* Routine called at end of DMA transfers */
++	int fd;					/* /dev/gus */
+ 	__gus_callback t1_callback;		/* Routine called on Timer1 events */
+ 	__gus_callback t2_callback;		/* Routine called on Timer1 events */
+ 	__gus_callback timer_callback;		/* Called once per TEMPO ticks */
+@@ -323,23 +348,21 @@
+ 	__gus_transfer_func transfer;		/* Best working function for DRAM transfer */
+ 	gus_instrument_t *instr;		/* The list of registered instruments */
+ 	unsigned short mixer;			/* Current mixer register state */
+-	unsigned char dma_rate;			/* One of GF1M_DMAR_RATEX constants defined above */
+ 	unsigned char timer_ctl;		/* Timer control register value (2x8/2x9) */
+ 	unsigned char timer_ctl_reg;		/* Timer control register value (GF1/0x45) */
+-	boolean ok;				/* Is the information below okay? */
+-	boolean open;				/* 1 if between gus_open() and gus_close() */
+-	boolean ics;				/* Is it equipped with an ICS mixer? */
+-	boolean ics_flipped;			/* rev 5 (3.7) has flipped R/L mixer */
+-	boolean codec;				/* Is it equipped with a GUS MAX codec? */
+-	boolean interwave;			/* GUS InterWave card */
+-	volatile boolean dma_active;		/* DMA is transferring data */
+-	volatile boolean cmd_pool_ready;	/* Flush cmd_pool during timer interrupt */
++	gus_boolean ok;				/* Is the information below okay? */
++	gus_boolean open;				/* 1 if between gus_open() and gus_close() */
++	gus_boolean ics;				/* Is it equipped with an ICS mixer? */
++	gus_boolean ics_flipped;			/* rev 5 (3.7) has flipped R/L mixer */
++	gus_boolean codec;				/* Is it equipped with a GUS MAX codec? */
++	gus_boolean interwave;			/* GUS InterWave card */
++	volatile gus_boolean cmd_pool_ready;	/* Flush cmd_pool during timer interrupt */
+ 	unsigned char cmd_voice;		/* Pool selection index cache */
+ 	unsigned int cmd_pool_top;		/* Command pool top */
+ 	unsigned char *cmd_pool;		/* Async commands pool */
+ 	/* The following data is for private use only by interrupt routines! */
+ 	gus_wave_t *cur_wave[32];		/* Currently played waves */
+-	boolean voice_kick[32];			/* Kick wave on next volume ramp IRQ */
++	gus_boolean voice_kick[32];			/* Kick wave on next volume ramp IRQ */
+ 	unsigned int kick_offs[32];		/* Sample start position on kick */
+ 	unsigned short cur_vol[32];		/* Current voice volumes */
+ 	unsigned int cur_voice;			/* Current voice */
+@@ -405,6 +428,11 @@
+ 	if (reg < 0x10)
+ 		reg |= GF1R_READ_MASK;
+ 	outportb(GF1_REGSEL, reg);
++	/* Skink Max's GF1 reads its 8-bit registers 0x41, 0x45 and 0x4C at
++	   3X4 */
++	if (reg == GF1R_DMA_CONTROL || reg == GF1R_TIMER_CONTROL ||
++	    reg == GF1R_RESET)
++		return inportb(GF1_DATA_LOW);
+ 	return inportb(GF1_DATA_HIGH);
+ }
+ 
+@@ -467,23 +495,21 @@
+ 	__gus_outregw_slow(GF1R_END_LOW, address << 5);
+ }
+ 
+-static inline void __gus_mixer_output(boolean state)
++/* The mixer control's only working bit, the IRQ's, is /dev/gus's: output
++   is always on */
++static inline void __gus_mixer_output(gus_boolean state)
+ {
+-	if (state)
+-		gus.mixer &= ~GF1M_MIXER_NO_OUTPUT;
+-	else
+-		gus.mixer |= GF1M_MIXER_NO_OUTPUT;
+-	outportb(GF1_MIX_CTRL, gus.mixer);
+-	/* Dummy read to avoid touching DMA latches */
+-	__gus_inregb(GF1R_BALANCE);
++	(void)state;
+ }
+ 
+ /* Inline routines for working with command pools */
+ 
+ /* WARNING: no bounds checking due to performance reasons */
++/* Stored a byte at a time: the pool's words and longs aren't aligned */
+ #define __POOL_VALUE(type,value)				\
+-  *((unsigned type *)&gus.cmd_pool [gus.cmd_pool_top]) = value;	\
+-  gus.cmd_pool_top += sizeof (type);
++  { unsigned type __v = value;					\
++    memcpy(&gus.cmd_pool [gus.cmd_pool_top], &__v, sizeof (type)); \
++    gus.cmd_pool_top += sizeof (type); }
+ 
+ static inline void __pool_command(unsigned char command)
+ {
+@@ -516,9 +542,9 @@
+ 
+ #undef __POOL_VALUE
+ 
+-#ifdef DEBUG
+-/* Debug dump of GUS DRAM heap */
+-extern void __gus_mem_dump();
+-#endif
++/* Locks the card's state against the IRQ thread: what DOS's disable()
++   did */
++extern void __gus_lock(void);
++extern void __gus_unlock(void);
+ 
+ #endif /* __DOSGUS_H__ */
+diff -ruN a/drivers/dos/libgus.h b/drivers/dos/libgus.h
+--- a/drivers/dos/libgus.h	2026-12-18 10:59:20.847013928 -0600
++++ b/drivers/dos/libgus.h	2026-12-18 10:59:28.197820314 -0600
+@@ -25,6 +25,10 @@
+ 	- Only one GUS card is supported (due to the fact that ULTRASND environment
+ 	  variable is used)
+ 	- No Interwawe support (if IW works the old way, it's ok).
++
++	libgus on Skink Max, for its games and players: MikMod's
++	drivers/dos/libgus.h, from libmikmod 3.3.13, for dosgus.c on /dev/gus.
++	Its __LITTLE_ENDIAN is gone: musl's endian.h defines it, as a value.
+ */
+ 
+ #ifndef __LIBGUS_H__
+@@ -32,8 +36,6 @@
+ 
+ #include <stddef.h>
+ 
+-#define __LITTLE_ENDIAN
+-
+ typedef struct _gus_info_t gus_info_t;
+ typedef struct _gus_instrument_t gus_instrument_t;
+ typedef struct _gus_wave_t gus_wave_t;

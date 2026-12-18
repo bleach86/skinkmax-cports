@@ -6125,18 +6125,42 @@ index 6606f7e..815247a 100644
  
  // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
  SDL_Mutex *audioMutex;
-@@ -110,9 +164,32 @@ static  int                     sqHackLen;
+@@ -110,9 +164,60 @@ static  int                     sqHackLen;
  static  int                     sqHackSeqLen;
  static  longword                sqHackTime;
  
 -opl3_chip oplChip;
 +// Skink Max: a register of the OPL3's, its first bank, the AdLib's: the
 +// address port, then the data port, each followed by reads of the status
-+// port as the AdLib's waits (Chocolate Doom's OPL_WriteRegister). Under
-+// audioMutex, as both the game and the timer thread write.
++// port as the AdLib's waits (Chocolate Doom's OPL_WriteRegister), 6 and
++// 35 as id's ID_SD.C's alOut read it. Each access takes at least the
++// shortest ISA bus cycle, as it did on a card, so the reads wait as
++// alOut's did. Under audioMutex, as both the game and the timer thread
++// write.
++
++// The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz
++#define ISA_ACCESS_NS 240
++
++// Waits until n accesses' time after start
++static void IsaWaitFrom(const struct timespec *start, int n)
++{
++    struct timespec end = *start, now;
++
++    end.tv_nsec += n * ISA_ACCESS_NS;
++    if (end.tv_nsec >= 1000000000)
++    {
++        end.tv_nsec -= 1000000000;
++        end.tv_sec++;
++    }
++    do
++        clock_gettime(CLOCK_MONOTONIC, &now);
++    while (now.tv_sec < end.tv_sec
++        || (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
++}
 +
 +static void OPL_Write(int bank, int reg, int val)
 +{
++    struct timespec t;
 +    int i;
 +
 +    if (!oplPorts)
@@ -6144,13 +6168,17 @@ index 6606f7e..815247a 100644
 +
 +    SDL_LockMutex(audioMutex);
 +
++    clock_gettime(CLOCK_MONOTONIC, &t);
 +    oplPorts[bank * 2] = (uint8_t) reg;
 +    for (i = 0; i < 6; ++i)
 +        (void) oplPorts[0];
++    IsaWaitFrom(&t, 1 + 6);
 +
++    clock_gettime(CLOCK_MONOTONIC, &t);
 +    oplPorts[bank * 2 + 1] = (uint8_t) val;
 +    for (i = 0; i < 35; ++i)
 +        (void) oplPorts[0];
++    IsaWaitFrom(&t, 1 + 35);
 +
 +    SDL_UnlockMutex(audioMutex);
 +}
@@ -6160,7 +6188,7 @@ index 6606f7e..815247a 100644
  
  static void SDL_SoundFinished(void)
  {
-@@ -156,136 +233,101 @@ SDL_ShutPC(void)
+@@ -156,136 +261,101 @@ SDL_ShutPC(void)
          pcSound = 0;
  }
  
@@ -6366,7 +6394,7 @@ index 6606f7e..815247a 100644
  // Returns an idle general channel, or else the one playing the longest.
  static int FindDigiChannel(void)
  {
-@@ -344,11 +386,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
+@@ -344,11 +414,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
      switch (DigiMode)
      {
          case sds_SoundBlaster:
@@ -6397,7 +6425,7 @@ index 6606f7e..815247a 100644
          default:
              break;
      }
-@@ -366,19 +425,44 @@ void SD_PrepareSound(int which)
+@@ -366,19 +453,44 @@ void SD_PrepareSound(int which)
      if(origsamples + size >= PM_GetEnd())
          Quit("SD_PrepareSound(%i): Sound reaches out of page file!\n", which);
  
@@ -6453,7 +6481,7 @@ index 6606f7e..815247a 100644
  }
  
  int SD_PlayDigitized(word which,int leftpos,int rightpos)
-@@ -394,23 +478,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
+@@ -394,23 +506,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
      const int channel = SD_GetChannelForDigi(which);
      digichannel *const ch = &digichannels[channel];
  
@@ -6489,7 +6517,7 @@ index 6606f7e..815247a 100644
  
      SDL_UnlockMutex(audioMutex);
  
-@@ -730,165 +822,221 @@ SD_SetMusicMode(SMMode mode)
+@@ -730,165 +850,221 @@ SD_SetMusicMode(SMMode mode)
      return(result);
  }
  
@@ -6826,7 +6854,7 @@ index 6606f7e..815247a 100644
  }
  
  ///////////////////////////////////////////////////////////////////////////
-@@ -910,28 +1058,11 @@ SD_Startup(void)
+@@ -910,28 +1086,11 @@ SD_Startup(void)
          return;
      }
  
@@ -6859,7 +6887,7 @@ index 6606f7e..815247a 100644
  
      alTimeCount = 0;
  
-@@ -940,7 +1071,12 @@ SD_Startup(void)
+@@ -940,7 +1099,12 @@ SD_Startup(void)
  
      SDL_SetupDigi();
  
@@ -6873,7 +6901,7 @@ index 6606f7e..815247a 100644
  
      SD_Started = true;
  }
-@@ -960,10 +1096,20 @@ SD_Shutdown(void)
+@@ -960,10 +1124,20 @@ SD_Shutdown(void)
      SD_MusicOff();
      SD_StopSound();
  
@@ -6897,7 +6925,7 @@ index 6606f7e..815247a 100644
      }
  
      // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
-@@ -973,11 +1119,9 @@ SD_Shutdown(void)
+@@ -973,11 +1147,9 @@ SD_Shutdown(void)
          audioMutex = NULL;
      }
  

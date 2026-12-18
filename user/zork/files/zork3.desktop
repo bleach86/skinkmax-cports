@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zork III: The Dungeon Master
+GenericName=Text Adventure
+Comment=Infocom's Zork, part 3
+TryExec=zork3
+Exec=zork3
+Terminal=true
+Categories=Game;AdventureGame;
+Keywords=zork;infocom;interactive fiction;text adventure;

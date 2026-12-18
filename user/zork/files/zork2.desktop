@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zork II: The Wizard of Frobozz
+GenericName=Text Adventure
+Comment=Infocom's Zork, part 2
+TryExec=zork2
+Exec=zork2
+Terminal=true
+Categories=Game;AdventureGame;
+Keywords=zork;infocom;interactive fiction;text adventure;

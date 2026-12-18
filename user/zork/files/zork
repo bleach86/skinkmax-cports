@@ -1,0 +1,6 @@
+#!/bin/sh
+# zork1, zork2 or zork3: the game this is named for, in Frotz, from the
+# player's own folder, where its saves go
+d=${XDG_DATA_HOME:-$HOME/.local/share}/zork
+mkdir -p "$d" && cd "$d" || exit 1
+exec frotz "$@" "/usr/share/games/zork/$(basename "$0").z3"

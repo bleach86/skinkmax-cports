@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zork I: The Great Underground Empire
+GenericName=Text Adventure
+Comment=Infocom's Zork, part 1
+TryExec=zork1
+Exec=zork1
+Terminal=true
+Categories=Game;AdventureGame;
+Keywords=zork;infocom;interactive fiction;text adventure;

@@ -2893,15 +2893,16 @@ new file mode 100644
 index 0000000..6754361
 --- /dev/null
 +++ b/skinkmax/opl.c
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,153 @@
 +/*
 + * Raptor on Skink Max: the core's OPL3 (/dev/opl3), its four ports
 + * mapped, written as Commander Keen 4's Skink Max port writes them
 + * (skinkmax-cports user/keen4, src/id_sd_skinkmax.c), which is Chocolate
 + * Doom's OPL_WriteRegister on a real chip: the address port, then the
 + * data port, each followed by reads of the status port as the AdLib's
-+ * waits. The music's thread and the game's both write, so a register's
-+ * two writes are under a lock.
++ * waits. Each access takes at least the shortest ISA bus cycle, as it did
++ * on a card, so the reads wait as they did there. The music's thread and
++ * the game's both write, so a register's two writes are under a lock.
 + *
 + * This program is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU General Public License
@@ -2920,6 +2921,7 @@ index 0000000..6754361
 +#include <stdint.h>
 +#include <stdio.h>
 +#include <string.h>
++#include <time.h>
 +#include <unistd.h>
 +#include <sys/mman.h>
 +
@@ -2930,16 +2932,41 @@ index 0000000..6754361
 +static volatile uint8_t *opl_ports;
 +static pthread_mutex_t opl_lock = PTHREAD_MUTEX_INITIALIZER;
 +
++/* The shortest ISA bus cycle: 2 bus clocks at 8.33 MHz */
++#define ISA_ACCESS_NS 240
++
++/* Waits until n accesses' time after start */
++static void isa_wait_from(const struct timespec *start, int n)
++{
++	struct timespec end = *start, now;
++
++	end.tv_nsec += n * ISA_ACCESS_NS;
++	if (end.tv_nsec >= 1000000000)
++	{
++		end.tv_nsec -= 1000000000;
++		end.tv_sec++;
++	}
++	do
++		clock_gettime(CLOCK_MONOTONIC, &now);
++	while (now.tv_sec < end.tv_sec ||
++		(now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
++}
++
 +static void write_bank(int bank, int reg, int val)
 +{
++	struct timespec t;
 +	int i;
 +
++	clock_gettime(CLOCK_MONOTONIC, &t);
 +	opl_ports[bank * 2] = (uint8_t)reg;
 +	for (i = 0; i < 6; i++)
 +		(void)opl_ports[0];
++	isa_wait_from(&t, 1 + 6);
++	clock_gettime(CLOCK_MONOTONIC, &t);
 +	opl_ports[bank * 2 + 1] = (uint8_t)val;
 +	for (i = 0; i < 35; i++)
 +		(void)opl_ports[0];
++	isa_wait_from(&t, 1 + 35);
 +}
 +
 +void SM_OplWrite(int reg, int val)

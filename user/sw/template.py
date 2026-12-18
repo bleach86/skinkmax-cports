@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 2
+pkgrel = 3
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"

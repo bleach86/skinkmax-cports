@@ -1,6 +1,6 @@
 pkgname = "xargon"
 pkgver = "0_git20150712"
-pkgrel = 0
+pkgrel = 1
 _commit = "adda88b1de96f112ad57882459a5444f756abe69"
 archs = ["riscv64"]
 build_style = "makefile"

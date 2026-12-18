@@ -1,6 +1,6 @@
 pkgname = "vanillara"
 pkgver = "0_git20261118"
-pkgrel = 0
+pkgrel = 1
 _commit = "9103a8e5aa9189ac222b74b5e439d0ae2c4fc39a"
 archs = ["riscv64"]
 build_style = "cmake"

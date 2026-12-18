@@ -1,6 +1,6 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "makefile"
 # patches/ add skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's

@@ -1,6 +1,6 @@
 pkgname = "keen2"
 pkgver = "0.9.4_git20260328"
-pkgrel = 0
+pkgrel = 1
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"

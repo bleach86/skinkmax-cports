@@ -918,7 +918,7 @@ new file mode 100644
 index 0000000..2e22a19
 --- /dev/null
 +++ b/src/platform/skinkmax/gus/gus.c
-@@ -0,0 +1,1645 @@
+@@ -0,0 +1,1670 @@
 +/*	MikMod sound library
 +	(c) 1998, 1999 Miodrag Vallat and others - see file AUTHORS for
 +	complete list.
@@ -952,7 +952,9 @@ index 0000000..2e22a19
 +  DRAM port, the only way while it plays (Skink Max's GUS has no DMA).
 +  MikMod's allocation calls are the C library's, and its boolean
 +  gus_boolean (as Heretic needed). The detection stops voice 0's
-+  volume ramp as well as the voice.
++  volume ramp as well as the voice. Freeing an instrument stops the
++  voices playing it and drops the commands not yet carried out, which
++  could name it.
 +==============================================================================*/
 +
 +#include <errno.h>
@@ -1894,6 +1896,7 @@ index 0000000..2e22a19
 +	gus_instrument_t **cur_instr;
 +	gus_layer_t *cur_layer;
 +	gus_wave_t *cur_wave, *wave_head;
++	int voice;
 +
 +	/* Remove the instrument from the list of registered instruments */
 +	cur_instr = (gus_instrument_t **) & gus.instr;
@@ -1907,6 +1910,28 @@ index 0000000..2e22a19
 +	return -1;
 +
 +instr_loaded:
++	/* A voice still playing one of its waves, or a command not yet
++	   carried out, would use the wave after it's freed, when the voice's
++	   IRQ or the next timer tick comes: the voices are stopped now, and
++	   the commands dropped */
++	for (voice = 0; voice < 32; voice++)
++		for (cur_layer = instrument->info.layer; cur_layer;
++			 cur_layer = cur_layer->next)
++			for (cur_wave = cur_layer->wave; cur_wave;
++				 cur_wave = cur_wave->next)
++				if (gus.cur_wave[voice] == cur_wave) {
++					__gus_select_voice(voice);
++					__gus_stop_voice();
++					gus.cur_wave[voice] = NULL;
++					gus.cur_vol[voice] = 0;
++					gus.voice_kick[voice] = 0;
++				}
++	if (gus.open)
++		__gus_select_voice(gus.cur_voice);
++	gus.cmd_pool_ready = 0;
++	gus.cmd_pool_top = 0;
++	gus.cmd_voice = gus.cur_voice;
++
 +	wave_head = NULL;
 +	for (cur_layer = instrument->info.layer; cur_layer;
 +		 cur_layer = cur_layer->next)

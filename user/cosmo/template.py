@@ -1,6 +1,6 @@
 pkgname = "cosmo"
 pkgver = "0_git20260324"
-pkgrel = 0
+pkgrel = 1
 _commit = "6fff1a31cf12e33d48b51c56e1880fc20b4e6ceb"
 archs = ["riscv64"]
 build_style = "makefile"

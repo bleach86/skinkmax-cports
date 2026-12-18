@@ -498,7 +498,7 @@ new file mode 100644
 index 0000000..158a4d5
 --- /dev/null
 +++ b/skinkmax/opl.c
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,282 @@
 +/*
 + * OpenTyrian on Skink Max: the music on a real OPL3, in place of
 + * src/opl.c's emulated one. Linux's /dev/opl3 maps the chip's four
@@ -514,6 +514,12 @@ index 0000000..158a4d5
 + * the attenuation of the operators heard, 0.75 dB a step. An OPL2's
 + * waveform select enable (register 1, bit 5) is kept by masking the
 + * waveforms written, as the OPL3 mode ignores it.
++ *
++ * Each write waits as the AdLib's documentation has it, 3.3 us after the
++ * address and 23 us after the data (the times ScummVM's driver for a real
++ * chip, audio/opl2lpt.cpp, waits too), spinning on the clock: a sleep
++ * would take the timer slack's 50 us more, and the writes come from the
++ * sound callback.
 + *
 + * This program is free software; you can redistribute it and/or
 + * modify it under the terms of the GNU General Public License
@@ -536,6 +542,7 @@ index 0000000..158a4d5
 +#include <pthread.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <time.h>
 +#include <unistd.h>
 +#include <sys/mman.h>
 +
@@ -557,12 +564,30 @@ index 0000000..158a4d5
 +	{ 0x10, 0x13 }, { 0x11, 0x14 }, { 0x12, 0x15 },
 +};
 +
++static void spin_ns(long ns)
++{
++	struct timespec now, end;
++
++	clock_gettime(CLOCK_MONOTONIC, &end);
++	end.tv_nsec += ns;
++	if (end.tv_nsec >= 1000000000) {
++		end.tv_nsec -= 1000000000;
++		end.tv_sec++;
++	}
++	do
++		clock_gettime(CLOCK_MONOTONIC, &now);
++	while (now.tv_sec < end.tv_sec ||
++	       (now.tv_sec == end.tv_sec && now.tv_nsec < end.tv_nsec));
++}
++
 +static void chip_write(unsigned bank, Bit8u index, Bit8u value)
 +{
 +	if (!ports)
 +		return;
 +	ports[bank * 2] = index;
++	spin_ns(3300);
 +	ports[bank * 2 + 1] = value;
++	spin_ns(23000);
 +}
 +
 +/* Whether operator op (0 modulator, 1 carrier) of channel ch is heard:

@@ -1,6 +1,6 @@
 pkgname = "libgus"
 pkgver = "3.3.13"
-pkgrel = 2
+pkgrel = 3
 build_style = "makefile"
 make_use_env = True
 pkgdesc = "Library for Skink Max's Gravis Ultrasound"
@@ -13,9 +13,9 @@ sha256 = "9fc1799f7ea6a95c7c5882de98be85fc7d20ba0a4a6fcacae11c8c6b382bb207"
 # /dev/gus (patches/01-skinkmax.patch) and built on its own
 # (files/Makefile): the games' GUS sound and music. libgus.h is the
 # library's calls; dosgus.h the card's state and registers, for programs
-# that drive the card themselves; gusvoice.h, ours (files/drivers/dos/),
-# the voices and memory driven directly, on the library's open, reset and
-# registers
+# that drive the card themselves; ours (files/drivers/dos/), on the
+# library's open, reset and registers: gusvoice.h, the voices and memory
+# driven directly, and gusspeaker.h, the PC speaker on a voice
 # no tests
 options = ["!check"]
 
@@ -31,6 +31,7 @@ def install(self):
     self.install_file("drivers/dos/libgus.h", "usr/include")
     self.install_file("drivers/dos/dosgus.h", "usr/include")
     self.install_file("drivers/dos/gusvoice.h", "usr/include")
+    self.install_file("drivers/dos/gusspeaker.h", "usr/include")
 
 
 @split("devel")

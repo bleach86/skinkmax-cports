@@ -1,7 +1,7 @@
 # libskinkmax: Skink Max's console, input, screen and sound, as a shared
 # library
 
-OBJS = sys.o fb.o pad.o audio.o
+OBJS = sys.o fb.o pad.o audio.o timer.o
 
 all: libskinkmax.so.1
 

@@ -18,6 +18,8 @@
  *              each frame drawn into the page not shown, then shown
  *   sound    : ALSA's default PCM, 16-bit, filled by a thread of its own
  *   time     : CLOCK_MONOTONIC
+ *   timer    : a DOS game's timer interrupt, a thread ticking at its
+ *              rate
  *
  * Messages begin with the program's name. Link with -lskinkmax.
  *
@@ -185,6 +187,28 @@ void SM_AudioPause(int paused);
 /* The lock fill runs under: around the game's changes to what it reads */
 void SM_AudioLock(void);
 void SM_AudioUnlock(void);
+
+/* ----------------------------------------------------------------- timer */
+
+/* The rate the PC's timer chip counts at: a DOS game set its timer
+   interrupt's as a divisor of it */
+#define SM_PIT_RATE 1193182
+/* A divisor's period in nanoseconds (0 counts 65536, as the chip's) */
+#define SM_PIT_NS(divisor) \
+	((uint64_t)((divisor) ? (divisor) : 65536) * 1000000000u / SM_PIT_RATE)
+
+/* tick() every ns nanoseconds, on a thread of its own, as the timer
+   interrupt called it: each tick's time counted from the one before's,
+   not from when it ended, so the rate holds; fallen more than 50 ms
+   behind (stopped in a debugger, say), from now on, the ticks missed
+   dropped. One timer a program: 0, or -1 */
+int SM_TimerStart(void (*tick)(void), uint64_t ns);
+/* Every ns from the next tick on; the tick may call it */
+void SM_TimerSetPeriod(uint64_t ns);
+/* Until a tick has run, or ms milliseconds at most */
+void SM_TimerWait(int ms);
+/* The thread stopped, after the tick it may be running */
+void SM_TimerStop(void);
 
 #ifdef __cplusplus
 }

@@ -88,8 +88,15 @@ jobs:
     needs: lint
 
     steps:
+      # every commit and tree, the files' contents left out: bulk-pkg's
+      # git range runs git diff-tree on each of the branch's commits, which
+      # in a treeless clone fetches each one's trees from GitHub there and
+      # then, a fetch a commit, and one failing fails the build
       - name: Checkout
-        uses: classabbyamp/treeless-checkout-action@v1
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Disable apparmor
         run: |

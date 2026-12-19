@@ -1,0 +1,101 @@
+diff --git a/include/miniaudio/miniaudio.h b/include/miniaudio/miniaudio.h
+index 1a4ee73..a912447 100644
+--- a/include/miniaudio/miniaudio.h
++++ b/include/miniaudio/miniaudio.h
+@@ -53622,6 +53622,85 @@ static ma_result ma_linear_resampler_process_pcm_frames_s16_downsample(ma_linear
+     return MA_SUCCESS;
+ }
+ 
++/*
++Stereo s16 upsampling, the common case for music, with the same arithmetic as the general loop
++below so the output is identical. The general loop divides once per output frame for the
++interpolation weight, a = (inTimeFrac << 12) / sampleRateOut, and goes through pResampler for
++every value. Here the weight is carried along with its remainder as inTimeFrac moves, so there is
++no division in the loop, and the state stays in locals until the end.
++*/
++static ma_result ma_linear_resampler_process_pcm_frames_s16_upsample_stereo(ma_linear_resampler* pResampler, const ma_int16* pFramesIn, ma_uint64* pFrameCountIn, ma_int16* pFramesOut, ma_uint64* pFrameCountOut)
++{
++    const ma_uint32 shift    = 12;
++    const ma_uint32 one      = (ma_uint32)1 << shift;
++    const ma_uint32 rateOut  = pResampler->config.sampleRateOut;
++    const ma_uint32 advInt   = pResampler->inAdvanceInt;
++    const ma_uint32 advFrac  = pResampler->inAdvanceFrac;
++    /* Adding advFrac to inTimeFrac adds stepA, plus a carry from the remainder, to the weight. */
++    const ma_uint32 stepA    = (advFrac << shift) / rateOut;
++    const ma_uint32 stepR    = (advFrac << shift) % rateOut;
++    const ma_int16* pIn      = pFramesIn;
++    const ma_int16* pInEnd   = pFramesIn  + *pFrameCountIn  * 2;
++    /* */ ma_int16* pOut     = pFramesOut;
++    /* */ ma_int16* pOutEnd  = pFramesOut + *pFrameCountOut * 2;
++    ma_uint32 timeInt        = pResampler->inTimeInt;
++    ma_uint32 timeFrac       = pResampler->inTimeFrac;
++    ma_uint32 a              = (timeFrac << shift) / rateOut;
++    ma_uint32 r              = (timeFrac << shift) % rateOut;
++    ma_int32 l0              = pResampler->x0.s16[0];
++    ma_int32 r0              = pResampler->x0.s16[1];
++    ma_int32 l1              = pResampler->x1.s16[0];
++    ma_int32 r1              = pResampler->x1.s16[1];
++
++    while (pOut < pOutEnd) {
++        /* Load the input frames this output frame sits between. */
++        while (timeInt > 0 && pIn < pInEnd) {
++            l0 = l1;
++            r0 = r1;
++            l1 = pIn[0];
++            r1 = pIn[1];
++            pIn     += 2;
++            timeInt -= 1;
++        }
++
++        if (timeInt > 0) {
++            break;  /* Ran out of input data. */
++        }
++
++        MA_ASSERT(a <= one);
++        pOut[0] = (ma_int16)((l0 * (ma_int32)(one - a) + l1 * (ma_int32)a) >> shift);
++        pOut[1] = (ma_int16)((r0 * (ma_int32)(one - a) + r1 * (ma_int32)a) >> shift);
++        pOut += 2;
++
++        /* Advance time forward, and the weight with it. */
++        timeInt  += advInt;
++        timeFrac += advFrac;
++        a        += stepA;
++        r        += stepR;
++        if (r >= rateOut) {
++            r -= rateOut;
++            a += 1;
++        }
++        if (timeFrac >= rateOut) {
++            timeFrac -= rateOut;
++            timeInt  += 1;
++            a        -= one;    /* (rateOut << shift) / rateOut, remainder 0 */
++        }
++    }
++
++    pResampler->x0.s16[0]  = (ma_int16)l0;
++    pResampler->x0.s16[1]  = (ma_int16)r0;
++    pResampler->x1.s16[0]  = (ma_int16)l1;
++    pResampler->x1.s16[1]  = (ma_int16)r1;
++    pResampler->inTimeInt  = timeInt;
++    pResampler->inTimeFrac = timeFrac;
++
++    *pFrameCountIn  = (ma_uint64)(pIn  - pFramesIn)  / 2;
++    *pFrameCountOut = (ma_uint64)(pOut - pFramesOut) / 2;
++
++    return MA_SUCCESS;
++}
++
+ static ma_result ma_linear_resampler_process_pcm_frames_s16_upsample(ma_linear_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
+ {
+     const ma_int16* pFramesInS16;
+@@ -53635,6 +53714,10 @@ static ma_result ma_linear_resampler_process_pcm_frames_s16_upsample(ma_linear_r
+     MA_ASSERT(pFrameCountIn  != NULL);
+     MA_ASSERT(pFrameCountOut != NULL);
+ 
++    if (pResampler->config.channels == 2 && pFramesIn != NULL && pFramesOut != NULL) {
++        return ma_linear_resampler_process_pcm_frames_s16_upsample_stereo(pResampler, (const ma_int16*)pFramesIn, pFrameCountIn, (ma_int16*)pFramesOut, pFrameCountOut);
++    }
++
+     pFramesInS16       = (const ma_int16*)pFramesIn;
+     pFramesOutS16      = (      ma_int16*)pFramesOut;
+     frameCountIn       = *pFrameCountIn;

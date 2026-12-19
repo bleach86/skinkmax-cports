@@ -1,0 +1,111 @@
+diff --git a/src/ui/render_terminal.c b/src/ui/render_terminal.c
+index 3af7b29..77fc565 100644
+--- a/src/ui/render_terminal.c
++++ b/src/ui/render_terminal.c
+@@ -8,6 +8,7 @@
+ #include "utils/term.h"
+ 
+ #include <stdio.h>
++#include <stdlib.h>
+ 
+ typedef struct {
+         PixelData fg;
+@@ -283,10 +284,64 @@ static void emit_utf8_string(const char *s)
+         }
+ }
+ 
++// What the terminal shows, cell by cell, so that cells which haven't
++// changed since the last commit aren't sent again. On a text console every
++// cell sent is a glyph drawn into the framebuffer.
++typedef struct {
++        uint32_t codepoint;
++        uint8_t attrs;
++        CellKind kind;
++        CellStyle style;
++} ShownCell;
++
++static ShownCell *shown = NULL;
++static int shown_rows = 0;
++static int shown_cols = 0;
++
++static bool same_style(const CellStyle *a, const CellStyle *b)
++{
++        return pixel_equal(a->fg, b->fg) &&
++               pixel_equal(a->bg, b->bg) &&
++               a->fgAnsi == b->fgAnsi &&
++               a->bgAnsi == b->bgAnsi &&
++               a->isAnsi == b->isAnsi &&
++               a->attrs == b->attrs;
++}
++
++static bool cell_shown(const ShownCell *seen, const Cell *cell)
++{
++        return seen->kind == CELL_NORMAL &&
++               cell->kind == CELL_NORMAL &&
++               seen->codepoint == cell->codepoint &&
++               seen->attrs == cell->attrs &&
++               same_style(&seen->style, &cell->style);
++}
++
+ void terminal_backend_commit(const DrawBuffer *buf,
+                              DirtyFlags dirty,
+                              TerminalBackendState *state)
+ {
++        // After a clear, a resize or a frame drawn by an external
++        // visualizer, nothing on screen is known: send every cell.
++        bool resend = (dirty & DIRTY_ALL) == DIRTY_ALL || state->render_chroma;
++
++        if (buf->rows != shown_rows || buf->cols != shown_cols) {
++                ShownCell *cells = realloc(shown, sizeof(ShownCell) * buf->rows * buf->cols);
++                if (cells == NULL) {
++                        free(shown);
++                        shown = NULL;
++                        shown_rows = shown_cols = 0;
++                } else {
++                        shown = cells;
++                        shown_rows = buf->rows;
++                        shown_cols = buf->cols;
++                }
++                resend = true;
++        }
++
++        if (shown == NULL)
++                resend = true;
++
+         if ((dirty & DIRTY_ALL) == DIRTY_ALL)
+                 clear_screen();
+ 
+@@ -309,6 +364,12 @@ void terminal_backend_commit(const DrawBuffer *buf,
+                 while (col < buf->cols) {
+ 
+                         Cell *cell = &buf->cells[row * buf->cols + col];
++                        ShownCell *seen = shown ? &shown[row * buf->cols + col] : NULL;
++
++                        // Only plain glyphs are compared; images, links and
++                        // wide-character halves are always handled as before.
++                        if (seen && cell->kind != CELL_NORMAL)
++                                seen->kind = cell->kind;
+ 
+                         if (state->render_chroma) {
+ 
+@@ -430,6 +491,20 @@ void terminal_backend_commit(const DrawBuffer *buf,
+                                 continue;
+                         }
+ 
++                        // Unchanged since the last commit: leave it.
++                        if (!resend && cell_shown(seen, cell)) {
++                                cur_row = -1; // the cursor didn't follow
++                                col++;
++                                continue;
++                        }
++
++                        if (seen) {
++                                seen->codepoint = cell->codepoint;
++                                seen->attrs = cell->attrs;
++                                seen->kind = cell->kind;
++                                seen->style = cell->style;
++                        }
++
+                         // Move only if cursor drifted.
+                         if (cur_row != row ||
+                             cur_col != col) {

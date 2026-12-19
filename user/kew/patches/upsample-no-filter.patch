@@ -1,0 +1,40 @@
+diff --git a/include/miniaudio/miniaudio.h b/include/miniaudio/miniaudio.h
+index b8f6137..1a4ee73 100644
+--- a/include/miniaudio/miniaudio.h
++++ b/include/miniaudio/miniaudio.h
+@@ -53673,10 +53673,13 @@ static ma_result ma_linear_resampler_process_pcm_frames_s16_upsample(ma_linear_r
+             MA_ASSERT(pResampler->inTimeInt == 0);
+             ma_linear_resampler_interpolate_frame_s16(pResampler, pFramesOutS16);
+ 
+-            /* Filter. Do not apply filtering if sample rates are the same or else you'll get dangerous glitching. */
+-            if (pResampler->config.sampleRateIn != pResampler->config.sampleRateOut) {
+-                ma_lpf_process_pcm_frame_s16(&pResampler->lpf, pFramesOutS16, pFramesOutS16);
+-            }
++            /*
++            No filter when upsampling. It would run here, at the output rate, with its cutoff at the
++            input's Nyquist frequency, so all it can remove is the band between the two Nyquist
++            frequencies (22.05 to 24 kHz for 44.1 to 48 kHz), and it is most of the resampler's work.
++            Interpolation images have already folded below the cutoff by this point. Downsampling
++            filters its input, before decimating, and keeps the filter.
++            */
+ 
+             pFramesOutS16 += pResampler->config.channels;
+         }
+@@ -53837,10 +53840,13 @@ static ma_result ma_linear_resampler_process_pcm_frames_f32_upsample(ma_linear_r
+             MA_ASSERT(pResampler->inTimeInt == 0);
+             ma_linear_resampler_interpolate_frame_f32(pResampler, pFramesOutF32);
+ 
+-            /* Filter. Do not apply filtering if sample rates are the same or else you'll get dangerous glitching. */
+-            if (pResampler->config.sampleRateIn != pResampler->config.sampleRateOut) {
+-                ma_lpf_process_pcm_frame_f32(&pResampler->lpf, pFramesOutF32, pFramesOutF32);
+-            }
++            /*
++            No filter when upsampling. It would run here, at the output rate, with its cutoff at the
++            input's Nyquist frequency, so all it can remove is the band between the two Nyquist
++            frequencies (22.05 to 24 kHz for 44.1 to 48 kHz), and it is most of the resampler's work.
++            Interpolation images have already folded below the cutoff by this point. Downsampling
++            filters its input, before decimating, and keeps the filter.
++            */
+ 
+             pFramesOutF32 += pResampler->config.channels;
+         }

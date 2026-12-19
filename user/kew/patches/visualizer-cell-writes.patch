@@ -1,0 +1,106 @@
+diff --git a/src/ui/common_ui.c b/src/ui/common_ui.c
+index 50410e4..ec07a04 100644
+--- a/src/ui/common_ui.c
++++ b/src/ui/common_ui.c
+@@ -856,8 +856,13 @@ void draw_buffer_set_string_truncated(
+     int col,
+     const char *restrict str,
+     int max_width,
+-    CellStyle style)
++    CellStyle style_in)
+ {
++        // A local copy: style_in is passed by reference to the caller's copy,
++        // so without this it is reloaded for every cell, in case a cell store
++        // changed it.
++        const CellStyle style = style_in;
++
+         if ((unsigned)row >= (unsigned)buf->rows ||
+             (unsigned)col >= (unsigned)buf->cols)
+                 return;
+diff --git a/src/ui/visuals.c b/src/ui/visuals.c
+index 9b678bb..3636ec3 100644
+--- a/src/ui/visuals.c
++++ b/src/ui/visuals.c
+@@ -941,6 +941,35 @@ Vibrance peaks at the midpoint (transition from dark to bright band) and tapers
+ 
+ */
+ 
++// Writes one bar character into the cells it takes, counted the way
++// draw_buffer_set_string_truncated() places it, and returns the column after
++// it. draw_buffer_set_string() would also blank the rest of the row, for every
++// character of every row on every frame; the caller blanks it once instead,
++// after the row's last character, which leaves the same cells behind.
++static int draw_bar_char(DrawBuffer *buf, int row, int col, const char *ch, CellStyle style)
++{
++        int cells = 0;
++
++        for (const char *p = ch; *p;) {
++                int bytes;
++                uint32_t cp = utf8_next(p, &bytes);
++
++                if (bytes <= 0)
++                        break;
++
++                p += bytes;
++                cells += codepoint_display_width(cp);
++        }
++
++        // A character that takes no cell still blanks the one it was given.
++        if (cells < 1)
++                cells = 1;
++
++        draw_buffer_set_string_truncated(buf, row, col, ch, cells, style);
++
++        return col + cells;
++}
++
+ void draw_spectrum_to_buf(const Model *model, DrawBuffer *buf, int row, int col,
+                           int height, int num_bars, int visualizer_width,
+                           float *magnitudes)
+@@ -1061,6 +1090,8 @@ void draw_spectrum_to_buf(const Model *model, DrawBuffer *buf, int row, int col,
+ 
+                 // Draw each bar in this row
+                 int draw_col = col;
++                int row_end = -1;
++                CellStyle last_style = row_style;
+ 
+                 for (int i = 0; i < num_bars; i++) {
+ 
+@@ -1118,11 +1149,11 @@ void draw_spectrum_to_buf(const Model *model, DrawBuffer *buf, int row, int col,
+                                 } else if (magnitudes[i - 1] + 1 >= j) {
+                                         left_ch = get_inbetween_char(magnitudes[i - 1], magnitudes[i]);
+                                 }
+-                                draw_buffer_set_string(buf, draw_row, draw_col, left_ch, bar_style);
++                                row_end = draw_bar_char(buf, draw_row, draw_col, left_ch, bar_style);
+                                 draw_col++;
+                         } else {
+                                 // non-braille spacer
+-                                draw_buffer_set_string(buf, draw_row, draw_col, " ", bar_style);
++                                row_end = draw_bar_char(buf, draw_row, draw_col, " ", bar_style);
+                                 draw_col++;
+                         }
+ 
+@@ -1137,15 +1168,21 @@ void draw_spectrum_to_buf(const Model *model, DrawBuffer *buf, int row, int col,
+                                 bar_ch = " ";
+                         }
+ 
+-                        draw_buffer_set_string(buf, draw_row, draw_col, bar_ch, bar_style);
++                        row_end = draw_bar_char(buf, draw_row, draw_col, bar_ch, bar_style);
+                         draw_col++;
+ 
+                         // Wide bar second character
+                         if (wide_bar) {
+-                                draw_buffer_set_string(buf, draw_row, draw_col, bar_ch, bar_style);
++                                row_end = draw_bar_char(buf, draw_row, draw_col, bar_ch, bar_style);
+                                 draw_col++;
+                         }
++
++                        last_style = bar_style;
+                 }
++
++                // The rest of the row, blanked in the style of its last character.
++                if (row_end >= 0)
++                        draw_buffer_set_string(buf, draw_row, row_end, "", last_style);
+         }
+ }
+ 

@@ -1,0 +1,15 @@
+diff --git a/src/sound/playback.c b/src/sound/playback.c
+index 87a2bfb..eb29d95 100644
+--- a/src/sound/playback.c
++++ b/src/sound/playback.c
+@@ -243,6 +243,10 @@ int init_playback_device(ma_context *context, sound_system_t *sound,
+         deviceConfig.sampleRate = sound->sample_rate;
+         deviceConfig.dataCallback = data_callback;
+         deviceConfig.pUserData = pUserData;
++        // Open the card in its own sample format: miniaudio then converts
++        // and resamples in that format (integer, for s16 cards), and ALSA's
++        // plug layer doesn't convert float to integer on every period.
++        deviceConfig.alsa.noAutoFormat = MA_TRUE;
+ #ifdef _WIN32
+         deviceConfig.periodSizeInMilliseconds = 20;
+         deviceConfig.periods = 2;

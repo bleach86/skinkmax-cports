@@ -1,0 +1,209 @@
+--- a/include/miniaudio/miniaudio.h
++++ b/include/miniaudio/miniaudio.h
+@@ -87012,6 +87012,91 @@
+     }
+     return MA_TRUE;
+ }
++/*
++LPC restore: adds the prediction to residuals already in pSamples, the second half of decoding
++an LPC subframe, as libFLAC does it. Same arithmetic as ma_dr_flac__calculate_prediction_32_s32()
++and ma_dr_flac__calculate_prediction_64_s32(), done in unsigned types so it wraps the same way
++without undefined behaviour, so the samples are identical. Called with a constant order, the
++coefficients sit in registers for the whole loop instead of being reloaded for every sample,
++which they have to be when the prediction is computed in between stores to pSamples.
++*/
++static MA_INLINE void ma_dr_flac__restore_lpc_32(const ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pSamples, ma_uint32 count)
++{
++    ma_uint32 c[32];
++    ma_uint32 i;
++    ma_uint32 j;
++
++    for (j = 0; j < order; j += 1) {
++        c[j] = (ma_uint32)coefficients[j];
++    }
++
++    for (i = 0; i < count; i += 1) {
++        const ma_int32* pHistory = pSamples + i;
++        ma_uint32 prediction = 0;
++
++        for (j = 0; j < order; j += 1) {
++            prediction += c[j] * (ma_uint32)pHistory[-(ma_int32)j - 1];
++        }
++
++        pSamples[i] = (ma_int32)((ma_uint32)pSamples[i] + (ma_uint32)((ma_int32)prediction >> shift));
++    }
++}
++
++static MA_INLINE void ma_dr_flac__restore_lpc_64(const ma_uint32 order, ma_int32 shift, const ma_int32* coefficients, ma_int32* pSamples, ma_uint32 count)
++{
++    ma_int64 c[32];
++    ma_uint32 i;
++    ma_uint32 j;
++
++    for (j = 0; j < order; j += 1) {
++        c[j] = coefficients[j];
++    }
++
++    for (i = 0; i < count; i += 1) {
++        const ma_int32* pHistory = pSamples + i;
++        ma_uint64 prediction = 0;
++
++        for (j = 0; j < order; j += 1) {
++            prediction += (ma_uint64)(c[j] * pHistory[-(ma_int32)j - 1]);
++        }
++
++        pSamples[i] = (ma_int32)((ma_uint32)pSamples[i] + (ma_uint32)(ma_int32)((ma_int64)prediction >> shift));
++    }
++}
++
++#define MA_DR_FLAC_RESTORE_LPC_CASES(bits) \
++    case  1: ma_dr_flac__restore_lpc_##bits( 1, shift, coefficients, pSamples, count); break; \
++    case  2: ma_dr_flac__restore_lpc_##bits( 2, shift, coefficients, pSamples, count); break; \
++    case  3: ma_dr_flac__restore_lpc_##bits( 3, shift, coefficients, pSamples, count); break; \
++    case  4: ma_dr_flac__restore_lpc_##bits( 4, shift, coefficients, pSamples, count); break; \
++    case  5: ma_dr_flac__restore_lpc_##bits( 5, shift, coefficients, pSamples, count); break; \
++    case  6: ma_dr_flac__restore_lpc_##bits( 6, shift, coefficients, pSamples, count); break; \
++    case  7: ma_dr_flac__restore_lpc_##bits( 7, shift, coefficients, pSamples, count); break; \
++    case  8: ma_dr_flac__restore_lpc_##bits( 8, shift, coefficients, pSamples, count); break; \
++    case  9: ma_dr_flac__restore_lpc_##bits( 9, shift, coefficients, pSamples, count); break; \
++    case 10: ma_dr_flac__restore_lpc_##bits(10, shift, coefficients, pSamples, count); break; \
++    case 11: ma_dr_flac__restore_lpc_##bits(11, shift, coefficients, pSamples, count); break; \
++    case 12: ma_dr_flac__restore_lpc_##bits(12, shift, coefficients, pSamples, count); break; \
++    default: ma_dr_flac__restore_lpc_##bits(order, shift, coefficients, pSamples, count); break;
++
++/* Orders 1 to 12 cover every subset stream; higher orders take the general loop. */
++static void ma_dr_flac__restore_lpc(ma_uint32 bitsPerSample, ma_uint32 order, ma_uint32 precision, ma_int32 shift, const ma_int32* coefficients, ma_int32* pSamples, ma_uint32 count)
++{
++    MA_DR_FLAC_ASSERT(order > 0 && order <= 32);
++
++    if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, order, precision)) {
++        switch (order) {
++            MA_DR_FLAC_RESTORE_LPC_CASES(64)
++        }
++    } else {
++        switch (order) {
++            MA_DR_FLAC_RESTORE_LPC_CASES(32)
++        }
++    }
++}
++
++#undef MA_DR_FLAC_RESTORE_LPC_CASES
++
+ static ma_bool32 ma_dr_flac__decode_samples_with_residual__rice__scalar(ma_dr_flac_bs* bs, ma_uint32 bitsPerSample, ma_uint32 count, ma_uint8 riceParam, ma_uint32 lpcOrder, ma_int32 lpcShift, ma_uint32 lpcPrecision, const ma_int32* coefficients, ma_int32* pSamplesOut)
+ {
+     ma_uint32 t[2] = {0x00000000, 0xFFFFFFFF};
+@@ -87024,84 +87109,50 @@
+     ma_uint32 riceParamPart2 = 0;
+     ma_uint32 riceParamPart3 = 0;
+     ma_uint32 riceParamMask;
+-    const ma_int32* pSamplesOutEnd;
++    ma_int32* pResiduals = pSamplesOut;
++    const ma_int32* pResidualsEnd;
+     ma_uint32 i;
+     MA_DR_FLAC_ASSERT(bs != NULL);
+     MA_DR_FLAC_ASSERT(pSamplesOut != NULL);
+     if (lpcOrder == 0) {
+         return ma_dr_flac__decode_samples_with_residual__rice__scalar_zeroorder(bs, bitsPerSample, count, riceParam, lpcOrder, lpcShift, coefficients, pSamplesOut);
+     }
+-    riceParamMask  = (ma_uint32)~((~0UL) << riceParam);
+-    pSamplesOutEnd = pSamplesOut + (count & ~3);
+-    if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-        while (pSamplesOut < pSamplesOutEnd) {
+-            if (!ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart0, &riceParamPart0) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart1, &riceParamPart1) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart2, &riceParamPart2) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart3, &riceParamPart3)) {
+-                return MA_FALSE;
+-            }
+-            riceParamPart0 &= riceParamMask;
+-            riceParamPart1 &= riceParamMask;
+-            riceParamPart2 &= riceParamMask;
+-            riceParamPart3 &= riceParamMask;
+-            riceParamPart0 |= (zeroCountPart0 << riceParam);
+-            riceParamPart1 |= (zeroCountPart1 << riceParam);
+-            riceParamPart2 |= (zeroCountPart2 << riceParam);
+-            riceParamPart3 |= (zeroCountPart3 << riceParam);
+-            riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+-            riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+-            riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+-            riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
+-            pSamplesOut += 4;
+-        }
+-    } else {
+-        while (pSamplesOut < pSamplesOutEnd) {
+-            if (!ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart0, &riceParamPart0) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart1, &riceParamPart1) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart2, &riceParamPart2) ||
+-                !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart3, &riceParamPart3)) {
+-                return MA_FALSE;
+-            }
+-            riceParamPart0 &= riceParamMask;
+-            riceParamPart1 &= riceParamMask;
+-            riceParamPart2 &= riceParamMask;
+-            riceParamPart3 &= riceParamMask;
+-            riceParamPart0 |= (zeroCountPart0 << riceParam);
+-            riceParamPart1 |= (zeroCountPart1 << riceParam);
+-            riceParamPart2 |= (zeroCountPart2 << riceParam);
+-            riceParamPart3 |= (zeroCountPart3 << riceParam);
+-            riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+-            riceParamPart1  = (riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01];
+-            riceParamPart2  = (riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01];
+-            riceParamPart3  = (riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01];
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-            pSamplesOut[1] = riceParamPart1 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 1);
+-            pSamplesOut[2] = riceParamPart2 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 2);
+-            pSamplesOut[3] = riceParamPart3 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 3);
+-            pSamplesOut += 4;
++    riceParamMask = (ma_uint32)~((~0UL) << riceParam);
++
++    /* The residuals first... */
++    pResidualsEnd = pSamplesOut + (count & ~3);
++    while (pResiduals < pResidualsEnd) {
++        if (!ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart0, &riceParamPart0) ||
++            !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart1, &riceParamPart1) ||
++            !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart2, &riceParamPart2) ||
++            !ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart3, &riceParamPart3)) {
++            return MA_FALSE;
+         }
++        riceParamPart0 &= riceParamMask;
++        riceParamPart1 &= riceParamMask;
++        riceParamPart2 &= riceParamMask;
++        riceParamPart3 &= riceParamMask;
++        riceParamPart0 |= (zeroCountPart0 << riceParam);
++        riceParamPart1 |= (zeroCountPart1 << riceParam);
++        riceParamPart2 |= (zeroCountPart2 << riceParam);
++        riceParamPart3 |= (zeroCountPart3 << riceParam);
++        pResiduals[0] = (ma_int32)((riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01]);
++        pResiduals[1] = (ma_int32)((riceParamPart1 >> 1) ^ t[riceParamPart1 & 0x01]);
++        pResiduals[2] = (ma_int32)((riceParamPart2 >> 1) ^ t[riceParamPart2 & 0x01]);
++        pResiduals[3] = (ma_int32)((riceParamPart3 >> 1) ^ t[riceParamPart3 & 0x01]);
++        pResiduals += 4;
+     }
+-    i = (count & ~3);
+-    while (i < count) {
++    for (i = (count & ~3); i < count; i += 1) {
+         if (!ma_dr_flac__read_rice_parts_x1(bs, riceParam, &zeroCountPart0, &riceParamPart0)) {
+             return MA_FALSE;
+         }
+         riceParamPart0 &= riceParamMask;
+         riceParamPart0 |= (zeroCountPart0 << riceParam);
+-        riceParamPart0  = (riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01];
+-        if (ma_dr_flac__use_64_bit_prediction(bitsPerSample, lpcOrder, lpcPrecision)) {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_64_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-        } else {
+-            pSamplesOut[0] = riceParamPart0 + ma_dr_flac__calculate_prediction_32_s32(lpcOrder, lpcShift, coefficients, pSamplesOut + 0);
+-        }
+-        i += 1;
+-        pSamplesOut += 1;
++        pSamplesOut[i] = (ma_int32)((riceParamPart0 >> 1) ^ t[riceParamPart0 & 0x01]);
+     }
++
++    /* ...then the prediction on top of them. */
++    ma_dr_flac__restore_lpc(bitsPerSample, lpcOrder, lpcPrecision, lpcShift, coefficients, pSamplesOut, count);
+     return MA_TRUE;
+ }
+ #if defined(MA_DR_FLAC_SUPPORT_SSE2)

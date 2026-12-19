@@ -20,6 +20,7 @@
 
 #include "chip.h"
 
+#include "common/common.h"
 #include "utils/k_log.h"
 
 #include <chipplay.h>
@@ -36,7 +37,10 @@
 /* Songs whose lengths are kept, from their tags to their decoders */
 #define LENGTHS 8
 
-enum { NEW, PLAYING, DONE };
+/* FAILED: the chip wouldn't play it; it ends as a song of FAILED_MS of
+   silence, as kew ends any song */
+enum { NEW, PLAYING, FAILED, DONE };
+#define FAILED_MS 500
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 /* The decoder each chip is playing for, by kind */
@@ -161,16 +165,16 @@ static ma_result chip_read(ma_data_source *source, void *out, ma_uint64 count,
                         exit_set = true;
                 }
                 chip_volume(c->kind, volume);
-                if (chip_start(c->kind, c->path, &song, err, sizeof(err)) < 0) {
-                        k_log("chip: %s: %s", c->path, err);
-                        c->state = DONE;
-                        pthread_mutex_unlock(&lock);
-                        return MA_ERROR;
-                }
-                on_chip[c->kind] = c;
-                c->state = PLAYING;
                 c->start_ns = now_ns();
                 c->pause_ns = 0;
+                if (chip_start(c->kind, c->path, &song, err, sizeof(err)) < 0) {
+                        k_log("chip: %s: %s", c->path, err);
+                        set_error_message(err);
+                        c->state = FAILED;
+                } else {
+                        on_chip[c->kind] = c;
+                        c->state = PLAYING;
+                }
         }
         pthread_mutex_unlock(&lock);
 
@@ -188,6 +192,11 @@ static ma_result chip_read(ma_data_source *source, void *out, ma_uint64 count,
                                 c->state = DONE;
                         } else {
                                 due = (ma_uint64)(played_ms + LEAD_MS) * RATE / 1000;
+                                done = false;
+                        }
+                } else if (c->state == FAILED) {
+                        if (c->cursor < (ma_uint64)FAILED_MS * RATE / 1000) {
+                                due = (ma_uint64)FAILED_MS * RATE / 1000;
                                 done = false;
                         }
                 }
@@ -269,12 +278,19 @@ ma_result chip_decoder_init(const char *path,
         ma_chip *c = (ma_chip *)decoder;
         ma_data_source_config ds = ma_data_source_config_init();
         ma_result result;
+        char err[256];
 
         (void)config;
         memset(c, 0, sizeof(*c));
         c->kind = chip_kind(path);
         if (!c->kind)
                 return MA_INVALID_FILE;
+        /* Another program playing on the chip: kew skips the song, as one
+           it can't open */
+        if (!chip_free(c->kind, err, sizeof(err))) {
+                k_log("chip: %s: %s", path, err);
+                return MA_BUSY;
+        }
         ds.vtable = &chip_vtable;
         result = ma_data_source_init(&ds, &c->base);
         if (result != MA_SUCCESS)

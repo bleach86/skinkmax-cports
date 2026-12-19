@@ -1,15 +1,26 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 16
+pkgrel = 17
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
-depends = ["linux-skinkmax", "opensbi-skinkmax", "ppp"]
+depends = [
+    "font-terminus-skinkmax",
+    "linux-skinkmax",
+    "opensbi-skinkmax",
+    "ppp",
+]
 # Skink Max's name in base-files' os-release and login banner,
-# dinit-chimera's sysctl files, openssh's ssh-keygen service and shadow's
-# useradd defaults (below); versioned, so subpackages follow
-# (base-skinkmax-dinit replaces openssh-dinit)
-replaces = ["base-files>=0", "dinit-chimera>=0", "openssh>=0", "shadow>=0"]
+# dinit-chimera's sysctl files, openssh's ssh-keygen service, shadow's
+# useradd defaults and console-setup's settings (below); versioned, so
+# subpackages follow (base-skinkmax-dinit replaces openssh-dinit)
+replaces = [
+    "base-files>=0",
+    "console-setup>=0",
+    "dinit-chimera>=0",
+    "openssh>=0",
+    "shadow>=0",
+]
 replaces_priority = 100
 # OpenSBI or the picture changing makes SKINKMAX.BIN again
 triggers = ["/usr/lib/opensbi/skinkmax", "/usr/lib/skinkmax"]
@@ -25,7 +36,8 @@ skip_dependencies = ["usr/lib/dinit.d/*"]
 # base-skinkmax-dinit (an install-if) out
 skip_providers = ["usr/lib/dinit.d/ssh-keygen"]
 # pppd reads its peers only from /etc/ppp/peers, useradd its defaults
-# only from /etc/default/useradd
+# only from /etc/default/useradd, setupcon its font only from
+# /etc/default/console-setup
 options = ["etcfiles"]
 
 
@@ -80,6 +92,8 @@ def install(self):
         self.files_path / "bash/skinkmax.sh", "usr/share/bash/bashrc.d"
     )
     self.install_file(self.files_path / "default/useradd", "etc/default")
+    # the console's font, which setupcon loads at boot
+    self.install_file(self.files_path / "default/console-setup", "etc/default")
 
     # the network: PPP to the MiSTer
     self.install_file("pppfresh", "usr/lib/skinkmax", mode=0o755)

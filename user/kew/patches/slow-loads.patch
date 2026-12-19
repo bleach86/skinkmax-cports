@@ -1,0 +1,28 @@
+diff --git a/src/ops/playback_ops.c b/src/ops/playback_ops.c
+index 7a41060..628e4bc 100644
+--- a/src/ops/playback_ops.c
++++ b/src/ops/playback_ops.c
+@@ -170,7 +170,8 @@ int play_song(Node *node)
+ 
+         load_song(node, true, false);
+ 
+-        int max_num_tries = 50;
++        /* Slow computers load slowly: up to 30 seconds */
++        int max_num_tries = 300;
+         int numtries = 0;
+ 
+         while (!ps->loadedNextSong && numtries < max_num_tries) {
+diff --git a/src/ops/track_manager.c b/src/ops/track_manager.c
+index 7f9a48f..c447028 100644
+--- a/src/ops/track_manager.c
++++ b/src/ops/track_manager.c
+@@ -142,7 +142,8 @@ void finish_loading(void)
+ {
+         PlaybackState *ps = get_playback_state();
+ 
+-        int max_num_tries = 20;
++        /* Slow computers load slowly: up to 30 seconds */
++        int max_num_tries = 300;
+         int numtries = 0;
+ 
+         while (!ps->loadedNextSong && numtries < max_num_tries) {

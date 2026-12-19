@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Terminal=true
+Name=skinkplay
+GenericName=Music Player
+Comment=Play modules on the GUS and AdLib music on the OPL3
+Exec=skinkplay
+Categories=AudioVideo;Audio;Player;

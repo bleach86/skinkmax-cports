@@ -280,6 +280,23 @@ static int kind_of_ext(const char *path, const char *ext)
 	return oplplay_has_extension(dot) ? KIND_OPL : 0;
 }
 
+int library_kind_name(const char *name, int adlib)
+{
+	const char *dot = strrchr(name, '.');
+	char ext[16];
+
+	if (!dot || dot == name || strlen(dot) >= sizeof(ext))
+		return 0;
+	if (adlib) {
+		/* An AdLib folder's .s3m and .imf are AdLib music */
+		if (!strcasecmp(dot + 1, "s3m") || !strcasecmp(dot + 1, "imf"))
+			return KIND_OPL;
+		snprintf(ext, sizeof(ext), "%s", dot);
+		return oplplay_has_extension(ext) ? KIND_OPL : 0;
+	}
+	return is_mod_ext(dot + 1) ? KIND_GUS : 0;
+}
+
 int library_kind(const char *path)
 {
 	const char *base = strrchr(path, '/'), *dot;
@@ -362,6 +379,8 @@ static void add_track(struct folder *f, char *path, int kind,
 	f->tracks[f->n++] = t;
 }
 
+static char *folder_name(const char *dir, const char *rel);
+
 static void walk(struct library *lib, const char *dir, const char *rel,
                  int depth)
 {
@@ -403,24 +422,15 @@ static void walk(struct library *lib, const char *dir, const char *rel,
 
 	if (f.n) {
 		struct folder *more;
-		char *name;
 
 		qsort(f.tracks, (size_t)f.n, sizeof(*f.tracks), track_order);
-		if (*rel)
-			name = strdup(rel);
-		else {
-			const char *b = strrchr(dir, '/');
-
-			name = strdup(b && b[1] ? b + 1 : dir);
-		}
-		if (name)
-			percent_decode(name);
-		f.name = name ? text_clean(name, strlen(name)) : NULL;
-		free(name);
+		f.name = folder_name(dir, rel);
 		more = realloc(lib->folders, (size_t)(lib->n + 1) * sizeof(*more));
 		if (more && f.name) {
 			lib->folders = more;
 			lib->folders[lib->n++] = f;
+			if (!*rel)
+				lib->top = 1;
 		}
 	}
 
@@ -437,31 +447,132 @@ static void walk(struct library *lib, const char *dir, const char *rel,
 	free(subs);
 }
 
-void library_scan(struct library *lib, const char *root)
+/* The folders in order, the top's own tracks first; each track's folder,
+   and the list of them all, again */
+static void library_index(struct library *lib)
 {
-	int i, j, k, first;
+	struct track **all;
+	int i, j, k;
 
-	memset(lib, 0, sizeof(*lib));
-	lib->root = strdup(root);
-	walk(lib, root, "", 0);
-	/* The top's own tracks first, then the folders in order */
-	first = lib->n && !strchr(lib->folders[0].name, '/') &&
-	        lib->folders[0].tracks[0]->path[strlen(root)] == '/' &&
-	        !strchr(lib->folders[0].tracks[0]->path + strlen(root) + 1, '/');
-	if (lib->n > first)
-		qsort(lib->folders + first, (size_t)(lib->n - first),
+	if (lib->n > lib->top)
+		qsort(lib->folders + lib->top, (size_t)(lib->n - lib->top),
 		      sizeof(*lib->folders), folder_order);
-
-	for (i = 0; i < lib->n; i++)
-		lib->nall += lib->folders[i].n;
-	lib->all = calloc((size_t)lib->nall + 1, sizeof(*lib->all));
-	if (!lib->all) {
-		lib->nall = 0;
+	for (i = k = 0; i < lib->n; i++)
+		k += lib->folders[i].n;
+	all = realloc(lib->all, ((size_t)k + 1) * sizeof(*all));
+	if (!all)
 		return;
-	}
+	lib->all = all;
+	lib->nall = k;
 	for (i = k = 0; i < lib->n; i++)
 		for (j = 0; j < lib->folders[i].n; j++) {
 			lib->folders[i].tracks[j]->folder = i;
 			lib->all[k++] = lib->folders[i].tracks[j];
 		}
+}
+
+void library_scan(struct library *lib, const char *root)
+{
+	memset(lib, 0, sizeof(*lib));
+	lib->root = strdup(root);
+	walk(lib, root, "", 0);
+	library_index(lib);
+}
+
+/* A folder's name to show: its path under the top, or the top's name */
+static char *folder_name(const char *dir, const char *rel)
+{
+	char *name, *clean;
+
+	if (*rel)
+		name = strdup(rel);
+	else {
+		const char *b = strrchr(dir, '/');
+
+		name = strdup(b && b[1] ? b + 1 : dir);
+	}
+	if (!name)
+		return NULL;
+	percent_decode(name);
+	clean = text_clean(name, strlen(name));
+	free(name);
+	return clean;
+}
+
+struct track *library_track(const char *path)
+{
+	struct folder f = {0};
+	char *copy;
+	int kind = library_kind(path);
+	struct track *t;
+
+	if (!kind || !(copy = strdup(path)))
+		return NULL;
+	add_track(&f, copy, kind, strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
+	t = f.n ? f.tracks[0] : NULL;
+	free(f.tracks);
+	return t;
+}
+
+struct track *library_add(struct library *lib, const char *path)
+{
+	size_t rl = strlen(lib->root);
+	const char *rel = path + rl + 1, *slash;
+	char *dir, *name, *copy;
+	struct folder *f = NULL;
+	int i, kind, top;
+
+	if (strncmp(path, lib->root, rl) || path[rl] != '/' ||
+	    !(kind = library_kind(path)))
+		return NULL;
+	for (i = 0; i < lib->nall; i++)
+		if (!strcmp(lib->all[i]->path, path))
+			return lib->all[i];
+
+	slash = strrchr(rel, '/');
+	top = !slash;
+	dir = slash ? strndup(rel, (size_t)(slash - rel)) : strdup("");
+	name = dir ? folder_name(lib->root, dir) : NULL;
+	free(dir);
+	if (!name)
+		return NULL;
+
+	if (top && lib->top)
+		f = &lib->folders[0];
+	for (i = lib->top; !f && !top && i < lib->n; i++)
+		if (!strcmp(lib->folders[i].name, name))
+			f = &lib->folders[i];
+	if (f)
+		free(name);
+	else {
+		struct folder *more =
+			realloc(lib->folders, (size_t)(lib->n + 1) * sizeof(*more));
+
+		if (!more) {
+			free(name);
+			return NULL;
+		}
+		lib->folders = more;
+		if (top) {
+			/* The top's own, first */
+			memmove(lib->folders + 1, lib->folders,
+			        (size_t)lib->n * sizeof(*lib->folders));
+			f = &lib->folders[0];
+			lib->top = 1;
+		} else
+			f = &lib->folders[lib->n];
+		memset(f, 0, sizeof(*f));
+		f->name = name;
+		lib->n++;
+	}
+
+	if (!(copy = strdup(path)))
+		return NULL;
+	add_track(f, copy, kind, strrchr(path, '/') + 1);
+	qsort(f->tracks, (size_t)f->n, sizeof(*f->tracks), track_order);
+	library_index(lib);
+	for (i = 0; i < lib->nall; i++)
+		if (lib->all[i]->path == copy)
+			return lib->all[i];
+	return NULL;
 }

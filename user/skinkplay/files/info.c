@@ -158,8 +158,14 @@ static void *run(void *arg)
 
 void info_start(void)
 {
+	pthread_attr_t attr;
 	pthread_t thread;
 
-	if (pthread_create(&thread, NULL, run, NULL) == 0)
+	/* libopenmpt and AdPlug's loaders want more stack than musl's
+	   threads get */
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, THREAD_STACK);
+	if (pthread_create(&thread, &attr, run, NULL) == 0)
 		pthread_detach(thread);
+	pthread_attr_destroy(&attr);
 }

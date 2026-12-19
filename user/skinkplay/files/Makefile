@@ -1,12 +1,12 @@
 # skinkplay: Skink Max's music player
 
-PKGS = adplug libmikmod libopenmpt ncursesw zlib
+PKGS = adplug libcurl libmikmod libopenmpt ncursesw zlib
 PKG_CONFIG ?= pkg-config
 
 CPPFLAGS += $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LIBS = $(shell $(PKG_CONFIG) --libs $(PKGS)) -lopl3 -lskinkmax -lpthread
 
-OBJS = main.o library.o gus.o opl.o info.o
+OBJS = main.o library.o gus.o opl.o info.o modland.o
 
 all: skinkplay
 

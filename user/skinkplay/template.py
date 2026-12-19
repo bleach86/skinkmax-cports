@@ -6,6 +6,7 @@ make_use_env = True
 hostmakedepends = ["pkgconf"]
 makedepends = [
     "adplug-devel",
+    "curl-devel",
     "libbinio-devel",
     "libgus-devel",
     "libmikmod-devel",
@@ -24,7 +25,9 @@ url = "https://github.com/bleach86/skinkmax-cports"
 # folders on the left and their tracks on the right, the keys always on
 # the screen. Modules play on the GUS (libmikmod's GUS driver), AdLib
 # music and OPL2 and OPL3 VGM recordings on the OPL3 (AdPlug), the chips
-# playing them themselves; libopenmpt finds the modules' lengths
+# playing them themselves; libopenmpt finds the modules' lengths. Its
+# modland half searches modland.com's list of files, the ones the chips
+# play, and downloads those picked into ~/Music/modland
 # no tests
 options = ["!check"]
 
@@ -38,6 +41,7 @@ def post_extract(self):
         "gus.c",
         "opl.cpp",
         "info.c",
+        "modland.c",
     ]:
         self.cp(self.files_path / f, f)
 

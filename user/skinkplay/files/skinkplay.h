@@ -25,6 +25,9 @@
 extern "C" {
 #endif
 
+/* The stack the program's own threads get */
+#define THREAD_STACK (1024 * 1024)
+
 /* Which chip a track plays on */
 enum { KIND_GUS = 1, KIND_OPL = 2 };
 
@@ -56,6 +59,7 @@ struct library {
 	int n;
 	struct track **all; /* every track, for searching */
 	int nall;
+	int top; /* whether the first folder is the top's own tracks */
 };
 
 /* What a chip is playing, as its player knows it */
@@ -73,6 +77,13 @@ void library_scan(struct library *lib, const char *root);
 /* The kind of player for path, from its name and, where two players take
    the same name, its first bytes; 0 if neither plays it */
 int library_kind(const char *path);
+/* The kind from name alone, a file in an AdLib folder (adlib) or not */
+int library_kind_name(const char *name, int adlib);
+/* path, a file under the library's top, in it: its track, already there
+   or added (its folder too, if new), or NULL if it isn't playable */
+struct track *library_add(struct library *lib, const char *path);
+/* A track for path, outside the library; NULL if it isn't playable */
+struct track *library_track(const char *path);
 
 /* ---------------------------------------------------------------- text */
 
@@ -124,6 +135,43 @@ void info_want(struct track *now, struct track **list, int n);
 /* Module info (libopenmpt): 0, or -1 */
 int mod_info(const char *path, int *length_ms, char **title,
              char **author);
+
+/* ------------------------------------------------------------ modland */
+
+/* A file in modland's list */
+struct ml_entry {
+	char *path;      /* under modland's modules: "Protracker/4-Mat/x.mod" */
+	char *lower;     /* the same, lower case, for searching */
+	unsigned size;   /* in bytes */
+	int kind;        /* 0: a file the music needs (insts.dat ...) */
+	int format;      /* its folder in modland_formats */
+	int failed;      /* it wouldn't download, or play */
+	struct track *local; /* downloaded: the track, once known */
+};
+
+enum { ML_IDLE, ML_LOADING, ML_READY, ML_FAILED };
+
+/* Modland's list: fetched, or read from the cache, by a thread of its
+   own. ML_LOADING meanwhile, with *done of *total bytes (total 0: read
+   from the cache); ML_FAILED with the reason in err */
+void modland_open(void);
+int modland_state(long *done, long *total, char *err, size_t n);
+/* Once ML_READY: every file, and the formats' folders */
+struct ml_entry *modland_entries(int *n);
+const char *const *modland_formats(int *n);
+/* A format's name to show */
+const char *modland_format_name(int format);
+
+/* Where e is, or goes, under ~/Music/modland. Freed by the caller */
+char *modland_local(const struct ml_entry *e);
+/* e downloaded, with the files its folder has that the music needs,
+   the one downloading before it given up */
+void modland_fetch(struct ml_entry *e);
+/* The entry downloading, with how far it's got, or NULL */
+struct ml_entry *modland_fetching(long *done, long *total);
+/* A download finished: 1 done, -1 failed (err; *network if it was the
+   network, not the file), 0 none since the last call */
+int modland_done(struct ml_entry **e, int *network, char *err, size_t n);
 
 #ifdef __cplusplus
 }

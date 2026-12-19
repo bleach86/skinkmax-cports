@@ -1,0 +1,4 @@
+{
+	global: chip_*;
+	local: *;
+};

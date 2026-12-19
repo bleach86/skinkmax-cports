@@ -1,0 +1,331 @@
+diff --git a/Makefile b/Makefile
+index 54516d1..e040696 100644
+--- a/Makefile
++++ b/Makefile
+@@ -186,6 +186,8 @@ CXXFLAGS = $(COMMONFLAGS) -std=gnu++20 -D_ISOC11_SOURCE
+ 
+ # Libraries
+ LIBS = -lm -lopusfile -lglib-2.0 -lpthread $(PKG_LDFLAGS)
++# Skink Max: music its GUS and OPL3 play (src/sound/chip.c)
++LIBS += -lchipplay
+ LIBS += -lstdc++
+ 
+ LDFLAGS += -logg -lz
+@@ -272,6 +274,7 @@ SRCS = src/common/appstate.c src/ui/common_ui.c src/common/common.c \
+        src/utils/choose_album_art.c \
+        src/sound/sound_facade.c src/sound/sound.c src/sound/m4a.c src/sound/audiobuffer.c \
+        src/sound/decoders.c src/sound/audio_file_info.c src/sound/playback.c src/sound/volume.c \
++       src/sound/chip.c \
+        src/sys/sys_integration.c src/sys/notifications.c src/sys/mpris.c src/sys/discord_rpc.c \
+        src/ops/playback_ops.c src/ops/playback_clock.c src/ops/search_ops.c src/ops/search_match.c src/ops/playback_system.c \
+        src/ops/playlist_ops.c src/ops/library_ops.c src/ops/track_manager.c src/ops/playback_state.c \
+diff --git a/src/data/directorytree.c b/src/data/directorytree.c
+index cdfd6aa..537c8dd 100644
+--- a/src/data/directorytree.c
++++ b/src/data/directorytree.c
+@@ -18,6 +18,7 @@
+ #include "ops/search_match.h"
+ 
+ #include "utils/file.h"
++#include "sound/chip.h"
+ #include "utils/k_log.h"
+ #include "utils/utils.h"
+ 
+@@ -796,6 +797,8 @@ static int read_directory(const char *path, FileSystemEntry *parent)
+                         extract_extension(entry->d_name, sizeof(exto) - 1, exto);
+ 
+                         int is_audio = match_regex(&regex, exto);
++                        if (is_audio != 0 && !is_dir && chip_is_music(child_path))
++                                is_audio = 0;
+ 
+                         if (is_audio == 0 || is_dir) {
+ 
+diff --git a/src/data/playlist.c b/src/data/playlist.c
+index c5f2a16..21948f6 100644
+--- a/src/data/playlist.c
++++ b/src/data/playlist.c
+@@ -17,6 +17,7 @@
+ #include "common/common.h"
+ 
+ #include "directorytree.h"
++#include "sound/chip.h"
+ 
+ #include "ops/library_ops.h"
+ #include "ops/search_ops.h"
+@@ -637,7 +638,8 @@ void build_playlist_recursive(const char *directory_path,
+                                           sizeof(exto) - 1,
+                                           exto);
+ 
+-                        if (match_regex(&regex, exto) == 0) {
++                        if (match_regex(&regex, exto) == 0 ||
++                            chip_is_music(file_path)) {
+ 
+                                 snprintf(file_path,
+                                          sizeof(file_path),
+@@ -775,7 +777,8 @@ void build_playlist_recursive(const char *directory_path,
+                 } else {
+                         extract_extension(entry->d_name, sizeof(exto) - 1, exto);
+ 
+-                        if (match_regex(&regex, exto) == 0) {
++                        if (match_regex(&regex, exto) == 0 ||
++                            chip_is_music(file_path)) {
+ 
+                                 snprintf(file_path, sizeof(file_path), "%s/%s",
+                                          directory_path, entry->d_name);
+@@ -1495,6 +1498,9 @@ int is_music_file(const char *filename)
+ 
+         size_t numExtensions = sizeof(extensions) / sizeof(extensions[0]);
+ 
++        if (chip_is_music_name(filename))
++                return 1;
++
+         for (size_t i = 0; i < numExtensions; i++) {
+                 if (strstr(filename, extensions[i]) != NULL) {
+                         return 1;
+diff --git a/src/loader/song_loader.c b/src/loader/song_loader.c
+index 74aba96..233d91c 100644
+--- a/src/loader/song_loader.c
++++ b/src/loader/song_loader.c
+@@ -11,6 +11,7 @@
+ 
+ #include "common/appstate.h"
+ #include "common/model.h"
++#include "sound/chip.h"
+ 
+ #include "loader/songdatatype.h"
+ #include "lyrics.h"
+@@ -457,8 +458,15 @@ void load_meta_data(SongData *songdata)
+ 
+         generate_temp_file_path(songdata->cover_art_path, KEW_PATH_MAX, "cover", ".jpg");
+ 
+-        int res = extractTags(songdata->file_path, songdata->metadata,
+-                              &(songdata->duration), songdata->cover_art_path, &(songdata->lyrics), model->state.settings.useArtistsLink);
++        int res;
++
++        // Skink Max: music its GUS and OPL3 play, which TagLib doesn't know
++        if (chip_is_music(songdata->file_path))
++                res = chip_extract_tags(songdata->file_path, songdata->metadata,
++                                        &(songdata->duration));
++        else
++                res = extractTags(songdata->file_path, songdata->metadata,
++                                  &(songdata->duration), songdata->cover_art_path, &(songdata->lyrics), model->state.settings.useArtistsLink);
+ 
+         if (!songdata->lyrics) {
+ 
+diff --git a/src/sound/audiotypes.h b/src/sound/audiotypes.h
+index 767f91f..ada2d55 100644
+--- a/src/sound/audiotypes.h
++++ b/src/sound/audiotypes.h
+@@ -103,6 +103,7 @@ enum decoder_type_t {
+         OPUS,
+         M4A,
+         WEBM,
++        CHIP, /* Skink Max's GUS and OPL3 (chip.c) */
+         NONE
+ };
+ 
+diff --git a/src/sound/decoders.c b/src/sound/decoders.c
+index 9b7138a..a5511fc 100644
+--- a/src/sound/decoders.c
++++ b/src/sound/decoders.c
+@@ -20,6 +20,7 @@
+ #endif
+ 
+ #include "sound/audio_file_info.h"
++#include "sound/chip.h"
+ #include "webm.h"
+ 
+ #define MAX_DECODERS 2
+@@ -409,6 +410,20 @@ static const CodecEntry codec_ops_list[] = {
+         .uninit           = (uninit_func)uninit_m4a_decoder
+     }},
+ #endif
++    /* Skink Max: music its GUS and OPL3 play (chip.c), found by
++       find_codec_ops from the file, not its extension */
++    {NULL, {
++        .get_file_info    = chip_get_file_info,
++        .get_decoder_format = (decoder_format_func)chip_decoder_get_data_format,
++        .seek_to_pcm_frame  = chip_decoder_seek,
++        .get_cursor       = chip_decoder_get_cursor,
++        .decoder_type         = CHIP,
++        .supportsGapless  = true,
++        .setup_decoder    = NULL,
++        .decoderSize      = sizeof(ma_chip),
++        .init             = (init_func)chip_decoder_init,
++        .uninit           = chip_decoder_uninit
++    }},
+ };
+ 
+ // clang-format on
+@@ -430,9 +445,14 @@ const CodecOps *find_codec_ops(const char *file_path)
+                 return &codec_ops_list[0].ops;
+ 
+         for (size_t i = 1; i < sizeof(codec_ops_list) / sizeof(codec_ops_list[0]); i++) {
+-                if (path_ends_with(file_path, codec_ops_list[i].extension))
++                if (codec_ops_list[i].extension &&
++                    path_ends_with(file_path, codec_ops_list[i].extension))
+                         return &codec_ops_list[i].ops;
+         }
++
++        if (chip_is_music(file_path))
++                return get_codec_ops(CHIP);
++
+         return NULL;
+ }
+ 
+@@ -465,7 +485,8 @@ int can_decoder_seek(void *decoder)
+ {
+         (void)decoder;
+ 
+-        if (get_current_decoder_decoder_type() == WEBM) {
++        if (get_current_decoder_decoder_type() == WEBM ||
++            get_current_decoder_decoder_type() == CHIP) {
+                 return 0;
+         }
+ 
+diff --git a/src/sound/playback.c b/src/sound/playback.c
+index eb29d95..7e5773f 100644
+--- a/src/sound/playback.c
++++ b/src/sound/playback.c
+@@ -14,6 +14,7 @@
+ #include "loader/song_loader.h"
+ 
+ #include "decoders.h"
++#include "sound/chip.h"
+ #include "sound.h"
+ #include "sound_facade.h"
+ 
+@@ -160,6 +161,8 @@ bool pb_is_playing(void)
+ 
+ void stop_playback(void)
+ {
++        chip_pause_all(true);
++
+         if (ma_device_is_started(&device)) {
+                 ma_device_stop(&device);
+         }
+@@ -189,6 +192,8 @@ sound_result_t sound_resume_playback(void)
+ 
+         sound_system_set_volume(sound_s, sound_s->volume);
+ 
++        chip_pause_all(false);
++
+         sound_s->state = SOUND_STATE_PLAYING;
+ 
+         return result;
+@@ -199,6 +204,8 @@ void request_pause_playback(void)
+         if (sound_s->state != SOUND_STATE_PAUSED)
+                 atomic_store(&sound_s->request_pause, true);
+ 
++        chip_pause_all(true);
++
+         float vol = sound_system_get_volume(sound_s);
+ 
+         sound_system_set_volume(sound_s, 0.0f); // mute during pause, because of delay and draining
+@@ -210,6 +217,8 @@ void request_pause_playback(void)
+ 
+ void pause_playback(void)
+ {
++        chip_pause_all(true);
++
+         if (ma_device_is_started(&device)) {
+                 ma_device_stop(&device);
+         }
+@@ -339,6 +348,8 @@ void get_current_format_and_sample_rate(ma_format *format, ma_uint32 *sample_rat
+ 
+                 if (decoder != NULL)
+                         *format = decoder->format;
++        } else if (get_current_decoder_decoder_type() == CHIP) {
++                *format = ma_format_f32;
+         } else if (get_current_decoder_decoder_type() == M4A) {
+ #ifdef USE_FAAD
+                 m4a_decoder *decoder = (m4a_decoder *)get_current_decoder();
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index b2486f6..de6aef7 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -26,6 +26,7 @@
+ #include "audiobuffer.h"
+ #include "audiotypes.h"
+ #include "decoders.h"
++#include "chip.h"
+ #include "volume.h"
+ 
+ #include "loader/song_loader.h"
+@@ -1342,6 +1343,13 @@ static int init_audio_data_from_codec_decoder(const CodecOps *ops, void *decoder
+         }
+ #endif
+ 
++        case CHIP: {
++                chip_decoder_get_data_format((ma_data_source *)decoder, &sound->format,
++                                             &sound->channels, &sound->sample_rate,
++                                             channel_map, MA_MAX_CHANNELS);
++                break;
++        }
++
+         default:
+                 return -1;
+         }
+diff --git a/src/sound/volume.c b/src/sound/volume.c
+index 406fad4..2908445 100644
+--- a/src/sound/volume.c
++++ b/src/sound/volume.c
+@@ -6,6 +6,7 @@
+ #include "volume.h"
+ 
+ #include "playback.h"
++#include "chip.h"
+ 
+ #include <math.h>
+ #include <miniaudio.h>
+@@ -28,4 +29,5 @@ void set_current_volume(float volume)
+         sound_volume = round(volume * 100.0) / 100.0;
+ 
+         ma_device_set_master_volume(get_device(), volume);
++        chip_volume_all(volume);
+ }
+diff --git a/src/ui/components.c b/src/ui/components.c
+index b6db925..2c9476a 100644
+--- a/src/ui/components.c
++++ b/src/ui/components.c
+@@ -21,6 +21,7 @@
+ #include "common_ui.h"
+ #include "settings.h"
+ #include "sound/audiotypes.h"
++#include "sound/decoders.h"
+ 
+ #include "ui/playlist_ui.h"
+ #include "ui/render_ui.h"
+@@ -2480,6 +2481,10 @@ ComponentMsg component_visualizer(const Model *model, k_Rect region, DrawBuffer
+         if (ui->visualizer_mode == VIZ_OFF)
+                 return (ComponentMsg){0};
+ 
++        /* Music on the sound chips: no samples here to show */
++        if (get_current_decoder_decoder_type() == CHIP)
++                return (ComponentMsg){0};
++
+         int height = region.height;
+ 
+         // clamp height to region
+diff --git a/src/utils/file.c b/src/utils/file.c
+index a3d5d70..8423ed5 100644
+--- a/src/utils/file.c
++++ b/src/utils/file.c
+@@ -14,6 +14,7 @@
+ 
+ #include "k_log.h"
+ #include "utils.h"
++#include "sound/chip.h"
+ 
+ #include <dirent.h>
+ #include <glib.h>
+@@ -235,7 +236,8 @@ int walker(const char *start_path, const char *low_case_searching, char *result,
+                                 continue;
+ 
+                         extract_extension(entry->d_name, sizeof(ext) - 1, ext);
+-                        if (match_regex(&regex, ext) != 0)
++                        if (match_regex(&regex, ext) != 0 &&
++                            !chip_is_music(entry_path))
+                                 continue;
+ 
+                         char *folded_name = g_utf8_casefold(entry->d_name, -1);

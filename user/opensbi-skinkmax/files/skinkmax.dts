@@ -58,6 +58,19 @@
 		reg = <0x0 0x80000000 0x0 0x1c7f0000>;
 	};
 
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		// The SB16's buffers, where its DMA controllers reach: the one
+		// playing (128K at most), and the two ALSA keeps ready
+		sb16_pool: sb16-dma@9c000000 {
+			compatible = "restricted-dma-pool";
+			reg = <0x0 0x9c000000 0x0 0x80000>;
+		};
+	};
+
 	// The SPI controller's shifter's clock, which it divides for SCK
 	clk_sd: clock-140000000 {
 		compatible = "fixed-clock";
@@ -65,7 +78,7 @@
 		clock-frequency = <140000000>;
 	};
 
-	// The devices. Those that move data by DMA (the card and the sound,
+	// The devices. Those that move data by DMA (the card and the sounds,
 	// rtl/skinkmax_dma.sv) reach RAM behind the CPU's data cache, so the
 	// kernel keeps the cache out of their way (Zicbom, above).
 	soc {
@@ -131,6 +144,29 @@
 			compatible = "skinkmax,sound";
 			reg = <0x0 0x10006000 0x0 0x50>;
 			interrupts-extended = <&plic 6>;
+		};
+
+		// The Sound Blaster 16 (rtl/skinkmax_sb16.sv), skinkmax_sb.c: a
+		// page of ISA ports, a byte each. Its DMA controllers' 24-bit
+		// addresses are RAM's from 0x9c000000. The other regs are its
+		// OPL3 alone, the node below, which is for a core without the
+		// card, and the sound's status, above, whose version says the
+		// core has it
+		sb16-bus {
+			#address-cells = <2>;
+			#size-cells = <2>;
+			compatible = "simple-bus";
+			ranges;
+			dma-ranges = <0x0 0x0 0x0 0x9c000000 0x0 0x1000000>;
+
+			sound@1000c000 {
+				compatible = "skinkmax,sb16";
+				reg = <0x0 0x1000c000 0x0 0x1000>,
+				      <0x0 0x1000a000 0x0 0x1000>,
+				      <0x0 0x10006008 0x0 0x8>;
+				interrupts-extended = <&plic 10>;
+				memory-region = <&sb16_pool>;
+			};
 		};
 
 		rng@10007000 {

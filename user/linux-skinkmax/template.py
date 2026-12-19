@@ -3,7 +3,7 @@
 # driver built in; based on main/linux-lts
 pkgname = "linux-skinkmax"
 pkgver = "6.18.68"
-pkgrel = 0
+pkgrel = 2
 archs = ["riscv64"]
 build_style = "linux_kernel"
 configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]
@@ -34,10 +34,12 @@ if self.current_target == "custom:generate-configs":
     hostmakedepends += ["llvm-clang-cross", "ncurses-devel"]
 
 # Our drivers: the file, its directory in the tree, its Kconfig symbol
+# (the sounds in the order they come up: what plays is ALSA's first card)
 _drivers = [
     ("skinkmax_sd", "drivers/mmc/host", "MMC_SKINKMAX"),
     ("skinkmax_input", "drivers/input/misc", "INPUT_SKINKMAX"),
     ("skinkmax_sound", "sound/drivers", "SND_SKINKMAX"),
+    ("skinkmax_sb", "sound/drivers", "SND_SKINKMAX_SB"),
     ("skinkmax_opl3", "sound/drivers", "SND_SKINKMAX_OPL3"),
     ("skinkmax_gus", "sound/drivers", "SND_SKINKMAX_GUS"),
     ("skinkmax_rng", "drivers/char/hw_random", "HW_RANDOM_SKINKMAX"),
@@ -53,6 +55,8 @@ def post_patch(self):
                 f.write(kc.read())
         with open(self.cwd / ddir / "Makefile", "a") as f:
             f.write(f"obj-$(CONFIG_{sym}) += {drv}.o\n")
+    self.cp(self.files_path / "drivers/skinkmax_sound.h", "sound/drivers")
+    self.cp(self.files_path / "dma.h", "arch/riscv/include/asm")
 
 
 def post_install(self):

@@ -1,0 +1,36 @@
+The PC's DMA controllers for RISC-V, and ALSA's SB16 code for a machine
+whose DMA goes behind the cache, both for Skink Max's Sound Blaster 16
+(skinkmax_sb.c).
+
+- arch/riscv: ISA_DMA_API and GENERIC_ISA_DMA (kernel/dma.c), as other
+  machines with 8237s have them. Our asm/dma.h, files/dma.h, goes with it
+- sb16_main.c: its buffers are ordinary cached memory, which ALSA cleans
+  out of the CPU's cache before the card reads it. Uncached memory, as it
+  asked for, takes Svpbmt, which the CPU doesn't have
+
+--- a/arch/riscv/Kconfig
++++ b/arch/riscv/Kconfig
+@@ -330,6 +330,12 @@
+ config GENERIC_CALIBRATE_DELAY
+ 	def_bool y
+ 
++config ISA_DMA_API
++	bool
++
++config GENERIC_ISA_DMA
++	def_bool ISA_DMA_API
++
+ config GENERIC_CSUM
+ 	def_bool y
+ 
+--- a/sound/isa/sb/sb16_main.c
++++ b/sound/isa/sb/sb16_main.c
+@@ -834,7 +834,7 @@
+ 	else
+ 		pcm->info_flags = SNDRV_PCM_INFO_HALF_DUPLEX;
+ 
+-	snd_pcm_set_managed_buffer_all(pcm, SNDRV_DMA_TYPE_DEV,
++	snd_pcm_set_managed_buffer_all(pcm, SNDRV_DMA_TYPE_NONCOHERENT,
+ 				       card->dev, 64*1024, 128*1024);
+ 	return 0;
+ }

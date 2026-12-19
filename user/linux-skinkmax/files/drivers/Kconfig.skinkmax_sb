@@ -1,0 +1,11 @@
+
+config SND_SKINKMAX_SB
+	bool "Skink Max's Sound Blaster 16"
+	depends on SND && RISCV && HAS_IOPORT && DMA_RESTRICTED_POOL
+	select ISA_DMA_API
+	select SND_OPL3_LIB
+	select SND_SB16_DSP
+	select SND_SKINKMAX_OPL3
+	help
+	  Skink Max's Sound Blaster 16, through ALSA's own SB16 code,
+	  with its OPL3.

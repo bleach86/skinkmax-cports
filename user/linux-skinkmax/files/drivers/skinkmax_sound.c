@@ -11,6 +11,9 @@
  * what's in the FIFO is the delay. The buffer is ordinary cached memory
  * (SNDRV_DMA_TYPE_NONCOHERENT): ALSA cleans what's written out of the
  * CPU's cache before the device reads it.
+ *
+ * A core with the Sound Blaster 16 plays through that instead
+ * (skinkmax_sb.c).
  */
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
@@ -21,6 +24,8 @@
 #include <sound/core.h>
 #include <sound/initval.h>
 #include <sound/pcm.h>
+
+#include "skinkmax_sound.h"
 
 #define STATUS		0x08
 #define CONTROL		0x10
@@ -164,6 +169,9 @@ static int skinkmax_snd_probe(struct platform_device *pdev)
 	struct snd_card *card;
 	struct snd_pcm *pcm;
 	int irq, err;
+
+	if (skinkmax_sb_present())
+		return -ENODEV;
 
 	err = snd_devm_card_new(dev, SNDRV_DEFAULT_IDX1, SNDRV_DEFAULT_STR1, THIS_MODULE,
 				sizeof(*snd), &card);

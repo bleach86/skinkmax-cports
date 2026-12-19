@@ -10,7 +10,7 @@ make_build_args = ["-f", "skinkmax/Makefile", "build-skinkmax/nxextract"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["libskinkmax-sdl-devel", "linux-headers"]
 # the trigger's
-depends = ["cavestory", "coreutils", "curl", "libarchive-progs"]
+depends = ["coreutils", "curl", "libarchive-progs"]
 # A package of its own, so that cavestory's updates don't fetch it again;
 # from cavestory's source, for its nxextract, which takes the music and
 # sounds out of Doukutsu.exe.

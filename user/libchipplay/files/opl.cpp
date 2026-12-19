@@ -424,6 +424,11 @@ void oplplay_stop(void)
 	pthread_mutex_unlock(&lock);
 }
 
+int oplplay_is_open(void)
+{
+	return opl3_is_open();
+}
+
 void oplplay_close(void)
 {
 	oplplay_stop();
@@ -463,6 +468,22 @@ void oplplay_volume(int percent)
 	if (opl3_is_open())
 		opl.volume(percent);
 	pthread_mutex_unlock(&lock);
+}
+
+/* Whether one of AdPlug's players loads the file: the OPL3 can play it
+   (a .mus without its instrument bank, for one, it can't) */
+int oplplay_knows(const char *path)
+{
+	CSilentopl silent;
+	CPlayer *p;
+	int knows;
+
+	pthread_mutex_lock(&load_lock);
+	p = CAdPlug::factory(path, &silent, CAdPlug::players, provider);
+	pthread_mutex_unlock(&load_lock);
+	knows = p != NULL;
+	delete p;
+	return knows;
 }
 
 int oplplay_info(const char *path, int *length_ms, char **title, char **author)

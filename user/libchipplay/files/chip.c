@@ -13,7 +13,11 @@
  * GNU General Public License for more details.
  */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 #include "chipplay_int.h"
 
@@ -31,6 +35,33 @@ int chip_start(int kind, const char *path, struct chip_song *s, char *err,
 		return oplplay_start(path, s, err, n);
 	snprintf(err, n, "Neither chip plays this file");
 	return -1;
+}
+
+/* Whether the chip's device opens: another program may have it */
+static int device_free(const char *dev, const char *name, char *err, size_t n)
+{
+	int fd = open(dev, O_RDWR | O_CLOEXEC);
+
+	if (fd < 0) {
+		snprintf(err, n, "%s: %s", name,
+		         errno == EBUSY ? "another program is playing on it"
+		                        : strerror(errno));
+		return 0;
+	}
+	close(fd);
+	return 1;
+}
+
+int chip_free(int kind, char *err, size_t n)
+{
+	if (kind == CHIP_GUS)
+		return gusplay_is_open() ||
+		       device_free("/dev/gus", "The GUS", err, n);
+	if (kind == CHIP_OPL)
+		return oplplay_is_open() ||
+		       device_free("/dev/opl3", "The OPL3", err, n);
+	snprintf(err, n, "Neither chip plays this file");
+	return 0;
 }
 
 void chip_stop(int kind)

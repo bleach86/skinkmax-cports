@@ -41,14 +41,18 @@ struct chip_song {
 };
 
 /* The chip for path, from its name and its first bytes: a module only
-   if MikMod's loaders know it (Chiptracker's, for one, they don't); 0 if
-   neither plays it */
+   if MikMod's loaders know it (Chiptracker's, for one, they don't), AdLib
+   music only if one of AdPlug's players loads it (a .mus needs its
+   instrument bank); 0 if neither plays it */
 int chip_kind(const char *path);
 /* The chip from name alone, a file in an AdLib folder (adlib) or not */
 int chip_kind_name(const char *name, int adlib);
 /* Whether AdPlug has a player for files ending ext (".rad") */
 int chip_opl_has_extension(const char *ext);
 
+/* Whether the chip (kind) can play now: 1 if this program has it or it
+   opens, else 0 with the reason in err (another program has it) */
+int chip_free(int kind, char *err, size_t n);
 /* path playing on its chip (kind), the chip opened if it isn't: 0, or -1
    with the reason in err */
 int chip_start(int kind, const char *path, struct chip_song *s, char *err,

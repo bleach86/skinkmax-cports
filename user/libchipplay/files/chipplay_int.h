@@ -23,6 +23,7 @@ extern "C" {
 #endif
 
 int gusplay_knows(const char *path);
+int gusplay_is_open(void);
 int gusplay_start(const char *path, struct chip_song *s, char *err, size_t n);
 void gusplay_stop(void);
 void gusplay_close(void);
@@ -32,6 +33,8 @@ void gusplay_volume(int percent);
 int gusplay_info(const char *path, int *length_ms, char **title,
                  char **author);
 
+int oplplay_knows(const char *path);
+int oplplay_is_open(void);
 int oplplay_start(const char *path, struct chip_song *s, char *err, size_t n);
 void oplplay_stop(void);
 void oplplay_close(void);

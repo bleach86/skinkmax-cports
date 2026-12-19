@@ -101,6 +101,11 @@ int gusplay_start(const char *path, struct chip_song *p, char *err, size_t n)
 	return 0;
 }
 
+int gusplay_is_open(void)
+{
+	return open_;
+}
+
 void gusplay_stop(void)
 {
 	if (!module)

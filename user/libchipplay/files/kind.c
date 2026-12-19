@@ -1,7 +1,7 @@
 /*
  * libchipplay: which chip a file plays on, from its name and its first
  * bytes: where the GUS's and the OPL3's players take the same name, and
- * whether MikMod knows a module. See chipplay.h.
+ * whether MikMod or AdPlug loads it. See chipplay.h.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -14,9 +14,12 @@
  * GNU General Public License for more details.
  */
 
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 #include "chipplay_int.h"
 
@@ -98,20 +101,26 @@ static int module(const char *path)
 	return gusplay_knows(path) ? CHIP_GUS : 0;
 }
 
+/* AdLib music: the OPL3's if AdPlug loads it */
+static int adlib(const char *path)
+{
+	return oplplay_knows(path) ? CHIP_OPL : 0;
+}
+
 static int kind_of_ext(const char *path, const char *ext)
 {
 	char dot[16];
 
 	if (!strcasecmp(ext, "s3m"))
-		return s3m_adlib_only(path) ? CHIP_OPL : module(path);
+		return s3m_adlib_only(path) ? adlib(path) : module(path);
 	if (!strcasecmp(ext, "imf"))
-		return imf_is_module(path) ? module(path) : CHIP_OPL;
+		return imf_is_module(path) ? module(path) : adlib(path);
 	if (is_mod_ext(ext))
 		return module(path);
 	if (strlen(ext) + 2 > sizeof(dot))
 		return 0;
 	snprintf(dot, sizeof(dot), ".%s", ext);
-	return chip_opl_has_extension(dot) ? CHIP_OPL : 0;
+	return chip_opl_has_extension(dot) ? adlib(path) : 0;
 }
 
 int chip_kind_name(const char *name, int adlib)
@@ -131,7 +140,7 @@ int chip_kind_name(const char *name, int adlib)
 	return is_mod_ext(dot + 1) ? CHIP_GUS : 0;
 }
 
-int chip_kind(const char *path)
+static int kind_of(const char *path)
 {
 	const char *base = strrchr(path, '/'), *dot;
 	char prefix[16];
@@ -153,3 +162,47 @@ int chip_kind(const char *path)
 	return 0;
 }
 
+/* The last files asked about, as the players ask about a song several
+   times: its loaders are read once */
+#define KNOWN 16
+
+static struct {
+	char *path;
+	struct timespec mtime;
+	off_t size;
+	int kind;
+} known[KNOWN];
+static int next_known;
+static pthread_mutex_t known_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int chip_kind(const char *path)
+{
+	struct stat st;
+	int i, kind;
+
+	if (stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+		return 0;
+	pthread_mutex_lock(&known_lock);
+	for (i = 0; i < KNOWN; i++)
+		if (known[i].path && !strcmp(known[i].path, path) &&
+		    known[i].size == st.st_size &&
+		    known[i].mtime.tv_sec == st.st_mtim.tv_sec &&
+		    known[i].mtime.tv_nsec == st.st_mtim.tv_nsec) {
+			kind = known[i].kind;
+			pthread_mutex_unlock(&known_lock);
+			return kind;
+		}
+	pthread_mutex_unlock(&known_lock);
+
+	kind = kind_of(path);
+
+	pthread_mutex_lock(&known_lock);
+	free(known[next_known].path);
+	known[next_known].path = strdup(path);
+	known[next_known].mtime = st.st_mtim;
+	known[next_known].size = st.st_size;
+	known[next_known].kind = kind;
+	next_known = (next_known + 1) % KNOWN;
+	pthread_mutex_unlock(&known_lock);
+	return kind;
+}

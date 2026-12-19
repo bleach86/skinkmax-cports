@@ -1,0 +1,35 @@
+--- a/src/loader/song_loader.c
++++ b/src/loader/song_loader.c
+@@ -527,6 +527,10 @@
+                 found_image = true;
+         }
+ 
++        // Covers off (always on the Linux console): the cover isn't decoded,
++        // so the colours come from the theme. A 1400x1400 JPEG took 4.5 s to
++        // decode on Skink Max, the UI stopped meanwhile
++        if (model->state.settings.coverEnabled) {
+ #ifdef _WIN32
+         const char *extension = strrchr(songdata->cover_art_path, '.');
+         if (found_image && extension && _stricmp(extension, ".webp") == 0) {
+@@ -539,6 +543,7 @@
+ 
+                 songdata->cover = get_bitmap(songdata->cover_art_path, &(songdata->coverWidth), &(songdata->coverHeight));
+         }
++        }
+ 
+         // Fetch homepage from artist db
+         if (model->state.settings.useArtistsLink) {
+--- a/src/ui/common_ui.c
++++ b/src/ui/common_ui.c
+@@ -131,6 +131,11 @@
+         ui_settings->allowNotifications = (settings->allowNotifications[0] == '1');
+         ui_settings->stripTrackNumbers = (settings->stripTrackNumbers[0] == '1');
+         ui_settings->coverEnabled = (settings->coverEnabled[0] == '1');
++        // No covers on the Linux console: chafa draws them there in ASCII
++        // and 16 colours, which doesn't look like the picture. As
++        // --nocover, so kewrc keeps its setting for other terminals
++        if (g_strcmp0(g_getenv("TERM"), "linux") == 0)
++                ui_settings->coverEnabled = false;
+         ui_settings->coverAnsi = (settings->coverAnsi[0] == '1');
+         snprintf(ui_settings->coverStyle, sizeof(ui_settings->coverStyle), "%s",
+                  settings->coverStyle[0] ? settings->coverStyle : "auto");

@@ -3,10 +3,9 @@
 // libskinkmax-sdl's SDL for the keyboard, the mouse and the pads:
 //
 //   console : the one the game runs on, put back as it ends
-//   sound   : the PC speaker, as a looped square wave on a voice of the
-//             GUS (/dev/gus, through libgus, as Skink Max's Omnispeak
-//             has it), retuned as the speaker's
-//             timer was, at ticks of the PC's timer from a thread
+//   sound   : the PC speaker on a voice of the GUS (/dev/gus), libgus's
+//             gusspeaker.h, retuned as the speaker's timer was, at ticks
+//             of the PC's timer, libskinkmax's
 //   files   : the game's in ~/.local/share/games/<game> if there, else
 //             in /usr/share/games/<game>, their names in either case;
 //             Chocolate Keen's settings and the game's saves in
@@ -16,22 +15,18 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
 #include "SDL.h"
 
 #include "platform/platform.h"
-#include <dosgus.h>
+#include <gusspeaker.h>
 #include <libskinkmax.h>
-
-#define PC_PIT_RATE 1193182
 
 /* ----------------------------------------------------------------- time */
 
@@ -41,144 +36,37 @@ void CK_PlatformSleepMs(unsigned int ms) {
 
 /* ------------------------------------------------------------- the sound */
 
-/* Timer 1's rate, at whose ticks the library's commands reach the card,
- * and the length of its queue */
-#define GUS_TICKS_PER_SECOND 140
-#define GUS_QUEUE_SIZE 4096
-/* The fewest voices the card plays, at 44.1 kHz; the speaker's is the
- * first */
-#define GUS_VOICES 14
-#define PC_VOICE 0
-/* One cycle of a square wave, played at this many times the tone's
- * frequency, at a quarter of full volume (Chocolate Doom's
- * SQUARE_WAVE_AMP, 0x2000 of 0x7fff) */
-#define PC_WAVE_LENGTH 16
-#define PC_VOLUME (16384 / 4)
-
 static bool skinkmax_gusOpen;
-static int skinkmax_pcFrequency; // what the voice plays, 0: silent
-
-static void skinkmax_gusStart(void) {
-    uint8_t square[PC_WAVE_LENGTH];
-    gus_wave_t wave;
-    gus_layer_t layer;
-    gus_instrument_t instrument;
-
-    if (gus_open(0, GUS_QUEUE_SIZE, 0) < 0) {
-        fprintf(stderr, SKINKMAX_GAME ": no GUS: %s\n", strerror(errno));
-        return;
-    }
-
-    __gus_lock();
-    gus_reset(GUS_VOICES, 0);
-    gus_do_tempo(GUS_TICKS_PER_SECOND);
-
-    for (int i = 0; i < PC_WAVE_LENGTH; i++) {
-        square[i] = (i < PC_WAVE_LENGTH / 2) ? 0xff : 0x01;
-    }
-    memset(&wave, 0, sizeof(wave));
-    memset(&layer, 0, sizeof(layer));
-    memset(&instrument, 0, sizeof(instrument));
-    wave.format = GUS_WAVE_INVERT | GUS_WAVE_LOOP;
-    wave.begin.ptr = square;
-    wave.size = PC_WAVE_LENGTH;
-    wave.loop_start = 0;
-    wave.loop_end = wave.size << 4;
-    layer.wave = &wave;
-    instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
-    instrument.number.instrument = 1;
-    instrument.info.layer = &layer;
-
-    if (gus_memory_alloc(&instrument) == 0) {
-        // Looping silently until the speaker sounds
-        gus_do_voice_start(PC_VOICE, 1, 1000 * PC_WAVE_LENGTH, 0, 7 << 10);
-        gus_do_flush();
-        skinkmax_gusOpen = true;
-    }
-    __gus_unlock();
-
-    if (!skinkmax_gusOpen) {
-        gus_close(0);
-        fprintf(stderr, SKINKMAX_GAME ": no room in the GUS's memory\n");
-    }
-}
+static bool skinkmax_timerRunning;
 
 /* The speaker's timer counts down from divisor at 1.193182 MHz: a tone
  * of 1193182 / divisor Hz */
 void CK_PlatformSpeaker(uint16_t divisor) {
-    int frequency = divisor ? PC_PIT_RATE / divisor : 0;
-
-    if (!skinkmax_gusOpen || (frequency == skinkmax_pcFrequency)) {
-        return;
-    }
-    __gus_lock();
-    if (frequency == 0) {
-        gus_do_voice_volume(PC_VOICE, 0);
-    } else {
-        gus_do_voice_frequency(PC_VOICE, frequency * PC_WAVE_LENGTH);
-        if (skinkmax_pcFrequency == 0) {
-            gus_do_voice_volume(PC_VOICE, PC_VOLUME);
-        }
-    }
-    gus_do_flush();
-    __gus_unlock();
-    skinkmax_pcFrequency = frequency;
-}
-
-/* The PC's timer, a thread */
-static void (*skinkmax_tick)(void);
-static unsigned int skinkmax_tickDivisor;
-static volatile bool skinkmax_timerRunning;
-static pthread_t skinkmax_timerThread;
-
-static void *skinkmax_timer(void *arg) {
-    struct timespec next, now;
-    long long nextNs, nowNs;
-
-    (void)arg;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    nextNs = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-
-    while (skinkmax_timerRunning) {
-        nextNs += (long long)skinkmax_tickDivisor * 1000000000LL / PC_PIT_RATE;
-        next.tv_sec = (time_t)(nextNs / 1000000000LL);
-        next.tv_nsec = (long)(nextNs % 1000000000LL);
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR) {
-        }
-        skinkmax_tick();
-
-        // Fallen far behind (stopped in a debugger, say): from now on
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        nowNs = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-        if (nowNs - nextNs > 50000000LL) {
-            nextNs = nowNs;
-        }
-    }
-    return NULL;
+    gus_speaker_tone(divisor ? SM_PIT_RATE / divisor : 0);
 }
 
 bool CK_PlatformSoundStart(void (*tick)(void), unsigned int divisor) {
     if (skinkmax_timerRunning) {
         return true;
     }
-    skinkmax_gusStart();
-    skinkmax_tick = tick;
-    skinkmax_tickDivisor = divisor;
-    skinkmax_timerRunning = true;
-    if (pthread_create(&skinkmax_timerThread, NULL, skinkmax_timer, NULL) != 0) {
-        skinkmax_timerRunning = false;
+    skinkmax_gusOpen = gus_speaker_open() == 0;
+    if (!skinkmax_gusOpen) {
+        fprintf(stderr, SKINKMAX_GAME ": no GUS: %s\n", strerror(errno));
+    }
+    if (SM_TimerStart(tick, SM_PIT_NS(divisor)) != 0) {
         return false;
     }
+    skinkmax_timerRunning = true;
     return true;
 }
 
 static void skinkmax_soundStop(void) {
     if (skinkmax_timerRunning) {
+        SM_TimerStop();
         skinkmax_timerRunning = false;
-        pthread_join(skinkmax_timerThread, NULL);
     }
     if (skinkmax_gusOpen) {
-        gus_close(0);
+        gus_speaker_close();
         skinkmax_gusOpen = false;
     }
 }

@@ -1,39 +1,40 @@
 diff --git a/src/id_sd.cpp b/src/id_sd.cpp
-index 6606f7e..73383d1 100644
+index 6606f7e..b2c5db4 100644
 --- a/src/id_sd.cpp
 +++ b/src/id_sd.cpp
-@@ -27,8 +27,29 @@
+@@ -27,8 +27,30 @@
  //                      NeedsMusic - load music?
  //
  
 +//      Skink Max: the sound on its core's own chips, in place of SDL's
 +//              audio and the OPL emulator. The AdLib's registers are the
 +//              OPL3's (libopl3), written as the game writes them, and
-+//              the music and AdLib sound effects are played by a thread
-+//              of their own at the AdLib timer's 700 Hz, as the original
-+//              did in its timer interrupt. The digitized sounds go into
++//              the music and AdLib sound effects are played at the
++//              AdLib timer's 700 Hz by libskinkmax's timer, as the
++//              original did in its timer interrupt. The digitized sounds go into
 +//              the GUS's memory (/dev/gus, through libgus, as Chocolate
 +//              Heretic has it), each channel
 +//              a voice of the card's, the stereo position its volume and
-+//              pan; the PC speaker's tones are a looped square wave on a
-+//              voice of its own, retuned at 140 Hz as the speaker was.
++//              pan; the PC speaker's tones are on a voice of its own,
++//              libgus's gusspeaker.h, retuned at 140 Hz as the speaker
++//              was.
 +//
 +
 +#include <errno.h>
-+#include <pthread.h>
-+#include <time.h>
 +
  #include "wl_def.h"
 -#include "opl3.h"
 +
 +extern "C" {
 +#include <dosgus.h>
++#include <gusspeaker.h>
 +#include <libopl3.h>
++#include <libskinkmax.h>
 +}
  
  #define ORIGSAMPLERATE 7042
  
-@@ -40,25 +61,53 @@ typedef struct
+@@ -40,25 +62,45 @@ typedef struct
  
  typedef struct
  {
@@ -67,19 +68,11 @@ index 6606f7e..73383d1 100644
 +// until its volume comes down
 +#define END_SILENCE 32
 +
-+// The PC speaker's wave: one cycle of a square wave, the card playing it
-+// at this many times the tone's frequency, at a quarter of full volume
-+// (Chocolate Doom's SQUARE_WAVE_AMP, 0x2000 of 0x7fff)
-+#define PC_WAVE_LENGTH 16
-+#define PC_VOLUME (16384 / 4)
-+
 +static boolean gusOpen;
 +static unsigned int nextProgram = 1;
-+static unsigned int pcProgram;
-+static int pcFrequency;     // what the voice plays, 0: silent
++static int pcFrequency;     // the speaker's tone, 0: silent
 +
-+static pthread_t timerThread;
-+static volatile boolean timerRunning;
++static boolean timerRunning;
 +
  #define PAN_MAX 255
  #define RESERVED_CHANNELS 2 // player and boss weapon sounds
@@ -91,7 +84,7 @@ index 6606f7e..73383d1 100644
  
  // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
  SDL_Mutex *audioMutex;
-@@ -110,9 +159,19 @@ static  int                     sqHackLen;
+@@ -110,9 +152,19 @@ static  int                     sqHackLen;
  static  int                     sqHackSeqLen;
  static  longword                sqHackTime;
  
@@ -113,17 +106,19 @@ index 6606f7e..73383d1 100644
  
  static void SDL_SoundFinished(void)
  {
-@@ -156,136 +215,101 @@ SDL_ShutPC(void)
+@@ -156,136 +208,77 @@ SDL_ShutPC(void)
          pcSound = 0;
  }
  
 -// Adapted from Chocolate Doom (chocolate-doom/pcsound/pcsound_sdl.c)
 -#define SQUARE_WAVE_AMP 0x2000
-+// Skink Max: the PC speaker's voice set to play frequency (0: silent).
-+// With the GUS library's lock held.
++// Skink Max: at 140 Hz, as the original's timer interrupt
++// (SDL_t0SlowAsmService): the sound's next byte, a new tone if it's
++// changed (the speaker's timer counting down from the byte times 60 at
++// 1.193180 MHz), silence if it's 0. Under audioMutex.
  
 -static void SDL_PCMixCallback(void *udata, Uint8 *stream, int len)
-+static void PCSetFrequency(int frequency)
++static void PCSpeakerTick(void)
  {
 -    static int current_remaining = 0;
 -    static int current_freq = 0;
@@ -138,34 +133,15 @@ index 6606f7e..73383d1 100644
 -    int nsamples;
 -
 -    // Number of samples is quadrupled, because of 16-bit and stereo
-+    if (frequency == pcFrequency)
-+        return;
- 
+-
 -    nsamples = len / 4;
-+    if (frequency == 0)
-+        gus_do_voice_volume(PC_VOICE, 0);
-+    else
-+    {
-+        gus_do_voice_frequency(PC_VOICE, frequency * PC_WAVE_LENGTH);
-+        if (pcFrequency == 0)
-+            gus_do_voice_volume(PC_VOICE, PC_VOLUME);
-+    }
-+    gus_do_flush();
-+    pcFrequency = frequency;
-+}
++    int frequency = pcFrequency;
  
 -    leftptr = (Sint16 *) streamp;
 -    rightptr = ((Sint16 *) streamp) + 1;
-+// Skink Max: at 140 Hz, as the original's timer interrupt
-+// (SDL_t0SlowAsmService): the sound's next byte, a new tone if it's
-+// changed (the speaker's timer counting down from the byte times 60 at
-+// 1.193180 MHz), silence if it's 0. Under audioMutex.
- 
+-
 -    // Fill the output buffer
-+static void PCSpeakerTick(void)
-+{
-+    int frequency = pcFrequency;
- 
+-
 -    for (i=0; i<nsamples; ++i)
 +    if (pcSound)
      {
@@ -175,10 +151,10 @@ index 6606f7e..73383d1 100644
 +        if (*pcSound != pcLastSample)
          {
 -            oldfreq = current_freq;
+-
+-            // Get the next frequency to play
 +            pcLastSample = *pcSound;
  
--            // Get the next frequency to play
--
 -            if(pcSound)
 -            {
 -                if(*pcSound!=pcLastSample)
@@ -259,10 +235,7 @@ index 6606f7e..73383d1 100644
 +            SoundNumber = (soundnames) 0;
 +            SoundPriority = 0;
          }
-+    }
-+    else
-+        frequency = 0;
- 
+-
 -        --current_remaining;
 -
 -        // Use the same value for the left and right channels.
@@ -272,12 +245,12 @@ index 6606f7e..73383d1 100644
 -
 -        leftptr += 2;
 -        rightptr += 2;
-+    if (gusOpen)
-+    {
-+        __gus_lock();
-+        PCSetFrequency(frequency);
-+        __gus_unlock();
      }
++    else
++        frequency = 0;
++
++    pcFrequency = frequency;
++    gus_speaker_tone(frequency);
  }
  
  // Stops the channel and notifies the sound position tracking.
@@ -319,7 +292,7 @@ index 6606f7e..73383d1 100644
  // Returns an idle general channel, or else the one playing the longest.
  static int FindDigiChannel(void)
  {
-@@ -344,11 +368,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
+@@ -344,11 +337,28 @@ void SD_SetPosition(int channel, int leftpos, int rightpos)
      switch (DigiMode)
      {
          case sds_SoundBlaster:
@@ -350,7 +323,7 @@ index 6606f7e..73383d1 100644
          default:
              break;
      }
-@@ -366,19 +407,44 @@ void SD_PrepareSound(int which)
+@@ -366,19 +376,44 @@ void SD_PrepareSound(int which)
      if(origsamples + size >= PM_GetEnd())
          Quit("SD_PrepareSound(%i): Sound reaches out of page file!\n", which);
  
@@ -406,7 +379,7 @@ index 6606f7e..73383d1 100644
  }
  
  int SD_PlayDigitized(word which,int leftpos,int rightpos)
-@@ -394,23 +460,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
+@@ -394,23 +429,31 @@ int SD_PlayDigitized(word which,int leftpos,int rightpos)
      const int channel = SD_GetChannelForDigi(which);
      digichannel *const ch = &digichannels[channel];
  
@@ -442,7 +415,7 @@ index 6606f7e..73383d1 100644
  
      SDL_UnlockMutex(audioMutex);
  
-@@ -730,165 +804,201 @@ SD_SetMusicMode(SMMode mode)
+@@ -730,165 +773,144 @@ SD_SetMusicMode(SMMode mode)
      return(result);
  }
  
@@ -509,9 +482,7 @@ index 6606f7e..73383d1 100644
  
 -        soundTimeCounter--;
 -        if(!soundTimeCounter)
-+        // A voice still sounds for the ticks before the card hears of it
-+        if (gusOpen)
-         {
+-        {
 -            soundTimeCounter = 5;
 -
 -            // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
@@ -533,7 +504,9 @@ index 6606f7e..73383d1 100644
 -			}
 -        }
 -        if(sqActive)
--        {
++        // A voice still sounds for the ticks before the card hears of it
++        if (gusOpen)
+         {
 -            do
 -            {
 -                if(sqHackTime > alTimeCount) break;
@@ -615,66 +588,39 @@ index 6606f7e..73383d1 100644
 -// Renders OPL music, digitized sounds and the PC speaker into the audio stream.
 -static void SDLCALL MixAudio(void *udata, SDL_AudioStream *stream,
 -                             int additional_amount, int total_amount)
-+// Skink Max: MusicTick at 700 Hz, each tick's time from the start, so the
-+// music keeps its tempo; after a stall of more than 50 ms the ticks
-+// missed are dropped, not hurried through
-+
-+#define TICK_NS (1000000000L / 700)
-+
-+static void *TimerThread(void *arg)
- {
+-{
 -    Uint8 buf[4096];
-+    struct timespec next, now;
-+    long long nextNs;
++// Skink Max: MusicTick at 700 Hz
  
 -    // Amounts are in bytes, and a frame is 16-bit stereo.
 -    while (additional_amount >= 4)
-+    (void) arg;
-+    clock_gettime(CLOCK_MONOTONIC, &now);
-+    nextNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
-+
-+    while (timerRunning)
-     {
+-    {
 -        const int len = SDL_min(additional_amount, (int)sizeof(buf)) & ~3;
-+        nextNs += TICK_NS;
-+        next.tv_sec = (time_t) (nextNs / 1000000000LL);
-+        next.tv_nsec = (long) (nextNs % 1000000000LL);
-+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
-+        {
-+        }
++#define TICK_NS (1000000000L / 700)
  
 -        memset(buf, 0, len);
 -        SDL_IMFMusicPlayer(udata, buf, len);
 -        MixDigiChannels((Sint16 *)(void *)buf, len / 4);
 -        SDL_PCMixCallback(udata, buf, len);
 -        SDL_PutAudioStreamData(stream, buf, len);
-+        MusicTick();
- 
--        additional_amount -= len;
-+        clock_gettime(CLOCK_MONOTONIC, &now);
-+        const long long nowNs = (long long) now.tv_sec * 1000000000LL + now.tv_nsec;
-+        if (nowNs - nextNs > 50000000LL)
-+            nextNs = nowNs;
-     }
-+
-+    return NULL;
- }
- 
--static int GetSliceSize(void)
 +// Skink Max: the OPL3, as the original's AdLib after SDL_DetectAdLib: its
 +// second bank silenced and the chip put in its OPL2 mode, every register
 +// of the first zeroed, then waveform select on (WSE) and CSM and
 +// keyboard split off
-+
+ 
+-        additional_amount -= len;
 +static boolean OPL_Open(void)
- {
--  int limit, n;
++{
 +    if (opl3_open() < 0)
 +    {
 +        printf("/dev/opl3: %s\n", strerror(errno));
 +        return false;
-+    }
-+
+     }
+-}
+ 
+-static int GetSliceSize(void)
+-{
+-  int limit, n;
 +    OPL_Write(1, 0x05, 0x01);   // OPL3 mode, to reach the second bank
 +    OPL_Write(1, 0x04, 0x00);   // no 4-operator channels
 +    for (int reg = 0xb0; reg <= 0xb8; reg++)
@@ -722,54 +668,26 @@ index 6606f7e..73383d1 100644
 +    __gus_lock();
 +    gus_reset(GUS_VOICES, 0);
 +    gus_do_tempo(GUS_TICKS_PER_SECOND);
-+
-+    byte square[PC_WAVE_LENGTH];
-+    for (int i = 0; i < PC_WAVE_LENGTH; i++)
-+        square[i] = i < PC_WAVE_LENGTH / 2 ? 0xff : 0x01;
-+
-+    gus_wave_t wave;
-+    gus_layer_t layer;
-+    gus_instrument_t instrument;
-+
-+    memset(&wave, 0, sizeof(wave));
-+    memset(&layer, 0, sizeof(layer));
-+    memset(&instrument, 0, sizeof(instrument));
-+    wave.format = GUS_WAVE_INVERT | GUS_WAVE_LOOP;
-+    wave.begin.ptr = square;
-+    wave.size = PC_WAVE_LENGTH;
-+    wave.loop_start = 0;
-+    wave.loop_end = wave.size << 4;
-+    layer.wave = &wave;
-+    instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
-+    instrument.number.instrument = nextProgram;
-+    instrument.info.layer = &layer;
-+
-+    if (gus_memory_alloc(&instrument) == 0)
-+    {
-+        pcProgram = nextProgram++;
-+        gus_do_voice_start(PC_VOICE, pcProgram, 1000 * PC_WAVE_LENGTH, 0,
-+                           7 << 10);
-+        gus_do_flush();
-+    }
 +    __gus_unlock();
  
 -  return 1024;
++    if (gus_speaker_start(PC_VOICE, nextProgram) == 0)
++        nextProgram++;
++
 +    printf("GUS: %d voices at %u Hz, %u KB\n", gus.voices, gus.freq, gus.ram);
 +    gusOpen = true;
 +    return true;
  }
  
  ///////////////////////////////////////////////////////////////////////////
-@@ -910,28 +1020,11 @@ SD_Startup(void)
+@@ -910,28 +932,11 @@ SD_Startup(void)
          return;
      }
  
 -    char slicesize[16];
 -    snprintf(slicesize, sizeof(slicesize), "%d", GetSliceSize());
 -    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, slicesize);
-+    // Skink Max: the core's chips, the OPL3 as the AdLib and the GUS for
-+    // the digitized sounds (as a Sound Blaster) and the PC speaker
- 
+-
 -    const SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, param_samplerate};
 -
 -    audiostream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
@@ -783,7 +701,9 @@ index 6606f7e..73383d1 100644
 -    // Init music
 -
 -    samplesPerMusicTick = param_samplerate / 700;    // SDL_t0FastAsmService played at 700Hz
--
++    // Skink Max: the core's chips, the OPL3 as the AdLib and the GUS for
++    // the digitized sounds (as a Sound Blaster) and the PC speaker
+ 
 -    OPL3_Reset(&oplChip, param_samplerate);
 -
 -    AdLibPresent = true;
@@ -793,21 +713,18 @@ index 6606f7e..73383d1 100644
  
      alTimeCount = 0;
  
-@@ -940,7 +1033,12 @@ SD_Startup(void)
+@@ -940,7 +945,9 @@ SD_Startup(void)
  
      SDL_SetupDigi();
  
 -    SDL_ResumeAudioStreamDevice(audiostream);
-+    timerRunning = true;
-+    if (pthread_create(&timerThread, NULL, TimerThread, NULL) != 0)
-+    {
++    timerRunning = SM_TimerStart(MusicTick, TICK_NS) == 0;
++    if (!timerRunning)
 +        puts("Unable to start the sound's timer");
-+        timerRunning = false;
-+    }
  
      SD_Started = true;
  }
-@@ -960,10 +1058,20 @@ SD_Shutdown(void)
+@@ -960,10 +967,21 @@ SD_Shutdown(void)
      SD_MusicOff();
      SD_StopSound();
  
@@ -816,8 +733,8 @@ index 6606f7e..73383d1 100644
 +
 +    if (timerRunning)
 +    {
++        SM_TimerStop();
 +        timerRunning = false;
-+        pthread_join(timerThread, NULL);
 +    }
 +
 +    OPL_Close();
@@ -826,12 +743,13 @@ index 6606f7e..73383d1 100644
      {
 -        SDL_DestroyAudioStream(audiostream);
 -        audiostream = NULL;
++        gus_speaker_stop();
 +        gus_close(0);
 +        gusOpen = false;
      }
  
      // [DenisBelmondo] backport ecwolf/k1n9_duk3 fixes
-@@ -973,11 +1081,9 @@ SD_Shutdown(void)
+@@ -973,11 +991,9 @@ SD_Shutdown(void)
          audioMutex = NULL;
      }
  

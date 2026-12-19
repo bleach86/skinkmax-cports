@@ -20,11 +20,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 /* Skink Max: the sound on its core's own chips, as id_sd_liboplhw.c has
  * it on a real OPL. The AdLib's registers are the OPL3's (libopl3),
  * written as the game writes them; the timer interrupt (SDL_t0Service) is
- * a thread of its own, at the rate the game programs the PIT's timer 0
- * (140 Hz, or 560 Hz with the music on). The PC speaker's tones are a
- * looped square wave on a voice of the GUS's (/dev/gus, through libgus,
- * as the Skink Max ports of Chocolate Heretic and Wolfenstein 3D have
- * it), retuned as the speaker's timer was.
+ * libskinkmax's timer, at the rate the game programs the PIT's timer 0
+ * (140 Hz, or 560 Hz with the music on). The PC speaker's tones are on a
+ * voice of the GUS (/dev/gus), libgus's gusspeaker.h, retuned as the
+ * speaker's timer was.
  */
 
 #include <errno.h>
@@ -33,16 +32,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
-#include <dosgus.h>
+#include <gusspeaker.h>
 #include <libopl3.h>
+#include <libskinkmax.h>
 
 #include "id_sd.h"
 #include "id_us.h"
 #include "ck_cross.h"
-
-#define PC_PIT_RATE 1193182
 
 /* The OPL3, through libopl3: the address port, then the data port, each
  * followed by reads of the status port as the AdLib's waits (Chocolate
@@ -107,76 +104,20 @@ static void SD_SM_SetOPL3(bool on)
 
 /* The PC speaker, on the GUS */
 
-/* Timer 1's rate, at whose ticks the library's commands reach the card,
- * and the length of its queue */
-#define GUS_TICKS_PER_SECOND 140
-#define GUS_QUEUE_SIZE 4096
-/* The fewest voices the card plays, at 44.1 kHz; the speaker's is the
- * first */
-#define GUS_VOICES 14
-#define PC_VOICE 0
-/* One cycle of a square wave, played at this many times the tone's
- * frequency, at a quarter of full volume (Chocolate Doom's
- * SQUARE_WAVE_AMP, 0x2000 of 0x7fff) */
-#define PC_WAVE_LENGTH 16
-#define PC_VOLUME (16384 / 4)
-
 static bool sd_sm_gusOpen;
-static int sd_sm_pcFrequency; // what the voice plays, 0: silent
 
 static void SD_SM_GUSOpen(void)
 {
-	uint8_t square[PC_WAVE_LENGTH];
-	gus_wave_t wave;
-	gus_layer_t layer;
-	gus_instrument_t instrument;
-
-	if (gus_open(0, GUS_QUEUE_SIZE, 0) < 0)
-	{
-		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "No GUS: %s\n", strerror(errno));
-		return;
-	}
-
-	__gus_lock();
-	gus_reset(GUS_VOICES, 0);
-	gus_do_tempo(GUS_TICKS_PER_SECOND);
-
-	for (int i = 0; i < PC_WAVE_LENGTH; i++)
-		square[i] = i < PC_WAVE_LENGTH / 2 ? 0xff : 0x01;
-	memset(&wave, 0, sizeof(wave));
-	memset(&layer, 0, sizeof(layer));
-	memset(&instrument, 0, sizeof(instrument));
-	wave.format = GUS_WAVE_INVERT | GUS_WAVE_LOOP;
-	wave.begin.ptr = square;
-	wave.size = PC_WAVE_LENGTH;
-	wave.loop_start = 0;
-	wave.loop_end = wave.size << 4;
-	layer.wave = &wave;
-	instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
-	instrument.number.instrument = 1;
-	instrument.info.layer = &layer;
-
-	if (gus_memory_alloc(&instrument) == 0)
-	{
-		// Looping silently until the speaker sounds
-		gus_do_voice_start(PC_VOICE, 1, 1000 * PC_WAVE_LENGTH, 0, 7 << 10);
-		gus_do_flush();
-		sd_sm_gusOpen = true;
-	}
-	__gus_unlock();
-
+	sd_sm_gusOpen = gus_speaker_open() == 0;
 	if (!sd_sm_gusOpen)
-	{
-		gus_close(0);
-		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "No room in the GUS's memory\n");
-	}
+		CK_Cross_LogMessage(CK_LOG_MSG_WARNING, "No GUS: %s\n", strerror(errno));
 }
 
 static void SD_SM_GUSClose(void)
 {
 	if (!sd_sm_gusOpen)
 		return;
-	gus_close(0);
+	gus_speaker_close();
 	sd_sm_gusOpen = false;
 }
 
@@ -184,22 +125,7 @@ static void SD_SM_GUSClose(void)
  * of 1193182 / divisor Hz */
 static void SD_SM_PCSpkOn(bool on, int divisor)
 {
-	int frequency = (on && divisor > 0) ? PC_PIT_RATE / divisor : 0;
-
-	if (!sd_sm_gusOpen || frequency == sd_sm_pcFrequency)
-		return;
-	__gus_lock();
-	if (frequency == 0)
-		gus_do_voice_volume(PC_VOICE, 0);
-	else
-	{
-		gus_do_voice_frequency(PC_VOICE, frequency * PC_WAVE_LENGTH);
-		if (sd_sm_pcFrequency == 0)
-			gus_do_voice_volume(PC_VOICE, PC_VOLUME);
-	}
-	gus_do_flush();
-	__gus_unlock();
-	sd_sm_pcFrequency = frequency;
+	gus_speaker_tone((on && divisor > 0) ? SM_PIT_RATE / divisor : 0);
 }
 
 /* The timer interrupt */
@@ -208,52 +134,21 @@ void SDL_t0Service(void);
 
 static pthread_mutex_t sd_sm_soundMutex = PTHREAD_MUTEX_INITIALIZER;
 static bool sd_sm_mutexLocked;
-static pthread_mutex_t sd_sm_tickMutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t sd_sm_tickCond;
+static bool sd_sm_timerRunning;
 // 0 counts 65536: the PC's 18.2 Hz, until the game sets its rate
-static volatile int sd_sm_timerDivisor = 0;
-static volatile bool sd_sm_timerRunning;
-static pthread_t sd_sm_timerThread;
+static uint16_t sd_sm_timerDivisor = 0;
 
 static void SD_SM_SetTimer0(int16_t int_8_divisor)
 {
 	sd_sm_timerDivisor = (uint16_t)int_8_divisor;
+	SM_TimerSetPeriod(SM_PIT_NS(sd_sm_timerDivisor));
 }
 
-static void *SD_SM_TimerThread(void *arg)
+static void SD_SM_Tick(void)
 {
-	struct timespec next, now;
-	long long nextNs, nowNs;
-
-	(void)arg;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	nextNs = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-
-	while (sd_sm_timerRunning)
-	{
-		int divisor = sd_sm_timerDivisor;
-		nextNs += (long long)(divisor ? divisor : 0x10000) * 1000000000LL / PC_PIT_RATE;
-		next.tv_sec = (time_t)(nextNs / 1000000000LL);
-		next.tv_nsec = (long)(nextNs % 1000000000LL);
-		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
-		{
-		}
-
-		pthread_mutex_lock(&sd_sm_soundMutex);
-		SDL_t0Service();
-		pthread_mutex_unlock(&sd_sm_soundMutex);
-
-		pthread_mutex_lock(&sd_sm_tickMutex);
-		pthread_cond_broadcast(&sd_sm_tickCond);
-		pthread_mutex_unlock(&sd_sm_tickMutex);
-
-		// Fallen far behind (stopped in a debugger, say): from now on
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		nowNs = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-		if (nowNs - nextNs > 50000000LL)
-			nextNs = nowNs;
-	}
-	return NULL;
+	pthread_mutex_lock(&sd_sm_soundMutex);
+	SDL_t0Service();
+	pthread_mutex_unlock(&sd_sm_soundMutex);
 }
 
 static void SD_SM_Lock()
@@ -276,43 +171,25 @@ static void SD_SM_Unlock()
  * looks again) */
 static void SD_SM_WaitTick()
 {
-	struct timespec until;
-
-	clock_gettime(CLOCK_MONOTONIC, &until);
-	until.tv_nsec += 2000000;
-	if (until.tv_nsec >= 1000000000L)
-	{
-		until.tv_sec++;
-		until.tv_nsec -= 1000000000L;
-	}
-	pthread_mutex_lock(&sd_sm_tickMutex);
-	pthread_cond_timedwait(&sd_sm_tickCond, &sd_sm_tickMutex, &until);
-	pthread_mutex_unlock(&sd_sm_tickMutex);
+	SM_TimerWait(2);
 }
 
 static void SD_SM_Startup(void)
 {
-	pthread_condattr_t attr;
-
-	pthread_condattr_init(&attr);
-	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-	pthread_cond_init(&sd_sm_tickCond, &attr);
-	pthread_condattr_destroy(&attr);
-
 	SD_SM_OPLOpen();
 	SD_SM_GUSOpen();
 
-	sd_sm_timerRunning = true;
-	if (pthread_create(&sd_sm_timerThread, NULL, SD_SM_TimerThread, NULL) != 0)
+	if (SM_TimerStart(SD_SM_Tick, SM_PIT_NS(sd_sm_timerDivisor)) != 0)
 		Quit("Couldn't start the sound's timer");
+	sd_sm_timerRunning = true;
 }
 
 static void SD_SM_Shutdown(void)
 {
 	if (sd_sm_timerRunning)
 	{
+		SM_TimerStop();
 		sd_sm_timerRunning = false;
-		pthread_join(sd_sm_timerThread, NULL);
 	}
 	SD_SM_OPLClose();
 	SD_SM_GUSClose();

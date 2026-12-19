@@ -1,6 +1,6 @@
 pkgname = "wolf3d"
 pkgver = "2026.12.14"
-pkgrel = 6
+pkgrel = 7
 _tag = "20261214"
 archs = ["riscv64"]
 build_style = "makefile"

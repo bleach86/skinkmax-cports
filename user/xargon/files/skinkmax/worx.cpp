@@ -5,9 +5,9 @@
  *
  *   music    : the CMF songs on the OPL3 (/dev/opl3), played by AdPlug's
  *              CMF player, which plays them as Creative's SBFMDRV did,
- *              through its real OPL (CRealopl), on a thread updating it
- *              at the song's own rate as the timer interrupt would; the
- *              songs loop, as SetLoopMode(1) has them
+ *              through its real OPL (CRealopl), updated at the song's
+ *              own rate as the timer interrupt would, libskinkmax's
+ *              timer; the songs loop, as SetLoopMode(1) has them
  *   sounds   : the VOC blocks the game makes of its sounds (MUSIC.C's
  *              getvoc: 8-bit, 1000000 / (256 - 96) = 6250 Hz) on a voice
  *              of the GUS (/dev/gus, libgus), as
@@ -30,11 +30,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <adplug/cmf.h>
 #include <adplug/fprovide.h>
 #include <adplug/realopl.h>
+
+#include <libskinkmax.h>
 
 #include "../src/include/worx.h"
 
@@ -57,47 +58,23 @@ extern "C" const char *xr_path(const char *name);
 /* ------------------------------------------------------------ the music */
 
 static pthread_mutex_t music_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t music_cond = PTHREAD_COND_INITIALIZER;
-static pthread_t music_thread;
 static int music_running;
 static CRealopl *opl;
 static CcmfPlayer *player;
-static long long next_ns;
 
-static long long now_ns(void)
+/* The song's update, the next at the time it asks for */
+static void music_tick(void)
 {
-	struct timespec t;
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
-}
+	float refresh;
 
-/* The song's updates, each at the time the one before asked for */
-static void *music_run(void *arg)
-{
 	pthread_mutex_lock(&music_lock);
-	while (music_running) {
-		struct timespec t;
-		float refresh;
-
-		if (!player) {
-			pthread_cond_wait(&music_cond, &music_lock);
-			continue;
-		}
+	if (player) {
 		player->update();
 		refresh = player->getrefresh();
 		if (refresh <= 0) refresh = 70;
-		next_ns += (long long)(1000000000.0 / refresh);
-		/* fallen far behind: from now on */
-		if (now_ns() - next_ns > 50000000LL) next_ns = now_ns();
-		t.tv_sec = (time_t)(next_ns / 1000000000LL);
-		t.tv_nsec = (long)(next_ns % 1000000000LL);
-		pthread_mutex_unlock(&music_lock);
-		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL) == EINTR)
-			;
-		pthread_mutex_lock(&music_lock);
+		SM_TimerSetPeriod((uint64_t)(1000000000.0 / refresh));
 	}
 	pthread_mutex_unlock(&music_lock);
-	return NULL;
 }
 
 /* Every note off, as the port's StopSequence had it */
@@ -212,9 +189,7 @@ void StartWorx(void)
 {
 	opl = new CRealopl();
 	opl->init();
-	music_running = 1;
-	next_ns = now_ns();
-	pthread_create(&music_thread, NULL, music_run, NULL);
+	music_running = SM_TimerStart(music_tick, 1000000000 / 70) == 0;
 
 	if (gus_open(0, 4096, 0) >= 0) {
 		__gus_lock();
@@ -227,13 +202,10 @@ void StartWorx(void)
 
 void CloseWorx(void)
 {
-	pthread_mutex_lock(&music_lock);
+	if (music_running) SM_TimerStop();
 	music_running = 0;
 	delete player;
 	player = NULL;
-	pthread_cond_signal(&music_cond);
-	pthread_mutex_unlock(&music_lock);
-	pthread_join(music_thread, NULL);
 	opl->init();
 	delete opl;
 	opl = NULL;
@@ -295,8 +267,6 @@ void PlayCMFBlock(char *seq)
 	p = new CcmfPlayer(opl);
 	if (p->load(seq, CProvider_Filesystem())) {
 		player = p;
-		next_ns = now_ns();
-		pthread_cond_signal(&music_cond);
 	} else {
 		fprintf(stderr, "xargon: %s: not a CMF song\n", seq);
 		delete p;

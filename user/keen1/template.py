@@ -1,6 +1,6 @@
 pkgname = "keen1"
 pkgver = "0.9.4_git20260328"
-pkgrel = 4
+pkgrel = 5
 _commit = "5a7665e80b19d7f0dedbc3806bfc20f0925ae38f"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -28,11 +28,11 @@ sha256 = "fce11949c3c1867ec30af1c9c9ba21cef8de5d92acb7a6ee674d4264d49c5035"
 # timing's), text mode 640x400; the keyboard from the virtual terminal,
 # the pads and the mouse from their event devices, through
 # libskinkmax-sdl's SDL for upstream's input mapping; the sounds' beeps on
-# the PC speaker, a voice of the Gravis Ultrasound (/dev/gus, libgus), at
-# ticks of the PC's timer from a thread. No launcher (upstream's needs
-# SDL's renderer). Keen 1 only: its files in ~/.local/share/games/keen1
-# first, then in /usr/share/games/keen1; each player's settings and saves
-# in ~/.local/share/chocolate-keen
+# the PC speaker, a voice of the Gravis Ultrasound (/dev/gus, libgus's
+# gusspeaker.h), at ticks of the PC's timer (libskinkmax's). No launcher
+# (upstream's needs SDL's renderer). Keen 1 only: its files in
+# ~/.local/share/games/keen1 first, then in /usr/share/games/keen1; each
+# player's settings and saves in ~/.local/share/chocolate-keen
 tool_flags = {
     "CFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
     "LDFLAGS": ["-flto", "-mtune=sifive-7-series"],

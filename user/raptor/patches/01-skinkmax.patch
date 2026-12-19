@@ -663,20 +663,19 @@ index 99f5abb..7477fbf 100644
 +#define LE_LONG(x) (signed int) le32toh(x)
 \ No newline at end of file
 diff --git a/src/fx.cpp b/src/fx.cpp
-index caf2421..2399522 100644
+index caf2421..cae7c2f 100644
 --- a/src/fx.cpp
 +++ b/src/fx.cpp
-@@ -1,6 +1,8 @@
-+#include <errno.h>
+@@ -1,6 +1,7 @@
 +#include <pthread.h>
  #include <stdio.h>
  #include <string.h>
 -#include "SDL.h"
-+#include <time.h>
++#include <libskinkmax.h>
  #include "common.h"
  #include "glbapi.h"
  #include "i_video.h"
-@@ -15,12 +17,26 @@
+@@ -15,12 +16,25 @@
  #include "fileids.h"
  #include "entypes.h"
  
@@ -684,16 +683,15 @@ index caf2421..2399522 100644
 +// the AdLib's effects (gssapi.cpp), are the core's OPL3's (/dev/opl3,
 +// i_oplmusic.cpp), the digitized effects its Gravis Ultrasound's
 +// (/dev/gus, dspapi.cpp), as DOS Raptor plays them on those cards. What
-+// SDL's audio callback timed, the music's services at their rates, a
-+// thread of its own times: every 2 ms it calls MUS_Poll, which calls
-+// them as the elapsed milliseconds say (upstream's way for a device
-+// that doesn't mix). The game's calls in and the thread's are each under
-+// SND_Lock, as they were under SDL's audio device lock.
++// SDL's audio callback timed, the music's services at their rates,
++// libskinkmax's timer times: every 2 ms SND_Tick calls MUS_Poll, which
++// calls them as the elapsed milliseconds say (upstream's way for a
++// device that doesn't mix). The game's calls in and the timer's are each
++// under SND_Lock, as they were under SDL's audio device lock.
 +#define SND_TICK_NS 2000000L
 +
 +static pthread_mutex_t snd_lock;
-+static pthread_t snd_thread;
-+static volatile int snd_running;
++static int snd_running;
 +
  int music_volume;
  int dig_flag;
@@ -704,7 +702,7 @@ index caf2421..2399522 100644
  int fx_freq = 44100;
  int music_song = -1;
  int fx_gus;
-@@ -42,8 +58,6 @@ typedef struct
+@@ -42,8 +56,6 @@ typedef struct
  DFX fx_items[FX_LAST_SND];
  int fx_loaded;
  
@@ -713,21 +711,20 @@ index caf2421..2399522 100644
  char cards[M_LAST][23] = {
      "None",
      "PC Speaker",
-@@ -58,21 +72,40 @@ char cards[M_LAST][23] = {
+@@ -58,21 +70,16 @@ char cards[M_LAST][23] = {
  };
  
  /***************************************************************************
 -FX_Fill() -
-+SND_Thread() - Raptor on Skink Max: the music's timer
++SND_Tick() - Raptor on Skink Max: the music's timer
   ***************************************************************************/
--static void 
+ static void 
 -FX_Fill(
 -    void *userdata, 
 -    Uint8 *stream, 
 -    int len
-+static void *
-+SND_Thread(
-+    void *arg
++SND_Tick(
++    void
  )
  {
 -    memset(stream, 0, len);
@@ -736,37 +733,13 @@ index caf2421..2399522 100644
 -    MUS_Mix(stream16, len);
 -    GSS_Mix(stream16, len);
 -    DSP_Mix(stream16, len);
-+    struct timespec next, now;
-+    long long next_ns, now_ns;
-+
-+    clock_gettime(CLOCK_MONOTONIC, &now);
-+    next_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-+
-+    while (snd_running)
-+    {
-+        next_ns += SND_TICK_NS;
-+        next.tv_sec = (time_t)(next_ns / 1000000000LL);
-+        next.tv_nsec = (long)(next_ns % 1000000000LL);
-+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
-+        {
-+        }
-+
-+        SND_Lock();
-+        MUS_Poll();
-+        SND_Unlock();
-+
-+        // Fallen far behind: from now on
-+        clock_gettime(CLOCK_MONOTONIC, &now);
-+        now_ns = (long long)now.tv_sec * 1000000000LL + now.tv_nsec;
-+        if (now_ns - next_ns > 50000000LL)
-+            next_ns = now_ns;
-+    }
-+    
-+    return NULL;
++    SND_Lock();
++    MUS_Poll();
++    SND_Unlock();
  }
  
  /***************************************************************************
-@@ -85,35 +118,16 @@ SND_InitSound(
+@@ -85,35 +92,16 @@ SND_InitSound(
  {
      int music_card, fx_card, fx_chans;
      char *genmidi = NULL;
@@ -808,21 +781,18 @@ index caf2421..2399522 100644
  
      dig_flag = 0;
      fx_device = SND_NONE;
-@@ -209,7 +223,12 @@ SND_InitSound(
+@@ -209,7 +197,9 @@ SND_InitSound(
      if (fx_card == M_ADLIB || fx_card == M_WAVE || fx_card == M_CANVAS || fx_card == M_GMIDI)
          GSS_Init(fx_card, 0);
  
 -    SDL_PauseAudioDevice(fx_dev, 0);
-+    snd_running = 1;
-+    if (pthread_create(&snd_thread, NULL, SND_Thread, NULL) != 0)
-+    {
-+        snd_running = 0;
++    snd_running = SM_TimerStart(SND_Tick, SND_TICK_NS) == 0;
++    if (!snd_running)
 +        printf("No music timer\n");
-+    }
  
      fx_init = 1;
      
-@@ -226,7 +245,14 @@ void SND_DeInit(
+@@ -226,7 +216,14 @@ void SND_DeInit(
      if (!fx_init)
          return;
  
@@ -830,15 +800,15 @@ index caf2421..2399522 100644
 +    // The music stopped, its notes off, and the GUS's voices
 +    if (snd_running)
 +    {
++        SM_TimerStop();
 +        snd_running = 0;
-+        pthread_join(snd_thread, NULL);
 +    }
 +    MUS_DeInit();
 +    DSP_DeInit();
      fx_init = 0;
  }
  
-@@ -1106,10 +1132,7 @@ SND_Lock(
+@@ -1106,10 +1103,7 @@ SND_Lock(
      void
  )
  {
@@ -850,7 +820,7 @@ index caf2421..2399522 100644
  }
  
  /***************************************************************************
-@@ -1120,8 +1143,5 @@ SND_Unlock(
+@@ -1120,8 +1114,5 @@ SND_Unlock(
      void
  )
  {

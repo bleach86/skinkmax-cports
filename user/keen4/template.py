@@ -1,6 +1,6 @@
 pkgname = "keen4"
 pkgver = "1.1_git20261212"
-pkgrel = 6
+pkgrel = 7
 _commit = "64652f1b3f5005c928c9867630e2008c7a5f34b1"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -19,16 +19,16 @@ url = "https://github.com/sulix/omnispeak"
 source = f"{url}/archive/{_commit}.tar.gz"
 sha256 = "9968a72c0cfade11ec7d7c05c521af13a269c95acd0137fe6ad11b8efd90ca4d"
 # Skink Max backends for Omnispeak's video, input and sound
-# (files/src/id_*_skinkmax.c, on libskinkmax) in place of SDL: the EGA's 320x200 screen
-# in the framebuffer's 8-bit mode, its 16 colours the hardware palette's
-# first, at the core's 70 Hz; the keyboard from the virtual terminal as
-# the XT's scancodes, the pads from their event devices; the AdLib music
-# and sound effects on the OPL3 (libopl3), the PIT's timer 0 a thread,
-# in place of the OPL emulator, and the PC speaker on the Gravis
-# Ultrasound (/dev/gus, libgus). Keen 4 only, the episode
-# whose data is packaged; it finds the data in ~/.local/share/games/keen4
-# first, then in /usr/share/games/keen4, and keeps each player's settings
-# and saves in ~/.local/share/omnispeak
+# (files/src/id_*_skinkmax.c, on libskinkmax) in place of SDL: the EGA's
+# 320x200 screen in the framebuffer's 8-bit mode, its 16 colours the
+# hardware palette's first, at the core's 70 Hz; the keyboard from the
+# virtual terminal as the XT's scancodes, the pads from their event
+# devices; the AdLib music and sound effects on the OPL3 (libopl3), the
+# PIT's timer 0 libskinkmax's, in place of the OPL emulator, and the PC
+# speaker on the Gravis Ultrasound (/dev/gus, libgus's gusspeaker.h). Keen
+# 4 only, the episode whose data is packaged; it finds the data in
+# ~/.local/share/games/keen4 first, then in /usr/share/games/keen4, and
+# keeps each player's settings and saves in ~/.local/share/omnispeak
 tool_flags = {
     "CFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
     "LDFLAGS": ["-flto", "-mtune=sifive-7-series"],

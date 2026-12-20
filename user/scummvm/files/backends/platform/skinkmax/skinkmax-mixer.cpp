@@ -30,7 +30,7 @@
 #include <string.h>
 
 enum {
-	kRate = 48000,
+	kRate = 44100,
 	kChannels = 2,
 	kPeriod = 512,
 	kPeriods = 4
@@ -46,8 +46,9 @@ SkinkMaxMixerManager::~SkinkMaxMixerManager() {
 
 void SkinkMaxMixerManager::init() {
 	// Without sound, a mixer all the same, its sounds never played
-	_mixer = new Audio::MixerImpl(kRate, true, kPeriod);
-	_open = SM_AudioOpen(kRate, kChannels, kPeriod, kPeriods, fill, this) == 0;
+	const int rate = SM_AudioRate(kRate);
+	_mixer = new Audio::MixerImpl(rate, true, kPeriod);
+	_open = SM_AudioOpen(rate, kChannels, kPeriod, kPeriods, fill, this) == 0;
 	if (_open)
 		_mixer->setReady(true);
 }

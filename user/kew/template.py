@@ -1,6 +1,6 @@
 pkgname = "kew"
 pkgver = "4.4.5"
-pkgrel = 1
+pkgrel = 2
 build_style = "makefile"
 # kew's Makefile sets CFLAGS itself but only appends to DEFINES. NDEBUG:
 # miniaudio's asserts cost a fifth of FLAC decoding; kew has none of its own

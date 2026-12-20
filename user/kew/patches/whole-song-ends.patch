@@ -1,0 +1,116 @@
+diff --git a/src/sound/audiotypes.h b/src/sound/audiotypes.h
+index ada2d55..2d4961c 100644
+--- a/src/sound/audiotypes.h
++++ b/src/sound/audiotypes.h
+@@ -60,6 +60,7 @@ struct sound_system {
+ #ifndef __cplusplus
+         atomic_llong track_frames_sent;
+         atomic_llong track_end_frame;
++        atomic_llong tail_frames; // silence sent to the card since the song's end, -1 before it
+         atomic_llong fade_boundary;
+         atomic_bool end_of_list_reached;
+         atomic_bool decode_thread_running;
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index e226ae5..a60692a 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -238,6 +238,37 @@ static float song_gain(SongData *song)
+         return 1.0f;
+ }
+ 
++// Unless the next song is chained to this one, and always on repeat, the device is closed
++// after it, and what the card hasn't played by then is lost: wait until as much silence as
++// it holds has followed
++static void wait_for_tail(sound_system_t *sound)
++{
++        ma_data_source *decoder = get_current_decoder();
++
++        if (atomic_load(&sound->tail_frames) >= 0 &&
++            (repeat_state == SOUND_STATE_REPEAT ||
++             !(decoder && ma_data_source_get_next(decoder)))) {
++
++                ma_device *device = get_device();
++                long long held = (long long)device->playback.internalPeriodSizeInFrames *
++                                 device->playback.internalPeriods *
++                                 device->sampleRate / device->playback.internalSampleRate;
++
++                // what one callback gives is counted before it's written
++                held += device->playback.intermediaryBufferCap;
++
++                for (int ms = 0; ms < 2000 && atomic_load(&sound->tail_frames) < held &&
++                                 atomic_load(&sound->decode_thread_running) &&
++                                 !is_skip_to_next() && !pb_is_paused() &&
++                                 !atomic_load(&sound->request_pause);
++                     ms += 5)
++                        c_sleep(5);
++        }
++        // On repeat the old device stays silent until it's closed
++        if (repeat_state != SOUND_STATE_REPEAT)
++                atomic_store(&sound->tail_frames, -1);
++}
++
+ void switch_metadata(sound_system_t *sound)
+ {
+         atomic_store_explicit(&sound_s->clock_reset_done, true, memory_order_relaxed);
+@@ -751,6 +782,8 @@ void *decode_loop(void *arg)
+ 
+                 // Handle pending switch
+                 if (atomic_load_explicit(&sound->request_switch_metadata, memory_order_acquire)) {
++                        wait_for_tail(sound);
++
+                         atomic_store_explicit(&sound->request_switch_metadata, false, memory_order_release);
+                         atomic_store_explicit(&sound->decode_finished, false, memory_order_release);
+ 
+@@ -1035,6 +1068,16 @@ void on_audio_frames(ma_device *device, void *pOutput, const void *input, ma_uin
+         }
+         atomic_store_explicit(&sound_s->streaming_confirmed, true, memory_order_release);
+ 
++        if (atomic_load(&sound_s->tail_frames) >= 0) {
++                atomic_fetch_add(&sound_s->tail_frames, frameCount);
++
++                // The song is started again on a new device, not from the buffer
++                if (repeat_state == SOUND_STATE_REPEAT) {
++                        memset(pOutput, 0, frameCount * sound_s->channels * sizeof(float));
++                        return;
++                }
++        }
++
+         Model *model = get_model();
+ 
+         if (model->state.settings.verbose_mode && atomic_load(&sound_s->first_song_log))
+@@ -1067,7 +1110,8 @@ void on_audio_frames(ma_device *device, void *pOutput, const void *input, ma_uin
+ 
+                 ma_result result = ma_pcm_rb_acquire_read(&pcm_rb, &framesToRead, &pReadBuffer);
+ 
+-                if (result != MA_SUCCESS || framesToRead == 0 || pReadBuffer == NULL) {
++                if (result != MA_SUCCESS || framesToRead == 0 || pReadBuffer == NULL ||
++                    (boundary_handled && repeat_state == SOUND_STATE_REPEAT)) {
+ 
+                         memset((uint8_t *)pOutput + totalFramesRead * frameSize,
+                                0,
+@@ -1109,6 +1153,7 @@ void on_audio_frames(ma_device *device, void *pOutput, const void *input, ma_uin
+                                 framesToCopy = (ma_uint32)(boundary - played);
+                         // The callback may run again before the decoder wakes.
+                         atomic_store(&sound_s->track_end_frame, INT64_MAX);
++                        atomic_store(&sound_s->tail_frames, 0);
+                         atomic_store_explicit(&sound_s->request_switch_metadata, true, memory_order_relaxed);
+                         boundary_handled = true;
+ 
+@@ -1273,6 +1318,9 @@ sound_result_t handle_codec(
+                         k_log("Failed to start miniaudio device.");
+                         return -1;
+                 }
++        } else {
++                // Repeat turned off as the song ended: the device goes on
++                atomic_store(&sound->tail_frames, -1);
+         }
+ 
+         return result;
+@@ -1409,6 +1457,7 @@ int init_ring_buffer(sound_system_t *sound)
+         atomic_store(&sound->buffer_ready, 0);
+         atomic_store(&sound->decode_finished, false);
+         atomic_store(&sound->request_switch_metadata, false);
++        atomic_store(&sound->tail_frames, -1);
+ 
+         safe_ringbuffer_reset(&pcm_rb);
+ 

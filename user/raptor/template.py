@@ -1,6 +1,6 @@
 pkgname = "raptor"
 pkgver = "0.8.2"
-pkgrel = 6
+pkgrel = 7
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]

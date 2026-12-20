@@ -189,6 +189,17 @@
 			snps,uart-16550-compatible;
 		};
 
+		// The network, skinkmax_eth.c: the mailbox it shares with the
+		// MiSTer's main program (rtl/skinkmax_io.sv), DDR3 at the same
+		// address. A core before it answers it with an error, so the
+		// other reg is the sound's status, whose version says if it's
+		// there
+		ethernet@1ff00000 {
+			compatible = "skinkmax,eth";
+			reg = <0x0 0x1ff00000 0x0 0x10000>,
+			      <0x0 0x10006008 0x0 0x8>;
+		};
+
 		// The OPL3 (rtl/skinkmax_opl3.sv), skinkmax_opl3.c: the chip's
 		// four ports, a byte each; its timers' interrupt
 		opl3@1000a000 {

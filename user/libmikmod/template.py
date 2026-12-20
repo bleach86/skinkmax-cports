@@ -1,6 +1,6 @@
 pkgname = "libmikmod"
 pkgver = "3.3.13_p1"
-pkgrel = 0
+pkgrel = 1
 build_style = "gnu_configure"
 # Skink Max: the Gravis Ultrasound driver (drv_ultra), as on DOS, on
 # libgus (patches/skinkmax-ultra.patch), so that modules play on the

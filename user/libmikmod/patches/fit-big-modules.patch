@@ -1,0 +1,75 @@
+diff -ruN a/playercode/mplayer.c b/playercode/mplayer.c
+--- a/playercode/mplayer.c	2023-02-08 21:32:10.000000000 -0600
++++ b/playercode/mplayer.c	2026-12-19 19:44:52.414752458 -0600
+@@ -899,6 +899,8 @@
+ 		if (dat) a->soffset=(UWORD)dat<<8;
+ 		a->main.start=a->hioffset|a->soffset;
+ 
++		if ((a->main.s)&&(a->main.s->divfactor)) /* in the sample as loaded */
++			a->main.start/=a->main.s->divfactor;
+ 		if ((a->main.s)&&(a->main.start>a->main.s->length))
+ 			a->main.start=a->main.s->flags&(SF_LOOP|SF_BIDI)?
+ 			    a->main.s->loopstart:a->main.s->length;
+@@ -2073,6 +2075,8 @@
+ 			a->hioffset=inf<<16;
+ 			a->main.start=a->hioffset|a->soffset;
+ 
++			if ((a->main.s)&&(a->main.s->divfactor)) /* in the sample as loaded */
++				a->main.start/=a->main.s->divfactor;
+ 			if ((a->main.s)&&(a->main.start>a->main.s->length))
+ 				a->main.start=a->main.s->flags&(SF_LOOP|SF_BIDI)?
+ 				    a->main.s->loopstart:a->main.s->length;
+@@ -2160,6 +2164,8 @@
+ 		a->ultoffset=offset;
+ 
+ 	a->main.start=a->ultoffset<<2;
++	if ((a->main.s)&&(a->main.s->divfactor)) /* in the sample as loaded */
++		a->main.start/=a->main.s->divfactor;
+ 	if ((a->main.s)&&(a->main.start>a->main.s->length))
+ 		a->main.start=a->main.s->flags&(SF_LOOP|SF_BIDI)?
+ 		    a->main.s->loopstart:a->main.s->length;
+diff -ruN a/playercode/sloader.c b/playercode/sloader.c
+--- a/playercode/sloader.c	2023-01-15 08:40:02.000000000 -0600
++++ b/playercode/sloader.c	2026-12-19 19:42:48.685522158 -0600
+@@ -43,6 +43,9 @@
+ /* size of the loader buffer in words */
+ #define SLBUFSIZE 2048
+ 
++/* The most a sample is scaled down, a power of 2: SAMPLE's divfactor is a UBYTE */
++#define MAXSCALE 128
++
+ /* IT-Compressed status structure */
+ typedef struct ITPACK {
+ 	UWORD bits;    /* current number of bits */
+@@ -240,6 +243,9 @@
+ 
+ 	while(length) {
+ 		stodo=(length<SLBUFSIZE)?length:SLBUFSIZE;
++		/* length is what's written: scaled, scalefactor times that is read */
++		if(scalefactor)
++			stodo=(length<SLBUFSIZE/scalefactor)?length*scalefactor:SLBUFSIZE;
+ 
+ 		if(infmt&SF_ITPACKED) {
+ 			sl_rlength=0;
+@@ -460,15 +466,18 @@
+ 			if(!s) {
+ 				s = samplist;
+ 				speed = 0;
++				c2smp = NULL;
+ 				while(s) {
+-					if((s->sample->length) && (RealSpeed(s)>speed)) {
++					if((s->sample->length>1) && (s->scalefactor<MAXSCALE) && (RealSpeed(s)>speed)) {
+ 						speed=RealSpeed(s);
+ 						c2smp=s;
+ 					}
+ 					s=s->next;
+ 				}
+-				if (c2smp)
+-					SL_HalveSample(c2smp,2);
++				/* none left to halve: they don't fit, and loading them says so */
++				if (!c2smp)
++					break;
++				SL_HalveSample(c2smp,c2smp->scalefactor?c2smp->scalefactor*2:2);
+ 			}
+ 		}
+ 

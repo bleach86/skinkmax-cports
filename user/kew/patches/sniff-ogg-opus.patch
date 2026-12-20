@@ -1,0 +1,34 @@
+diff --git a/src/sound/decoders.c b/src/sound/decoders.c
+index a5511fc..62d7c97 100644
+--- a/src/sound/decoders.c
++++ b/src/sound/decoders.c
+@@ -439,11 +439,29 @@ const CodecOps *get_codec_ops(enum decoder_type_t type)
+         return NULL;
+ }
+ 
++// Opus is in .ogg files too: the first page's packet says which it is
++static bool is_ogg_opus(const char *file_path)
++{
++        char head[36];
++        bool opus = false;
++        FILE *f = fopen(file_path, "rb");
++
++        if (f != NULL) {
++                opus = fread(head, 1, sizeof(head), f) == sizeof(head) &&
++                       memcmp(head, "OggS", 4) == 0 && memcmp(head + 28, "OpusHead", 8) == 0;
++                fclose(f);
++        }
++        return opus;
++}
++
+ const CodecOps *find_codec_ops(const char *file_path)
+ {
+         if (is_decoder_native(file_path))
+                 return &codec_ops_list[0].ops;
+ 
++        if (path_ends_with(file_path, "ogg") && is_ogg_opus(file_path))
++                return get_codec_ops(OPUS);
++
+         for (size_t i = 1; i < sizeof(codec_ops_list) / sizeof(codec_ops_list[0]); i++) {
+                 if (codec_ops_list[i].extension &&
+                     path_ends_with(file_path, codec_ops_list[i].extension))

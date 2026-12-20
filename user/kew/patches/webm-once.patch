@@ -1,0 +1,58 @@
+diff --git a/src/sound/decoders.c b/src/sound/decoders.c
+index bbab8de..a364882 100644
+--- a/src/sound/decoders.c
++++ b/src/sound/decoders.c
+@@ -759,8 +759,11 @@ int prepare_next_decoder(const char *filepath, SongData *song, const CodecOps *o
+         ma_channel nchannelMap[MA_MAX_CHANNELS];
+         ops->get_decoder_format(decoder, &nformat, &nchannels, &nsampleRate, nchannelMap, MA_MAX_CHANNELS);
+ 
+-        bool sameFormat = (current == NULL || !ops->supportsGapless ||
+-                           (ops->decoder_type == cur_implType &&
++        // Without gapless the next song gets a new device and is decoded from its start
++        // there: chained here too, its first second would be played twice
++        bool sameFormat = (current == NULL ||
++                           (ops->supportsGapless &&
++                            ops->decoder_type == cur_implType &&
+                             format == nformat &&
+                             channels == nchannels &&
+                             sampleRate == nsampleRate));
+diff --git a/src/sound/webm.h b/src/sound/webm.h
+index a26ba9f..16563f2 100644
+--- a/src/sound/webm.h
++++ b/src/sound/webm.h
+@@ -47,6 +47,7 @@ typedef struct
+         double duration;
+ 
+         // Nestegg fields
++        FILE *file; /* ma_webm_init_file()'s */
+         nestegg *ctx;
+         unsigned int codec_id;
+         nestegg_packet *currentPacket;
+@@ -631,6 +632,7 @@ MA_API ma_result ma_webm_init_file(const char *pFilePath, const ma_decoding_back
+         } else if (p_webm->codec_id == NESTEGG_CODEC_VORBIS) {
+                 if (ma_webm_init_vorbis_decoder(ctx, p_webm->audio_track, p_webm) != 0) {
+                         nestegg_destroy(ctx);
++                        fclose(fp);
+                         return MA_INVALID_FILE;
+                 }
+         } else {
+@@ -639,6 +641,7 @@ MA_API ma_result ma_webm_init_file(const char *pFilePath, const ma_decoding_back
+                 return MA_NOT_IMPLEMENTED;
+         }
+ 
++        p_webm->file = fp;
+         p_webm->ctx = ctx;
+ 
+         p_webm->duration = calcWebmDuration(ctx);
+@@ -677,6 +680,11 @@ MA_API void ma_webm_uninit(ma_webm *p_webm, const ma_allocation_callbacks *p_all
+                         nestegg_destroy(p_webm->ctx);
+                         p_webm->ctx = NULL;
+                 }
++
++                if (p_webm->file) {
++                        fclose(p_webm->file);
++                        p_webm->file = NULL;
++                }
+         }
+ #else
+         {

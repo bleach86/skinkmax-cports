@@ -1,0 +1,92 @@
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index de6aef7..bbfda3a 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -209,6 +209,7 @@ void reset_ring_buffer(sound_system_t *sound)
+         bool resume = (sound->state == SOUND_STATE_PLAYING);
+         stop_playback();
+ 
++        atomic_store(&sound->buffer_ready, 0);
+         ma_pcm_rb_reset(&pcm_rb);
+         sound->total_frames = atomic_load(&sound->track_frames_sent);
+ 
+@@ -642,6 +643,17 @@ void perform_crossfade(sound_system_t *sound, void *decoder, void *next_decoder,
+         }
+ }
+ 
++// The callback plays silence until buffer_ready. Set it once a second is decoded, or
++// the whole song if that's less: on a slow computer the first chunks are decoded while the
++// song's tags and the next song are loaded, and playing them at once empties the buffer.
++static void start_when_filled(sound_system_t *sound)
++{
++        if (!atomic_load(&sound->buffer_ready) &&
++            (atomic_load(&sound->decode_finished) ||
++             ma_pcm_rb_available_read(&pcm_rb) >= sound->sample_rate))
++                atomic_store(&sound->buffer_ready, 1);
++}
++
+ void write_to_ring_buffer(sound_system_t *sound, ma_uint64 frames_to_read, float *out_buf)
+ {
+         ma_uint32 framesRemaining = (ma_uint32)frames_to_read;
+@@ -671,8 +683,7 @@ void write_to_ring_buffer(sound_system_t *sound, ma_uint64 frames_to_read, float
+                 framesWritten += framesToWrite;
+                 framesRemaining -= framesToWrite;
+ 
+-                if (!atomic_load(&sound->buffer_ready))
+-                        atomic_store(&sound->buffer_ready, 1);
++                start_when_filled(sound);
+         }
+ 
+         if (model->state.settings.verbose_mode)
+@@ -832,10 +843,6 @@ void *decode_loop(void *arg)
+                 if (unpaused)
+                         continue;
+ 
+-                if (writable > 0) {
+-                        atomic_store(&sound->buffer_ready, 1);
+-                }
+-
+                 ma_uint32 frames_to_decode = (writable > sound->chunk_frames) ? sound->chunk_frames : writable;
+ 
+                 const CodecOps *ops = get_codec_ops(get_current_decoder_decoder_type());
+@@ -982,6 +989,7 @@ void *decode_loop(void *arg)
+                                 // counter and ring occupancy separately races with reads.
+                                 atomic_store_explicit(&sound->track_end_frame, sound->total_frames - read_ahead, memory_order_release);
+                                 atomic_store_explicit(&sound->decode_finished, true, memory_order_release);
++                                start_when_filled(sound);
+                                 atomic_store_explicit(&sound->fade_boundary, -1, memory_order_release);
+                                 atomic_store_explicit(&sound->clock_reset_ms, 0, memory_order_relaxed);
+ 
+@@ -1030,6 +1038,12 @@ void on_audio_frames(ma_device *device, void *pOutput, const void *input, ma_uin
+         (void)device;
+         (void)input;
+ 
++        // At the first callback, before anything plays: it writes to the log
++        if (!sound_s->audio_thread_priority_set) {
++                set_decode_thread_priority(pthread_self());
++                sound_s->audio_thread_priority_set = MA_TRUE;
++        }
++
+         // Prefill / early callbacks: output silence, don't consume the ring buffer
+         if (ma_device_get_state(device) != ma_device_state_started) {
+                 memset(pOutput, 0, frameCount * sound_s->channels * sizeof(float));
+@@ -1056,11 +1070,6 @@ void on_audio_frames(ma_device *device, void *pOutput, const void *input, ma_uin
+                 return;
+         }
+ 
+-        if (!sound_s->audio_thread_priority_set) {
+-                set_decode_thread_priority(pthread_self());
+-                sound_s->audio_thread_priority_set = MA_TRUE;
+-        }
+-
+         const ma_uint32 frameSize = sound_s->channels * sizeof(float);
+         ma_uint32 framesRemaining = frameCount;
+         ma_uint32 totalFramesRead = 0;
+@@ -1413,6 +1422,7 @@ int init_ring_buffer(sound_system_t *sound)
+         // 3 seconds of buffer regardless of sample rate
+         ma_uint32 rbFrames = sound->sample_rate * sound->ring_buffer_secs;
+ 
++        atomic_store(&sound->buffer_ready, 0);
+         atomic_store(&sound->decode_finished, false);
+         atomic_store(&sound->request_switch_metadata, false);
+ 

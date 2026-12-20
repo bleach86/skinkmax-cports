@@ -1,0 +1,205 @@
+diff --git a/include/miniaudio/miniaudio.h b/include/miniaudio/miniaudio.h
+index 10653cd..b31da72 100644
+--- a/include/miniaudio/miniaudio.h
++++ b/include/miniaudio/miniaudio.h
+@@ -53796,6 +53796,121 @@ static ma_result ma_linear_resampler_process_pcm_frames_s16(ma_linear_resampler*
+ }
+ 
+ 
++/* One biquad over stereo f32 frames in place, ma_biquad_process_pcm_frame_f32's arithmetic. */
++static void ma_biquad_process_f32_stereo(ma_biquad* pBQ, float* pFrames, ma_uint32 frameCount)
++{
++    const float b0 = pBQ->b0.f32;
++    const float b1 = pBQ->b1.f32;
++    const float b2 = pBQ->b2.f32;
++    const float a1 = pBQ->a1.f32;
++    const float a2 = pBQ->a2.f32;
++    float l1 = pBQ->pR1[0].f32;
++    float l2 = pBQ->pR2[0].f32;
++    float r1 = pBQ->pR1[1].f32;
++    float r2 = pBQ->pR2[1].f32;
++    const float* pEnd = pFrames + frameCount * 2;
++
++    for (; pFrames < pEnd; pFrames += 2) {
++        const float xl = pFrames[0];
++        const float xr = pFrames[1];
++        const float yl = b0*xl + l1;
++        const float yr = b0*xr + r1;
++
++        l1 = b1*xl - a1*yl + l2;
++        l2 = b2*xl - a2*yl;
++        r1 = b1*xr - a1*yr + r2;
++        r2 = b2*xr - a2*yr;
++
++        pFrames[0] = yl;
++        pFrames[1] = yr;
++    }
++
++    pBQ->pR1[0].f32 = l1;
++    pBQ->pR2[0].f32 = l2;
++    pBQ->pR1[1].f32 = r1;
++    pBQ->pR2[1].f32 = r2;
++}
++
++/*
++Stereo f32 downsampling with an even filter order (only biquads), with the same arithmetic as the
++general loop below so the output is identical. The general loop takes one input frame at a time
++through pResampler and the filter's structures. Here a block of input is filtered at once, a biquad
++after the other, and then the output is picked from it.
++*/
++static ma_result ma_linear_resampler_process_pcm_frames_f32_downsample_stereo(ma_linear_resampler* pResampler, const float* pFramesIn, ma_uint64* pFrameCountIn, float* pFramesOut, ma_uint64* pFrameCountOut)
++{
++    const ma_uint32 rateOut  = pResampler->config.sampleRateOut;
++    const ma_uint32 advInt   = pResampler->inAdvanceInt;
++    const ma_uint32 advFrac  = pResampler->inAdvanceFrac;
++    ma_uint64 inLeft         = *pFrameCountIn;
++    ma_uint64 outLeft        = *pFrameCountOut;
++    ma_uint32 timeInt        = pResampler->inTimeInt;
++    ma_uint32 timeFrac       = pResampler->inTimeFrac;
++    float block[2 * (2 + 256)];  /* x0 and x1, then the input */
++
++    while (outLeft > 0) {
++        /* The input the output left takes, and no more: what's filtered is consumed. */
++        const ma_uint64 need  = timeInt + (outLeft - 1) * advInt + (timeFrac + (outLeft - 1) * advFrac) / rateOut;
++        const ma_uint32 count = (ma_uint32)ma_min(ma_min(need, inLeft), 256);
++        ma_uint32 x1 = 1;           /* The frame of the block that's x1 */
++        ma_uint32 i;
++
++        block[0] = pResampler->x0.f32[0];
++        block[1] = pResampler->x0.f32[1];
++        block[2] = pResampler->x1.f32[0];
++        block[3] = pResampler->x1.f32[1];
++        MA_COPY_MEMORY(block + 4, pFramesIn, count * 2 * sizeof(float));
++        for (i = 0; i < pResampler->lpf.lpf2Count; i += 1) {
++            ma_biquad_process_f32_stereo(&pResampler->lpf.pLPF2[i].bq, block + 4, count);
++        }
++
++        while (outLeft > 0 && timeInt <= count + 1 - x1) {
++            const float* p;
++            float a;
++
++            x1 += timeInt;
++            p   = block + 2*(x1 - 1);
++            a   = timeFrac != 0 ? (float)timeFrac / rateOut : 0;
++
++            pFramesOut[0] = ma_mix_f32_fast(p[0], p[2], a);
++            pFramesOut[1] = ma_mix_f32_fast(p[1], p[3], a);
++            pFramesOut += 2;
++            outLeft    -= 1;
++
++            timeInt   = advInt;
++            timeFrac += advFrac;
++            if (timeFrac >= rateOut) {
++                timeFrac -= rateOut;
++                timeInt  += 1;
++            }
++        }
++
++        /* The rest of the block goes by before the next output. */
++        if (outLeft > 0) {
++            timeInt -= count + 1 - x1;
++            x1       = count + 1;
++        }
++
++        pResampler->x0.f32[0] = block[2*(x1 - 1) + 0];
++        pResampler->x0.f32[1] = block[2*(x1 - 1) + 1];
++        pResampler->x1.f32[0] = block[2*x1 + 0];
++        pResampler->x1.f32[1] = block[2*x1 + 1];
++
++        pFramesIn += count * 2;
++        inLeft    -= count;
++        if (inLeft == 0 && timeInt > 0) {
++            break;  /* Ran out of input data. */
++        }
++    }
++
++    pResampler->inTimeInt  = timeInt;
++    pResampler->inTimeFrac = timeFrac;
++    *pFrameCountIn        -= inLeft;
++    *pFrameCountOut       -= outLeft;
++
++    return MA_SUCCESS;
++}
++
+ static ma_result ma_linear_resampler_process_pcm_frames_f32_downsample(ma_linear_resampler* pResampler, const void* pFramesIn, ma_uint64* pFrameCountIn, void* pFramesOut, ma_uint64* pFrameCountOut)
+ {
+     const float* pFramesInF32;
+@@ -53809,6 +53924,10 @@ static ma_result ma_linear_resampler_process_pcm_frames_f32_downsample(ma_linear
+     MA_ASSERT(pFrameCountIn  != NULL);
+     MA_ASSERT(pFrameCountOut != NULL);
+ 
++    if (pResampler->config.channels == 2 && pFramesIn != NULL && pFramesOut != NULL && pResampler->lpf.lpf1Count == 0 && pResampler->config.sampleRateIn != pResampler->config.sampleRateOut) {
++        return ma_linear_resampler_process_pcm_frames_f32_downsample_stereo(pResampler, (const float*)pFramesIn, pFrameCountIn, (float*)pFramesOut, pFrameCountOut);
++    }
++
+     pFramesInF32       = (const float*)pFramesIn;
+     pFramesOutF32      = (      float*)pFramesOut;
+     frameCountIn       = *pFrameCountIn;
+diff --git a/src/sound/audio_file_info.c b/src/sound/audio_file_info.c
+index 1c8ebe5..d96163e 100644
+--- a/src/sound/audio_file_info.c
++++ b/src/sound/audio_file_info.c
+@@ -15,12 +15,19 @@
+ #include "miniaudio_libvorbis.h"
+ #include "webm.h"
+ 
++ma_uint32 playable_sample_rate(ma_uint32 sample_rate)
++{
++        while (sample_rate > 48000)
++                sample_rate /= 2;
++        return sample_rate;
++}
++
+ void get_file_info(const char *filename, ma_uint32 *sample_rate,
+                    ma_uint32 *channels, ma_format *format)
+ {
+         ma_decoder tmp;
+         if (ma_decoder_init_file(filename, NULL, &tmp) == MA_SUCCESS) {
+-                *sample_rate = tmp.outputSampleRate;
++                *sample_rate = playable_sample_rate(tmp.outputSampleRate);
+                 *channels = tmp.outputChannels;
+                 *format = tmp.outputFormat;
+                 ma_decoder_uninit(&tmp);
+diff --git a/src/sound/audio_file_info.h b/src/sound/audio_file_info.h
+index e04dfeb..d729215 100644
+--- a/src/sound/audio_file_info.h
++++ b/src/sound/audio_file_info.h
+@@ -26,6 +26,13 @@
+  */
+ void get_file_info(const char *filename, ma_uint32 *sample_rate, ma_uint32 *channels, ma_format *format);
+ 
++/**
++ * @brief The rate a file of this rate is decoded at.
++ *
++ * Skink Max's card plays up to 48000 Hz: the file's own rate, or halved until it's no more.
++ */
++ma_uint32 playable_sample_rate(ma_uint32 sample_rate);
++
+ /**
+  * @brief Gets detailed information about a Vorbis encoded audio file.
+  *
+diff --git a/src/sound/decoders.c b/src/sound/decoders.c
+index 62d7c97..bbab8de 100644
+--- a/src/sound/decoders.c
++++ b/src/sound/decoders.c
+@@ -60,6 +60,20 @@ static ma_result init_ma_decoder_wrapper(
+                 &decConfig,
+                 (ma_decoder *)decoder);
+ 
++        // More than the card plays: decoded at a rate it does, so what comes after the
++        // decoder has fewer samples to go through
++        if (result == MA_SUCCESS) {
++                ma_uint32 rate = ((ma_decoder *)decoder)->outputSampleRate;
++
++                decConfig.sampleRate = playable_sample_rate(rate);
++                // The filter is most of the work: half of miniaudio's usual 4
++                decConfig.resampling.linear.lpfOrder = 2;
++                if (decConfig.sampleRate != rate) {
++                        ma_decoder_uninit((ma_decoder *)decoder);
++                        result = ma_decoder_init_file(filepath, &decConfig, (ma_decoder *)decoder);
++                }
++        }
++
+         return (int)result;
+ }
+ 

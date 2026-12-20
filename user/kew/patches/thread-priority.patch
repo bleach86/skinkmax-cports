@@ -1,0 +1,44 @@
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index bbfda3a..e226ae5 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -476,31 +476,15 @@ void set_decode_thread_priority(pthread_t thread)
+         (void)thread;
+         setpriority(PRIO_PROCESS, 0, -8);
+ #elif defined(__linux__)
++        // Well ahead of the display, which can use all the CPU that's left. Not
++        // SCHED_RR: a decoder stuck in a loop would then stop the whole computer.
++        // It takes CAP_SYS_NICE, which the package gives kew.
++        (void)thread;
+ 
+-        struct sched_param param = {.sched_priority = 1};
+-        int ret = pthread_setschedparam(thread, SCHED_RR, &param);
+-
+-        if (ret != 0) {
+-
+-                // Direct SCHED_RR may fail because the process doesn't have CAP_SYS_NICE or an appropriate RLIMIT_RTPRIO.
+-
+-#if defined(USE_DBUS)
+-                // Ask RTKit to grant realtime priority to this thread.
+-                // If that isn't available, fall back to nice(-5).
+-
+-                if (!set_decode_thread_priority_rtkit()) {
+-                        setpriority(PRIO_PROCESS, 0, -5);
+-                        k_log("decode_loop: thread priority, nice -5 used");
+-                } else {
+-                        k_log("decode_loop: thread priority, rtkit used");
+-                }
+-#else
+-                setpriority(PRIO_PROCESS, 0, -5);
+-                k_log("decode_loop: thread priority, nice -5 used");
+-#endif
+-        } else {
+-                k_log("decode_loop: thread priority, SCHED_RR used directly");
+-        }
++        if (setpriority(PRIO_PROCESS, 0, -10) == 0)
++                k_log("decode_loop: thread priority, nice -10 used");
++        else
++                k_log("decode_loop: thread priority not raised: %s", strerror(errno));
+ 
+ #elif defined(__FreeBSD__)
+ 

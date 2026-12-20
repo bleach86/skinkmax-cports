@@ -1,0 +1,8 @@
+
+config NET_9P_SKINKMAX
+	tristate "The MiSTer's shared folder, over 9P"
+	depends on NET_9P && RISCV && 64BIT && OF
+	help
+	  The MiSTer's shared folder, for Skink Max: 9P2000.L to the MiSTer's
+	  main program (support/skinkmax in Main_MiSTer), which serves the
+	  folder ao486 and Minimig share.

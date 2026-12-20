@@ -3,7 +3,7 @@
 # driver built in; based on main/linux-lts
 pkgname = "linux-skinkmax"
 pkgver = "6.18.68"
-pkgrel = 4
+pkgrel = 7
 archs = ["riscv64"]
 build_style = "linux_kernel"
 configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]
@@ -45,6 +45,7 @@ _drivers = [
     ("skinkmax_rng", "drivers/char/hw_random", "HW_RANDOM_SKINKMAX"),
     ("skinkmax_fb", "drivers/video/fbdev", "FB_SKINKMAX"),
     ("skinkmax_eth", "drivers/net/ethernet", "SKINKMAX_ETH"),
+    ("skinkmax_share", "net/9p", "NET_9P_SKINKMAX"),
 ]
 
 
@@ -54,8 +55,9 @@ def post_patch(self):
         with open(self.files_path / "drivers" / f"Kconfig.{drv}") as kc:
             with open(self.cwd / ddir / "Kconfig", "a") as f:
                 f.write(kc.read())
+        # on a line of its own: a Makefile can end in a continued one
         with open(self.cwd / ddir / "Makefile", "a") as f:
-            f.write(f"obj-$(CONFIG_{sym}) += {drv}.o\n")
+            f.write(f"\nobj-$(CONFIG_{sym}) += {drv}.o\n")
     self.cp(self.files_path / "drivers/skinkmax_sound.h", "sound/drivers")
     self.cp(self.files_path / "dma.h", "arch/riscv/include/asm")
 

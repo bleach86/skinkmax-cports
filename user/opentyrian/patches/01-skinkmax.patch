@@ -2,7 +2,19 @@ diff --git a/src/loudness.c b/src/loudness.c
 index 666e143..9643cb5 100644
 --- a/src/loudness.c
 +++ b/src/loudness.c
-@@ -133,6 +133,12 @@ static void audioCallback(void *userdata, Uint8 *stream, int size)
+@@ -30,7 +30,11 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#ifdef SKINKMAX_OPL3
++#define OUTPUT_QUALITY 1  // 11 kHz, the samples' own: the music is a real chip's
++#else
+ #define OUTPUT_QUALITY 4  // 44.1 kHz
++#endif
+ 
+ int audioSampleRate = 0;
+ 
+@@ -133,6 +137,12 @@
  	Sint16 *const samples = (Sint16 *)stream;
  	const int samplesCount = size / sizeof (Sint16);
  

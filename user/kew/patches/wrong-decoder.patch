@@ -1,0 +1,89 @@
+diff --git a/src/sound/decoders.c b/src/sound/decoders.c
+index a364882..773103c 100644
+--- a/src/sound/decoders.c
++++ b/src/sound/decoders.c
+@@ -36,6 +36,8 @@ static void *first_decoder;
+ static _Atomic(void *) current_decoder = NULL;
+ static void *decoders[MAX_DECODERS];
+ static int decoder_index = -1;
++// decoders[0] was to follow the first one, but a song it can't be chained to comes next
++static atomic_bool next_replaced = false;
+ static atomic_int decoder_decoder_type = NONE;
+ 
+ /* Init decoder wrappers */
+@@ -534,6 +536,16 @@ void switch_decoder_index(void)
+         else
+                 decoder_index = 1 - decoder_index;
+ 
++        // Not the next song any more: without a decoder the next one gets a new device
++        if (atomic_exchange(&next_replaced, false) && decoders[decoder_index] != NULL) {
++                const CodecOps *ops = get_codec_ops(get_current_decoder_decoder_type());
++
++                if (ops)
++                        ops->uninit(decoders[decoder_index]);
++                free(decoders[decoder_index]);
++                decoders[decoder_index] = NULL;
++        }
++
+         atomic_store_explicit(&current_decoder, decoders[decoder_index], memory_order_release);
+ }
+ 
+@@ -591,6 +603,7 @@ void reset_decoders(void)
+         const CodecOps *ops = get_codec_ops(cur_implType);
+         set_current_decoder_decoder_type(NONE);
+         decoder_index = -1;
++        atomic_store(&next_replaced, false);
+ 
+         if (first_decoder != NULL) {
+                 if (ops) {
+@@ -631,6 +644,7 @@ void set_next_decoder(void *decoder, const enum decoder_type_t new_decoder_type)
+ 
+         const CodecOps *cur_ops = get_codec_ops(cur_decoder_type);
+         set_current_decoder_decoder_type(new_decoder_type);
++        atomic_store(&next_replaced, false);
+ 
+         if (decoder_index == -1 && first_decoder == NULL) {
+                 first_decoder = decoder;
+@@ -735,6 +749,9 @@ int prepare_next_decoder(const char *filepath, SongData *song, const CodecOps *o
+         bool same_impl_type = (cur_implType == ops->decoder_type);
+ 
+         if (current) {
++                // This song takes the place of the one chained before
++                ma_data_source_set_next(current, NULL);
++
+                 const CodecOps *cur_ops = get_codec_ops(cur_implType);
+                 if (cur_ops) {
+                         cur_ops->get_decoder_format(current, &format, &channels, &sampleRate, channel_map, MA_MAX_CHANNELS);
+@@ -785,6 +802,7 @@ int prepare_next_decoder(const char *filepath, SongData *song, const CodecOps *o
+         if (!sameFormat) {
+                 ops->uninit(decoder);
+                 free(decoder);
++                atomic_store(&next_replaced, decoder_index == -1 && decoders[0] != NULL);
+                 return -2;
+         }
+ 
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index 2c75fd6..c5b9a93 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -1279,15 +1279,17 @@ sound_result_t handle_codec(
+ 
+         format = ma_format_f32; // Hardcoded, float is used throughout
+ 
++        // Only the decoder's own type can read it: another's would take it for its own
+         void *decoder = get_current_decoder();
+-        if (decoder != NULL && ops.get_decoder_format)
++        bool same_type = decoder != NULL && ops.decoder_type == get_current_decoder_decoder_type();
++        if (same_type && ops.get_decoder_format)
+                 ops.get_decoder_format(decoder, &nFormat, &nChannels, &nSampleRate,
+                                        nChannelMap, MA_MAX_CHANNELS);
+ 
+         // sameFormat computation
+         bool sameFormat = false;
+-        if (ops.supportsGapless && decoder != NULL) {
+-                sameFormat = (ops.decoder_type == get_current_decoder_decoder_type() && format == nFormat && channels == nChannels &&
++        if (ops.supportsGapless && same_type) {
++                sameFormat = (format == nFormat && channels == nChannels &&
+                               sample_rate == nSampleRate);
+ #ifdef USE_FAAD
+                 if (ops.decoder_type == M4A && decoder != NULL) {

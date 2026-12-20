@@ -184,7 +184,7 @@ index 9b7138a..a5511fc 100644
          }
  
 diff --git a/src/sound/playback.c b/src/sound/playback.c
-index eb29d95..7e5773f 100644
+index eb29d95..58e4361 100644
 --- a/src/sound/playback.c
 +++ b/src/sound/playback.c
 @@ -14,6 +14,7 @@
@@ -231,7 +231,20 @@ index eb29d95..7e5773f 100644
          if (ma_device_is_started(&device)) {
                  ma_device_stop(&device);
          }
-@@ -339,6 +348,8 @@ void get_current_format_and_sample_rate(ma_format *format, ma_uint32 *sample_rat
+@@ -267,8 +276,11 @@ int init_playback_device(ma_context *context, sound_system_t *sound,
+                 device_initialized = true;
+         }
+ 
+-        if (sound_s->state != SOUND_STATE_PAUSED)
++        if (sound_s->state != SOUND_STATE_PAUSED) {
++                // Closing the last device paused them
++                chip_pause_all(false);
+                 sound_s->state = SOUND_STATE_PLAYING;
++        }
+ 
+         return 0;
+ }
+@@ -339,6 +351,8 @@ void get_current_format_and_sample_rate(ma_format *format, ma_uint32 *sample_rat
  
                  if (decoder != NULL)
                          *format = decoder->format;

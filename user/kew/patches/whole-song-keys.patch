@@ -1,0 +1,154 @@
+diff --git a/src/sound/playback.c b/src/sound/playback.c
+index 7e5773f..f352e38 100644
+--- a/src/sound/playback.c
++++ b/src/sound/playback.c
+@@ -106,11 +106,21 @@ bool request_crossfade(int fade_ms, int enter_song_ms)
+         return true;
+ }
+ 
++// Once a whole song is decoded the decode thread sleeps until its end
++static void wake_decode_thread(void)
++{
++        pthread_mutex_lock(&sound_s->decoder_mutex);
++        pthread_cond_signal(&sound_s->decoder_cond);
++        pthread_mutex_unlock(&sound_s->decoder_mutex);
++}
++
+ void seek_percentage(float percent)
+ {
+         if (percent >= 0.0f) {
+                 atomic_store(&seek_percent, percent);
+                 set_seek_requested(true);
++                if (sound_s)
++                        wake_decode_thread();
+         }
+ }
+ 
+@@ -203,6 +213,7 @@ void request_pause_playback(void)
+ {
+         if (sound_s->state != SOUND_STATE_PAUSED)
+                 atomic_store(&sound_s->request_pause, true);
++        wake_decode_thread();
+ 
+         chip_pause_all(true);
+ 
+@@ -390,6 +401,8 @@ bool is_skip_to_next(void)
+ void set_skip_to_next(bool value)
+ {
+         atomic_store(&skip_to_next, value);
++        if (value)
++                wake_decode_thread();
+ }
+ 
+ void clear_current_track(void)
+diff --git a/src/sound/sound.c b/src/sound/sound.c
+index a60692a..2c75fd6 100644
+--- a/src/sound/sound.c
++++ b/src/sound/sound.c
+@@ -91,11 +91,26 @@ static bool should_switch(ma_uint64 frames_to_read,
+         return at_end;
+ }
+ 
++// At the song's end the start of the one chained to it has been read too. When what's
++// been read is dropped, both are read again: the next from its start
++static void rewind_chained(ma_data_source *decoder, const CodecOps *ops)
++{
++        if (ma_data_source_get_current(decoder) == decoder)
++                return;
++
++        ma_data_source_set_current(decoder, decoder);
++
++        void *next = get_other_decoder();
++        if (next)
++                ops->seek_to_pcm_frame(next, 0, 0);
++}
++
+ static bool execute_seek(sound_system_t *sound, ma_data_source *decoder,
+                          ma_uint64 targetFrame, const CodecOps *ops)
+ {
+         bool was_paused = pb_is_paused();
+         stop_playback();
++        rewind_chained(decoder, ops);
+ 
+         ma_result result = ops->seek_to_pcm_frame(decoder, targetFrame, 0);
+ 
+@@ -104,6 +119,7 @@ static bool execute_seek(sound_system_t *sound, ma_data_source *decoder,
+                 ma_pcm_rb_reset(&pcm_rb);
+                 atomic_store(&sound->decode_finished, false);
+                 sound->current_frame = targetFrame;
++                lastCursor = 0;
+ 
+                 uint64_t played = atomic_load_explicit(&sound_s->track_frames_sent, memory_order_relaxed);
+                 sound->total_frames = played;
+@@ -217,6 +233,20 @@ void reset_ring_buffer(sound_system_t *sound)
+                 sound_system_play(sound);
+ }
+ 
++// On to the next song at once, dropping the rest of this one
++static void cut_song(sound_system_t *sound)
++{
++        atomic_store(&sound->request_switch_metadata, true);
++        atomic_store_explicit(&sound->fade_boundary, -1, memory_order_release);
++        atomic_store_explicit(&sound->clock_reset_ms, 0, memory_order_relaxed);
++        sound->fade_requested = false;
++        sound->fade_current_frame = 0;
++        sound->fade_enter_song_ms = 1;
++        sound->fade_seek_performed = false;
++
++        reset_ring_buffer(sound);
++}
++
+ void set_switch_decoder(bool value)
+ {
+         atomic_store(&sound_s->request_switch_decoder, value);
+@@ -850,6 +880,7 @@ void *decode_loop(void *arg)
+                                         void *paused_decoder = get_current_decoder();
+                                         if (paused_decoder != NULL)
+                                                 perform_seek_if_requested(sound, paused_decoder);
++                                        read_ahead = 0;
+                                         break;
+                                 }
+                         } else {
+@@ -916,7 +947,9 @@ void *decode_loop(void *arg)
+ 
+                                 while (atomic_load_explicit(&sound->decode_finished, memory_order_acquire) &&
+                                        atomic_load_explicit(&sound->decode_thread_running, memory_order_acquire) &&
+-                                       !atomic_load_explicit(&sound->request_switch_metadata, memory_order_acquire)) {
++                                       !atomic_load_explicit(&sound->request_switch_metadata, memory_order_acquire) &&
++                                       !atomic_load(&sound->request_pause) &&
++                                       !is_skip_to_next() && !is_seek_requested()) {
+ 
+                                         int rc = pthread_cond_timedwait(&sound->decoder_cond,
+                                                                         &sound->decoder_mutex,
+@@ -939,6 +972,12 @@ void *decode_loop(void *arg)
+ 
+                                 pthread_mutex_unlock(&sound->decoder_mutex);
+ 
++                                if (is_skip_to_next() && !atomic_load(&sound->request_switch_metadata)) {
++                                        read_ahead = 0;
++                                        cut_song(sound);
++                                        rewind_chained(decoder, ops);
++                                }
++
+                                 continue;
+                         } else {
+                                 result = ma_data_source_read_pcm_frames(decoder,
+@@ -984,17 +1023,8 @@ void *decode_loop(void *arg)
+                     should_switch(frames_to_read, result, (ma_uint64)cursor)) {
+ 
+                         if (cursor != lastCursor) { // mid-song switch, clear buffer
+-                                atomic_store(&sound->request_switch_metadata, true);
+-                                atomic_store_explicit(&sound->fade_boundary, -1, memory_order_release);
+-                                atomic_store_explicit(&sound->clock_reset_ms, 0, memory_order_relaxed);
+-                                sound->fade_requested = false;
+-                                sound->fade_current_frame = 0;
+-                                sound->fade_enter_song_ms = 1;
+-                                sound->fade_requested = false;
+-                                sound->fade_seek_performed = false;
+-
+                                 read_ahead = 0;
+-                                reset_ring_buffer(sound);
++                                cut_song(sound);
+                                 continue;
+ 
+                         } else { // end song, but play the remaining buffer

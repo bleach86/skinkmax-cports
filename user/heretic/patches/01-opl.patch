@@ -1,3 +1,35 @@
+diff --git a/src/i_oplmusic.c b/src/i_oplmusic.c
+index 54e7dac..7d0e632 100644
+--- a/src/i_oplmusic.c
++++ b/src/i_oplmusic.c
+@@ -942,6 +942,13 @@ static void VoiceKeyOn(opl_channel_data_t *channel,
+         voice->note = note;
+     }
+ 
++    // Skink Max: a voice that already has this instrument isn't programmed
++    // again below, so it's moved to this note's side here.
++    if (voice->current_instr != NULL && voice->reg_pan != channel->pan)
++    {
++        SetVoicePan(voice, channel->pan);
++    }
++
+     voice->reg_pan = channel->pan;
+ 
+     // Program the voice with the instrument data:
+@@ -1735,6 +1742,13 @@ static boolean I_OPL_InitMusic(void)
+         dmxoption = snd_dmxoption != NULL ? snd_dmxoption : "";
+     }
+ 
++    // Skink Max: with neither set, the songs in stereo, on the side the
++    // music puts each part, all 18 of the chip's voices used.
++    if (dmxoption[0] == '\0')
++    {
++        dmxoption = "-opl3 -reverse";
++    }
++
+     if (chip_type == OPL_INIT_OPL3 && strstr(dmxoption, "-opl3") != NULL)
+     {
+         opl_opl3mode = 1;
 diff --git a/opl/opl.c b/opl/opl.c
 index e99821c..a64a420 100644
 --- a/opl/opl.c

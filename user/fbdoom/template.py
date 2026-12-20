@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 6
+pkgrel = 7
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom at its 2.1.0 release's commit, for the files fbDOOM lacks
 _choco = "d61a8018fd43137342a587b6e05a487e8c3a566b"
@@ -12,7 +12,7 @@ make_dir = "fbdoom"
 make_use_env = True
 makedepends = ["libopl3-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["doom-wad-shareware"]
+depends = ["doom-wad-shareware", "libskinkmax>=1.1"]
 pkgdesc = "Doom on Skink Max's framebuffer, its music on the OPL3"
 license = "GPL-2.0-or-later"
 url = "https://github.com/maximevince/fbDOOM"

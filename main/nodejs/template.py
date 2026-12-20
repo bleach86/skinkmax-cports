@@ -1,6 +1,6 @@
 pkgname = "nodejs"
-pkgver = "26.13.1"
-pkgrel = 1
+pkgver = "26.15.1"
+pkgrel = 0
 build_style = "configure"
 configure_args = [
     "--ninja",
@@ -36,7 +36,7 @@ pkgdesc = "JavaScript runtime based on V8"
 license = "MIT"
 url = "https://nodejs.org"
 source = f"{url}/dist/v{pkgver}/node-v{pkgver}.tar.gz"
-sha256 = "60c6cdf11c3e9d5932fccd0eafae77f1152661584e129047684cb8646f228d3e"
+sha256 = "3808a6e303b9b02b02e559560489b21ea4e893defa0fbe2e99340ca551b928aa"
 debug_level = 1  # allow LTO build to not run out of mem
 hardening = ["!vis", "!cfi"]
 options = ["!cross"]

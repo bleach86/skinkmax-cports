@@ -1230,7 +1230,7 @@ def do_prune_sources(tgt):
             )
             exist.add(f"{tp.pkgname}-{tp.pkgver}")
         except errors.PackageException:
-            return None
+            return
 
     logger.get().out("Reading templates...")
     for tmpln in tmpls:
@@ -1668,14 +1668,15 @@ def do_print_build_deps(tgt):
     print(" ".join(sorted(set(mdeps))))
 
 
-def do_update_check(tgt):
+def do_update_check(tgt, dump_json=False):
+    import json
+
     from cbuild.core import update_check, template, chroot
 
     namelen = 0
-    verlen = 0
 
     def _do_readpkg(pkgn):
-        nonlocal namelen, verlen
+        nonlocal namelen
 
         tmpl = template.Template(
             pkgn,
@@ -1689,7 +1690,6 @@ def do_update_check(tgt):
             target="lint",
         )
 
-        verlen = max(len(tmpl.pkgver), verlen)
         namelen = max(len(tmpl.full_pkgname), namelen)
 
         return tmpl
@@ -1718,12 +1718,6 @@ def do_update_check(tgt):
     for pkg in pkgs:
         tmpls.append(_do_readpkg(pkg))
 
-    if len(tmpls) == 1:
-        cv = update_check.update_check(tmpls[0], opt_verbose)
-        for pv, nv in cv:
-            _print_upd(tmpls[0].full_pkgname, pv, nv)
-        return
-
     stmpls = sorted(
         tmpls,
         key=lambda tmpl: (
@@ -1731,11 +1725,22 @@ def do_update_check(tgt):
             tmpl.pkgname,
         ),
     )
+
+    if dump_json:
+        tmplret = []
+        for tmpl in stmpls:
+            cv, err = update_check.update_check(tmpl, opt_verbose, True)
+            tmplret.append(
+                [tmpl.full_pkgname, tmpl.pkgver, cv or [], err or []]
+            )
+        print(json.dumps(tmplret))
+        return
+
     for tmpl in stmpls:
         cv = update_check.update_check(tmpl, opt_verbose)
         # now we can actually print the versions
-        for pv, nv in cv:
-            _print_upd(tmpl.full_pkgname, pv, nv)
+        for nv in cv:
+            _print_upd(tmpl.full_pkgname, tmpl.pkgver, nv)
 
 
 def do_dump(tgt):
@@ -3368,7 +3373,11 @@ command_handlers = {
         check_unstage,
         "Try unstaging local packages against remote repositories",
     ),
-    "update-check": (do_update_check, "Check a template for upstream updates"),
+    "update-check": (do_update_check, "Check templates for upstream updates"),
+    "update-check-json": (
+        lambda cmd: do_update_check(cmd, True),
+        "Check templates for upstream updates in JSON format",
+    ),
     "zap": (do_zap, "Remove the bldroot"),
     "interactive": (do_interactive, "Enter interactive prompt"),
 }
@@ -3399,12 +3408,14 @@ def fire_cmd():
         # if aliased, get the rel name
         if alias_map:
             cmd = alias_map.get(cmd, fallback=cmd)
-        if cmd in command_handlers:
-            retcode = command_handlers[cmd][0](cmd)
-        else:
-            logger.get().out(f"\f[red]cbuild: invalid target {cmd}")
-            sys.exit(1)
-        return None
+        for sc in cmd.split():
+            if sc in command_handlers:
+                retcode = command_handlers[sc][0](sc)
+                if retcode:
+                    break
+            else:
+                logger.get().out(f"\f[red]cbuild: invalid target {sc}")
+                sys.exit(1)
 
     ret, failed = pkg_run_exc(bodyf)
 

@@ -1,7 +1,7 @@
 diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
---- a/drivers/dos/dosgus.c	2026-12-18 10:59:20.845001209 -0600
-+++ b/drivers/dos/dosgus.c	2026-12-18 10:59:28.197398632 -0600
-@@ -21,59 +21,63 @@
+--- a/drivers/dos/dosgus.c	2022-10-29 15:11:10.000000000 -0500
++++ b/drivers/dos/dosgus.c	2026-12-19 19:36:09.977770589 -0600
+@@ -21,59 +21,79 @@
  /*==============================================================================
    Driver for GUS cards under DOS
    Written by Andrew Zabolotny <bit@eltech.ru>
@@ -61,11 +61,27 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
 +
 +volatile uint8_t *__gus_ports;
 +static pthread_mutex_t gus_mutex;
++static pthread_once_t gus_mutex_once = PTHREAD_ONCE_INIT;
 +static pthread_t gus_irq_thread;
 +static int gus_irq_thread_running;
 +
++/* Recursive: the library's own calls nest, as on DOS. Made once, not at each
++   open: a program opens the card with the lock held, and making it again
++   then leaves the thread's list of its locks broken, and the thread never
++   ends */
++static void gus_mutex_init(void)
++{
++	pthread_mutexattr_t attr;
++
++	pthread_mutexattr_init(&attr);
++	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
++	pthread_mutex_init(&gus_mutex, &attr);
++	pthread_mutexattr_destroy(&attr);
++}
++
 +void __gus_lock(void)
 +{
++	pthread_once(&gus_mutex_once, gus_mutex_init);
 +	pthread_mutex_lock(&gus_mutex);
 +}
 +
@@ -101,7 +117,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  static unsigned short __gus_volume_table[512] = {
  	0x0000, 0x7000, 0x7ff0, 0x8800, 0x8ff0, 0x9400, 0x9800, 0x9c00,
-@@ -146,18 +150,20 @@
+@@ -146,18 +166,20 @@
   * Mark function as volatile: don't allow it to be inlined.
   * It *should* be slow, no need to make it work faster :-)
   */
@@ -130,7 +146,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  }
  
  static void __gus_stop_controller(unsigned char gf1reg)
-@@ -168,7 +174,7 @@
+@@ -168,7 +190,7 @@
  }
  
  /* Returns 1 if volume is already at given position */
@@ -139,7 +155,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
                                      unsigned char rate,
                                      unsigned char vol_ctrl)
  {
-@@ -221,57 +227,52 @@
+@@ -221,57 +243,52 @@
  	__gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
  }
  
@@ -218,7 +234,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  				if ((vcirq & GF1IRQ_WAVE) && (gus.wt_callback)
  					&& !(gus.eow_ignore & voice_mask)) {
  					DEBUG_OFS(5, 0xAF)
-@@ -329,18 +330,32 @@
+@@ -329,18 +346,32 @@
  #endif
  	}
  
@@ -257,7 +273,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  {
  	/* A relatively relaxed autodetection;
  	   We don't count on DRAM: GUS PnP could not have it
-@@ -348,39 +363,38 @@
+@@ -348,39 +379,38 @@
  	 */
  	__gus_select_voice(0);
  	__gus_stop_voice();
@@ -310,7 +326,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	/* Reset all IRQ sources */
  	__gus_outregb(GF1R_DMA_CONTROL, 0);
-@@ -396,36 +410,6 @@
+@@ -396,36 +426,6 @@
  	__gus_inregb(GF1R_SAMPLE_CONTROL);
  	__gus_inregb(GF1R_IRQ_SOURCE);
  
@@ -347,7 +363,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	__gus_outregb(GF1R_RESET, GF1M_MASTER_RESET | GF1M_OUTPUT_ENABLE | GF1M_MASTER_IRQ);
  	__gus_delay();
-@@ -436,39 +420,15 @@
+@@ -436,39 +436,15 @@
  	__gus_inregb(GF1R_SAMPLE_CONTROL);
  	__gus_inregb(GF1R_IRQ_SOURCE);
  
@@ -388,7 +404,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  /* Transfer a block of data into GUS DRAM through port I/O */
  static void __gus_transfer_io(unsigned long address, unsigned char *source,
                                unsigned long size, int flags)
-@@ -501,204 +461,6 @@
+@@ -501,204 +477,6 @@
  	}
  }
  
@@ -593,7 +609,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  static void __gus_detect_memory()
  {
  	unsigned int size;
-@@ -713,36 +475,54 @@
+@@ -713,36 +491,47 @@
  	gus.ram = size;
  }
  
@@ -602,7 +618,6 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  static void __gus_init()
  {
 -	char *gusenv = getenv("ULTRASND");
-+	pthread_mutexattr_t attr;
 +	void *ports;
 +	int fd;
  
@@ -632,12 +647,6 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
 +	}
 +	gus.fd = fd;
 +	__gus_ports = (volatile uint8_t *)ports;
-+
-+	/* Recursive: the library's own calls nest, as on DOS */
-+	pthread_mutexattr_init(&attr);
-+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-+	pthread_mutex_init(&gus_mutex, &attr);
-+	pthread_mutexattr_destroy(&attr);
  
  	gus.voices = 32;
  	gus.timer_ctl = GF1M_MASK_TIMER1 | GF1M_MASK_TIMER2;
@@ -663,7 +672,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	/* Reset the card */
  	__gus_reset(1);
-@@ -757,7 +537,9 @@
+@@ -757,7 +546,9 @@
  {
  	unsigned char vc;
  
@@ -674,7 +683,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	if (wave->format & GUS_WAVE_16BIT)
  		vc |= GF1VC_DATA16;
  	if (wave->format & GUS_WAVE_BACKWARD)
-@@ -771,7 +553,13 @@
+@@ -771,7 +562,13 @@
  	if (wave->format & GUS_WAVE_LOOP)
  		__gus_set_loop_end(vc, (wave->begin.memory << 4) + wave->loop_end);
  	else
@@ -689,7 +698,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	__gus_set_current(vc, (wave->begin.memory << 4) + wave_offset + 100);
  	__gus_outregb_slow(GF1R_VOICE_CONTROL, vc);
  }
-@@ -793,8 +581,6 @@
+@@ -793,8 +590,6 @@
  	top = gus.cmd_pool + gus.cmd_pool_top;
  
  #define GET_B	*src
@@ -698,7 +707,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	while (src < top) {
  		__gus_delay();
-@@ -804,33 +590,37 @@
+@@ -804,33 +599,37 @@
  			vmask = (1 << gus.cur_voice);
  			break;
  		  case PCMD_FREQ:
@@ -750,7 +759,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			gus.cur_wave[gus.cur_voice] = wave;
  			gus.kick_offs[gus.cur_voice] = wave_offset;
  			if (__gus_volume_ramp_to(0, GUS_VOLCHANGE_RAMP, GF1VL_IRQ)) {
-@@ -866,8 +656,6 @@
+@@ -866,8 +665,6 @@
  	}
  
  #undef GET_B
@@ -759,7 +768,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	gus.cmd_pool_ready = 0;
  	gus.cmd_pool_top = 0;
-@@ -908,12 +696,12 @@
+@@ -908,12 +705,12 @@
  	while (cur) {
  		__gus_mcb *next = cur->next;
  		if (cur != gus.mcb)
@@ -774,7 +783,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	gus.mcb->next = gus.mcb->prev = NULL;
  	gus.mcb->addr = 0;
-@@ -1092,7 +880,7 @@
+@@ -1092,7 +889,7 @@
  	/* If we have a considerable hole at the beginning of sample,
  	   create a free node describing the hole */
  	if (memaddr - best_min->addr >= DRAM_SPLIT_THRESHOLD) {
@@ -783,7 +792,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		newmcb->prev = best_min->prev;
  		newmcb->next = best_min;
  		newmcb->addr = best_min->addr;
-@@ -1112,7 +900,7 @@
+@@ -1112,7 +909,7 @@
  	if (memsize > DRAM_SPLIT_THRESHOLD) {
  		/* The next node cannot be free since free blocks are always glued
  		   together */
@@ -792,7 +801,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		best_min->size -= memsize;
  		newmcb->prev = best_min;
  		newmcb->next = best_min->next;
-@@ -1143,7 +931,7 @@
+@@ -1143,7 +940,7 @@
  				cur->next = next->next;
  				if (next->next)
  					next->next->prev = cur;
@@ -801,7 +810,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			}
  
  			/* If previous block is free, link current block with it */
-@@ -1152,7 +940,7 @@
+@@ -1152,7 +949,7 @@
  				cur->prev->next = cur->next;
  				if (cur->next)
  					cur->next->prev = cur->prev;
@@ -810,7 +819,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  			}
  			return;
  		}
-@@ -1189,6 +977,7 @@
+@@ -1189,6 +986,7 @@
  	gus_instrument_t **cur_instr;
  	gus_layer_t *cur_layer;
  	gus_wave_t *cur_wave, *wave_head;
@@ -818,7 +827,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	/* Remove the instrument from the list of registered instruments */
  	cur_instr = (gus_instrument_t **) & gus.instr;
-@@ -1202,6 +991,28 @@
+@@ -1202,6 +1000,28 @@
  	return -1;
  
  instr_loaded:
@@ -847,7 +856,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	wave_head = NULL;
  	for (cur_layer = instrument->info.layer; cur_layer;
  		 cur_layer = cur_layer->next)
-@@ -1213,12 +1024,12 @@
+@@ -1213,12 +1033,12 @@
  				__gus_mem_free(cur_wave->begin.memory);
  		}
  	if (wave_head)
@@ -864,7 +873,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	return 0;
  }
  
-@@ -1246,20 +1057,20 @@
+@@ -1246,20 +1066,20 @@
  	if (__gus_instrument_get(instrument->number.instrument))
  		return NULL;
  
@@ -890,7 +899,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		return NULL;
  	}
  	for (waves = 0, cur_layer = instrument->info.layer; cur_layer;
-@@ -1277,11 +1088,11 @@
+@@ -1277,11 +1097,11 @@
  	}
  
  	/* Allocate memory for waves */
@@ -906,7 +915,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  		return NULL;
  	}
  	for (cur_layer = instrument->info.layer, dest_layer = instr->info.layer;
-@@ -1357,78 +1168,45 @@
+@@ -1357,78 +1177,45 @@
  
  int gus_open(int card, size_t queue_buffer_size, int non_block)
  {
@@ -1004,7 +1013,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	gus_do_tempo(60);			/* Default is 60 Hz */
  
  	return 0;
-@@ -1436,9 +1214,12 @@
+@@ -1436,9 +1223,12 @@
  
  int gus_close(int card)
  {
@@ -1017,7 +1026,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	/* First reset the card: disable any operation it can currently perform */
  	__gus_reset(0);
  
-@@ -1446,22 +1227,26 @@
+@@ -1446,22 +1236,26 @@
  
  	/* Stop the timer */
  	gus_timer_stop();
@@ -1055,7 +1064,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
  	return 0;
  }
-@@ -1881,10 +1666,7 @@
+@@ -1881,10 +1675,7 @@
  
  int gus_dma_usage (int use)
  {
@@ -1067,9 +1076,8 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  }
 -
 -#endif /* DRV_ULTRA */
-diff -ruN a/drivers/dos/dosgus.h b/drivers/dos/dosgus.h
---- a/drivers/dos/dosgus.h	2026-12-18 10:59:20.846009304 -0600
-+++ b/drivers/dos/dosgus.h	2026-12-18 10:59:28.197677743 -0600
+--- a/drivers/dos/dosgus.h	2022-10-29 15:11:10.000000000 -0500
++++ b/drivers/dos/dosgus.h	2026-12-19 19:35:57.590634030 -0600
 @@ -20,38 +20,65 @@
  
  /*==============================================================================
@@ -1268,9 +1276,8 @@ diff -ruN a/drivers/dos/dosgus.h b/drivers/dos/dosgus.h
 +extern void __gus_unlock(void);
  
  #endif /* __DOSGUS_H__ */
-diff -ruN a/drivers/dos/libgus.h b/drivers/dos/libgus.h
---- a/drivers/dos/libgus.h	2026-12-18 10:59:20.847013928 -0600
-+++ b/drivers/dos/libgus.h	2026-12-18 10:59:28.197820314 -0600
+--- a/drivers/dos/libgus.h	2022-10-10 03:56:10.000000000 -0500
++++ b/drivers/dos/libgus.h	2026-12-19 19:35:57.590804760 -0600
 @@ -25,6 +25,10 @@
  	- Only one GUS card is supported (due to the fact that ULTRASND environment
  	  variable is used)

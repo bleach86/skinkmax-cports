@@ -726,11 +726,10 @@ int SDL_GameControllerRumble(SDL_GameController *gamecontroller,
 
 /* ------------------------------------------------------------------ audio */
 
-/* What Skink Max's sound plays: 48 kHz, stereo, 16 bits */
-#define PCM_RATE 48000
-/* A game that lets the samples change gets short periods */
+/* A game that lets the samples change gets short periods: this many frames
+   at 24000 Hz and over, and as long in time below it */
 #define SHORT_PERIOD 128
-/* Periods enough for about this many frames */
+/* Periods enough for about 21 ms: this many frames at 48000 Hz */
 #define PCM_FRAMES 1024
 
 static int audio_open;
@@ -762,7 +761,7 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int iscapture,
 									  SDL_AudioSpec *obtained,
 									  int allowed_changes)
 {
-	int period, periods;
+	int rate, period, frames, periods;
 
 	(void)device;
 	if (iscapture)
@@ -780,12 +779,6 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int iscapture,
 		smsdl_set_error("no callback: SDL_QueueAudio isn't here");
 		return 0;
 	}
-	if (desired->freq != PCM_RATE &&
-		!(allowed_changes & SDL_AUDIO_ALLOW_FREQUENCY_CHANGE))
-	{
-		smsdl_set_error("only %d Hz", PCM_RATE);
-		return 0;
-	}
 	if (desired->format != AUDIO_S16SYS &&
 		!(allowed_changes & SDL_AUDIO_ALLOW_FORMAT_CHANGE))
 	{
@@ -799,16 +792,23 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int iscapture,
 		return 0;
 	}
 
+	/* The sound card's nearest rate; a game that can't have another gets
+	   its own, which ALSA resamples if the card doesn't play it */
+	rate = desired->freq;
+	if (allowed_changes & SDL_AUDIO_ALLOW_FREQUENCY_CHANGE)
+		rate = SM_AudioRate(rate);
+
 	audio_spec = *desired;
-	audio_spec.freq = PCM_RATE;
+	audio_spec.freq = rate;
 	audio_spec.format = AUDIO_S16SYS;
 	if (audio_spec.channels != 1)
 		audio_spec.channels = 2;
 	period = (allowed_changes & SDL_AUDIO_ALLOW_SAMPLES_CHANGE) ||
 					 desired->samples == 0
-				 ? SHORT_PERIOD
+				 ? SHORT_PERIOD >> (rate <= 24000) >> (rate <= 12000)
 				 : desired->samples;
-	periods = PCM_FRAMES / period < 2 ? 2 : PCM_FRAMES / period;
+	frames = (int)((long long)PCM_FRAMES * rate / 48000);
+	periods = frames / period < 2 ? 2 : frames / period;
 	audio_spec.samples = (Uint16)period;
 	audio_spec.silence = 0;
 	audio_spec.size = (Uint32)period * audio_spec.channels * sizeof(Sint16);
@@ -824,7 +824,7 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int iscapture,
 	}
 	/* Paused until the game starts it, as SDL's */
 	SM_AudioPause(1);
-	if (SM_AudioOpen(PCM_RATE, 2, period, periods, audio_fill, NULL) != 0)
+	if (SM_AudioOpen(rate, 2, period, periods, audio_fill, NULL) != 0)
 	{
 		smsdl_set_error("no sound");
 		return 0;

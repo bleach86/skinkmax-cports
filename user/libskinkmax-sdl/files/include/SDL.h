@@ -16,7 +16,7 @@
  *               SDL's Linux driver numbers them, their changes as SDL's
  *               joystick events
  *   sound     : the game's callback, through libskinkmax's sound, at
- *               48 kHz, 16 bits, mono or stereo
+ *               16 bits, mono or stereo
  *
  * Build and link with pkg-config's skinkmax-sdl2.
  *
@@ -711,10 +711,10 @@ typedef struct SDL_AudioSpec
 
 typedef Uint32 SDL_AudioDeviceID;
 
-/* One output: 48 kHz (another rate only if a change is allowed), 16-bit
- * signed, mono or stereo; with a change of samples allowed, short
- * periods of 128 frames, so that a game timed by its callback stays
- * close. Paused until SDL_PauseAudioDevice(dev, 0) */
+/* One output, 16-bit signed, mono or stereo: at the rate asked for, or with
+ * a change allowed, the nearest the sound card plays; with a change of
+ * samples allowed, short periods, under 3 ms, so that a game timed by its
+ * callback stays close. Paused until SDL_PauseAudioDevice(dev, 0) */
 SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int iscapture,
 									  const SDL_AudioSpec *desired,
 									  SDL_AudioSpec *obtained,

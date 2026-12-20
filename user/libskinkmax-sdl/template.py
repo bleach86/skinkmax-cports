@@ -1,10 +1,11 @@
 pkgname = "libskinkmax-sdl"
 pkgver = "1.0"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]
 makedepends = ["libskinkmax-devel", "linux-headers"]
+depends = ["libskinkmax>=1.1"]
 pkgdesc = "SDL 2 and SDL 3 calls, but the video, for Skink Max's ports"
 license = "GPL-2.0-or-later AND Zlib"
 url = "https://github.com/bleach86/skinkmax-cports"

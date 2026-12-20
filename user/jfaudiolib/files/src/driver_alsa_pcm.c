@@ -30,10 +30,7 @@
 #include <pthread.h>
 #include <string.h>
 
-/* What Skink Max's sound hardware plays: 48 kHz, stereo, 16 bits */
-#define PCM_RATE      48000
-#define PERIOD_FRAMES 512
-#define PERIODS       4
+#define PERIODS 4
 
 enum {
     ALSAPCMErr_Error = -1,
@@ -104,19 +101,24 @@ static void playback(void *user, int16_t *buf, int frames)
 int ALSADrv_PCM_Init(int *mixrate, int *numchannels, int *samplebits, void *initdata)
 {
     pthread_mutexattr_t attr;
+    int rate, period;
 
     (void)initdata;
     if (Initialised) ALSADrv_PCM_Shutdown();
 
+    /* The rate the game asks for, if the card plays it: the mixer works at
+     * whatever it's told it has. About 11 ms a period */
+    rate = SM_AudioRate(*mixrate);
+    period = rate > 24000 ? 512 : rate > 12000 ? 256 : 128;
+
     /* Silence until playback begins */
     SM_AudioPause(1);
-    if (SM_AudioOpen(PCM_RATE, 2, PERIOD_FRAMES, PERIODS, playback, 0) != 0) {
+    if (SM_AudioOpen(rate, 2, period, PERIODS, playback, 0) != 0) {
         ErrorCode = ALSAPCMErr_Open;
         return ALSAPCMErr_Error;
     }
 
-    /* The mixer works at whatever rate it's told it has */
-    *mixrate = PCM_RATE;
+    *mixrate = rate;
     *numchannels = 2;
     *samplebits = 16;
     SampleBytes = 4;

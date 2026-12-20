@@ -1,11 +1,12 @@
 pkgname = "jfaudiolib"
 pkgver = "0_git20261207"
-pkgrel = 2
+pkgrel = 3
 _commit = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]
 makedepends = ["libgus-devel", "libopl3-devel", "libskinkmax-devel"]
+depends = ["libskinkmax>=1.1"]
 pkgdesc = "Apogee Sound System, as Jonathon Fowler's ports have it"
 license = "GPL-2.0-or-later"
 url = "https://github.com/jonof/jfaudiolib"

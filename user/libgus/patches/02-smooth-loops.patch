@@ -1,0 +1,14 @@
+--- a/drivers/dos/dosgus.c
++++ b/drivers/dos/dosgus.c
+@@ -560,7 +560,10 @@
+ 	}
+ 	__gus_set_loop_start(vc, (wave->begin.memory << 4) + wave->loop_start);
+ 	if (wave->format & GUS_WAVE_LOOP)
+-		__gus_set_loop_end(vc, (wave->begin.memory << 4) + wave->loop_end);
++		/* The chip goes back by the end less the start: a loop's whole
++		   length, the 1 for what __gus_set_loop_end takes off */
++		__gus_set_loop_end(vc, (wave->begin.memory << 4) +
++		                       wave->loop_end + 1);
+ 	else
+ 		/* A sample's last: the chip stops there still sounding it,
+ 		   interpolated toward the next byte, until its volume comes

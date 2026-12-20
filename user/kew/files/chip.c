@@ -5,7 +5,8 @@
  * sound, so the decoder gives kew silence, at the pace the song plays so
  * that kew's buffer stays as short as LEAD_MS; its first read starts the
  * song on the chip, and it ends when the song is done. kew's pause, stop
- * and volume go to the chip from playback.c and volume.c.
+ * and volume go to the chip from playback.c and volume.c. The spectrum gets
+ * the sound itself, recorded (chip_record.c).
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -20,6 +21,8 @@
 
 #include "chip.h"
 
+#include "audiobuffer.h"
+#include "chip_record.h"
 #include "common/common.h"
 #include "utils/k_log.h"
 
@@ -34,6 +37,12 @@
 #define CHANNELS 2
 /* How far the silence may run ahead of the song */
 #define LEAD_MS 250
+/* The spectrum's samples at a time, more than there are new each time it's
+   drawn */
+#define SHOWN 4096
+/* The quietest volume the spectrum makes up for: below it, what 8 bits
+   lose would show as bars */
+#define SHOWN_VOLUME 20
 /* Songs whose lengths are kept, from their tags to their decoders */
 #define LENGTHS 8
 
@@ -84,13 +93,21 @@ static int known_length(const char *path)
         return length;
 }
 
+/* No song on a chip: the card free to play at another rate */
+static void off_chip(int kind)
+{
+        on_chip[kind] = NULL;
+        chip_record_close();
+}
+
 /* kew leaving: the chips quiet and closed for other programs */
 static void close_all(void)
 {
         pthread_mutex_lock(&lock);
         chip_close(CHIP_GUS);
         chip_close(CHIP_OPL);
-        on_chip[CHIP_GUS] = on_chip[CHIP_OPL] = NULL;
+        off_chip(CHIP_GUS);
+        off_chip(CHIP_OPL);
         pthread_mutex_unlock(&lock);
 }
 
@@ -158,7 +175,7 @@ static ma_result chip_read(ma_data_source *source, void *out, ma_uint64 count,
                         if (on_chip[k] && on_chip[k] != c) {
                                 chip_stop(k);
                                 on_chip[k]->state = DONE;
-                                on_chip[k] = NULL;
+                                off_chip(k);
                         }
                 if (!exit_set) {
                         atexit(close_all);
@@ -188,7 +205,7 @@ static ma_result chip_read(ma_data_source *source, void *out, ma_uint64 count,
                         if (chip_done(c->kind, c->length_ms, (int)played_ms)) {
                                 chip_stop(c->kind);
                                 if (on_chip[c->kind] == c)
-                                        on_chip[c->kind] = NULL;
+                                        off_chip(c->kind);
                                 c->state = DONE;
                         } else {
                                 due = (ma_uint64)(played_ms + LEAD_MS) * RATE / 1000;
@@ -230,7 +247,7 @@ static ma_result chip_seek(ma_data_source *source, ma_uint64 frame)
         pthread_mutex_lock(&lock);
         if (on_chip[c->kind] == c) {
                 chip_stop(c->kind);
-                on_chip[c->kind] = NULL;
+                off_chip(c->kind);
         }
         c->state = NEW;
         c->cursor = 0;
@@ -312,7 +329,7 @@ void chip_decoder_uninit(void *decoder)
         pthread_mutex_lock(&lock);
         if (c->kind && on_chip[c->kind] == c) {
                 chip_close(c->kind);
-                on_chip[c->kind] = NULL;
+                off_chip(c->kind);
         }
         pthread_mutex_unlock(&lock);
         ma_data_source_uninit(&c->base);
@@ -390,5 +407,37 @@ void chip_volume_all(float v)
         volume = percent;
         chip_volume(CHIP_GUS, percent);
         chip_volume(CHIP_OPL, percent);
+        pthread_mutex_unlock(&lock);
+}
+
+/* ----------------------------------------------------- the spectrum */
+
+bool chip_has_visualizer(void)
+{
+        return chip_record_available();
+}
+
+/* As loud as the song is, whatever kew's volume, as for other music */
+void chip_update_visualizer(void)
+{
+        static float samples[SHOWN];
+        float gain;
+        int i, n;
+
+        /* A song being put on a chip has the lock for a while */
+        if (pthread_mutex_trylock(&lock) != 0)
+                return;
+        if ((on_chip[CHIP_GUS] || on_chip[CHIP_OPL]) && !paused) {
+                gain = 100.0f / (volume > SHOWN_VOLUME ? volume : SHOWN_VOLUME);
+                do {
+                        n = chip_record_read(samples, SHOWN, RATE);
+                        for (i = 0; i < n; i++)
+                                samples[i] *= gain;
+                        if (n < 0)
+                                reset_audio_buffer();
+                        else
+                                add_visualizer_samples(samples, n, RATE);
+                } while (n == SHOWN);
+        }
         pthread_mutex_unlock(&lock);
 }

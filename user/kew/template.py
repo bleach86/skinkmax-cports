@@ -1,6 +1,6 @@
 pkgname = "kew"
 pkgver = "4.4.5"
-pkgrel = 3
+pkgrel = 6
 build_style = "makefile"
 # kew's Makefile sets CFLAGS itself but only appends to DEFINES. NDEBUG:
 # miniaudio's asserts cost a fifth of FLAC decoding; kew has none of its own
@@ -10,6 +10,7 @@ make_install_args = ["ARCH=riscv64", "PREFIX=/usr", "USE_DBUS=0"]
 make_use_env = True
 hostmakedepends = ["gettext", "libcap-progs", "pkgconf"]
 makedepends = [
+    "alsa-lib-devel",
     "chafa-devel",
     "faad2-devel",
     "fftw-devel",
@@ -44,6 +45,7 @@ options = ["!check"]
 
 def post_extract(self):
     # Skink Max's own: music its GUS and OPL3 play, as a decoder
-    # (patches/skinkmax-chips.patch hooks it in)
-    for f in ["chip.c", "chip.h"]:
+    # (patches/skinkmax-chips.patch hooks it in), and recorded by its SB16 for
+    # the spectrum
+    for f in ["chip.c", "chip.h", "chip_record.c", "chip_record.h"]:
         self.cp(self.files_path / f, "src/sound")

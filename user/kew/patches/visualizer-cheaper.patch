@@ -1,0 +1,298 @@
+diff --git a/src/kew.c b/src/kew.c
+index b30e856..7d0fe92 100644
+--- a/src/kew.c
++++ b/src/kew.c
+@@ -361,10 +361,11 @@ gboolean mainloop_callback(gpointer data)
+ 
+         RenderContext *ctx = get_render_context();
+ 
+-        // Throttle updates depending on current view
++        // Throttle updates depending on current view. The visualizer's
++        // every third tick, 50 ms: much faster costs more than it shows
+         gboolean should_run =
+             has_active_animation ||
+-            (update_counter % 2 == 0 && ctx->render_often) ||
++            (update_counter % 3 == 0 && ctx->render_often) ||
+             (update_counter % 4 == 0 && ctx->render_search) ||
+             update_counter % 6 == 0;
+ 
+diff --git a/src/sound/audiobuffer.c b/src/sound/audiobuffer.c
+index 2038f25..d1624ba 100644
+--- a/src/sound/audiobuffer.c
++++ b/src/sound/audiobuffer.c
+@@ -7,16 +7,23 @@
+  */
+ #include "audiobuffer.h"
+ 
++#include <math.h>
+ #include <stdatomic.h>
+ #include <string.h>
+ 
+ static int fft_size = 2048;
+-static int hop_size = 512;
+ static int fft_size_milliseconds = 45;
+-static int write_head = 0;
+ static bool buffer_ready = false;
+ 
++// The samples the bars are made from: the last fft_size, sliding
+ static float audio_buffer[MAX_BUFFER_SIZE];
++static int window_filled = 0;
++// The half-band filter's: the samples before, and whether one is owed
++static float filter_past[6];
++static int filter_odd = 0;
++
++// No more than half the smallest window, 8 kHz's
++#define WINDOW_CHUNK 256
+ 
+ #define VIZ_RB_SIZE 262144
+ #define VIZ_RB_MASK (VIZ_RB_SIZE - 1) // only valid if VIZ_RB_SIZE is power of two
+@@ -74,57 +81,128 @@ void visualizer_ringbuffer_push(const float *src, ma_uint32 frames, ma_uint32 ch
+         atomic_store_explicit(&viz_rb_write, (write + total) & VIZ_RB_MASK, memory_order_release);
+ }
+ 
+-void prepare_visualizer_audiobuffer(ma_uint32 sample_rate, ma_uint32 channels)
++// The bars stop at 10 kHz, so from 44.1 kHz up every other sample does, after a
++// half-band filter: half the work for the FFT.
++static int window_step(ma_uint32 sample_rate)
+ {
+-        ma_uint32 write = atomic_load_explicit(&viz_rb_write, memory_order_acquire);
+-        ma_uint32 read  = atomic_load_explicit(&viz_rb_read, memory_order_relaxed);
+-        ma_uint32 available = (write - read + VIZ_RB_SIZE) % VIZ_RB_SIZE;
++        return sample_rate >= 44100 ? 2 : 1;
++}
+ 
+-        int want_fft_samples = (int)(fft_size_milliseconds * sample_rate / 1000.0f);
+-        fft_size = closest_power_of_two(want_fft_samples);
+-        if (fft_size > MAX_BUFFER_SIZE)
+-                fft_size = MAX_BUFFER_SIZE;
++ma_uint32 get_visualizer_rate(ma_uint32 sample_rate)
++{
++        return sample_rate / window_step(sample_rate);
++}
++
++// The filter's level at freq, in dB: 0 low down, falling towards the top bars
++float get_visualizer_response(float freq, ma_uint32 sample_rate)
++{
++        if (window_step(sample_rate) == 1)
++                return 0.0f;
+ 
+-        ma_uint32 samples_per_frame = (ma_uint32)(sample_rate * 0.034f) * channels;
+-        hop_size = (ma_uint32)(sample_rate * 0.034f);
++        float w = 2.0f * (float)M_PI * freq / sample_rate;
+ 
+-        if (available < samples_per_frame)
++        return 20.0f * log10f(0.5f + (9.0f * cosf(w) - cosf(3.0f * w)) / 16.0f);
++}
++
++// Moves the window on by frames samples, one channel, the newest last
++static void window_add(const float *mono, int frames, int step)
++{
++        static float x[WINDOW_CHUNK + 6]; // the last 6 samples, then the new ones
++        int n = 0;
++
++        if (step == 1) {
++                n = frames;
++                memmove(audio_buffer, audio_buffer + n, (fft_size - n) * sizeof(float));
++                memcpy(audio_buffer + fft_size - n, mono, n * sizeof(float));
++        } else {
++                memcpy(x, filter_past, sizeof(filter_past));
++                memcpy(x + 6, mono, frames * sizeof(float));
++                memcpy(filter_past, x + frames, sizeof(filter_past));
++
++                n = (frames + filter_odd) / 2;
++                memmove(audio_buffer, audio_buffer + n, (fft_size - n) * sizeof(float));
++                float *out = audio_buffer + fft_size - n;
++
++                for (const float *p = x + (filter_odd ? 0 : 1); p < x + frames; p += 2)
++                        *out++ = 0.5f * p[3] + (9.0f / 32.0f) * (p[2] + p[4]) - (1.0f / 32.0f) * (p[0] + p[6]);
++
++                filter_odd ^= frames & 1;
++        }
++
++        window_filled += n;
++        if (window_filled >= fft_size) {
++                window_filled = fft_size;
++                set_buffer_ready(true);
++        }
++}
++
++static void window_set_rate(ma_uint32 sample_rate)
++{
++        int size = closest_power_of_two(fft_size_milliseconds * get_visualizer_rate(sample_rate) / 1000.0f);
++
++        if (size > MAX_BUFFER_SIZE)
++                size = MAX_BUFFER_SIZE;
++        if (size != fft_size) {
++                reset_audio_buffer();
++                fft_size = size;
++        }
++}
++
++void add_visualizer_samples(const float *mono, int frames, ma_uint32 sample_rate)
++{
++        window_set_rate(sample_rate);
++
++        for (int n; frames > 0; mono += n, frames -= n) {
++                n = frames < WINDOW_CHUNK ? frames : WINDOW_CHUNK;
++                window_add(mono, n, window_step(sample_rate));
++        }
++}
++
++void prepare_visualizer_audiobuffer(ma_uint32 sample_rate, ma_uint32 channels)
++{
++        static float mono[WINDOW_CHUNK];
++        ma_uint32 write = atomic_load_explicit(&viz_rb_write, memory_order_acquire);
++        ma_uint32 read = atomic_load_explicit(&viz_rb_read, memory_order_relaxed);
++        ma_uint32 available = ((write - read) & VIZ_RB_MASK) / channels;
++        ma_uint32 hop = sample_rate * 0.034f;
++
++        if (available < hop)
+                 return;
+ 
+-        // If lagging, skip ahead to stay in sync
+-        ma_uint32 period_samples = (ma_uint32)(sample_rate * 0.300f) * channels;
+-        if (available > period_samples) {
+-                read = (read + (available - period_samples)) & VIZ_RB_MASK;
+-                available = period_samples;
++        // The sound is up to this far behind what's been handed over. Drawing
++        // slower than a hop at a time takes more at once, so it stays in sync.
++        ma_uint32 behind = sample_rate * 0.300f;
++        ma_uint32 frames = available > behind + hop ? available - behind : hop;
++
++        // Only as many as the window holds can show
++        ma_uint32 window = closest_power_of_two(fft_size_milliseconds * sample_rate / 1000.0f);
++        if (frames > window) {
++                read += (frames - window) * channels;
++                frames = window;
+         }
+ 
+-        ma_uint32 to_consume = samples_per_frame;
++        while (frames > 0) {
++                ma_uint32 n = frames < WINDOW_CHUNK ? frames : WINDOW_CHUNK;
+ 
+-        while (to_consume >= channels && write_head < fft_size) {
+-                float sum = 0.0f;
+-                for (ma_uint32 ch = 0; ch < channels; ch++) {
+-                        sum += viz_rb[(read + ch) & VIZ_RB_MASK];
+-                }
+-                read += channels;
+-                to_consume -= channels;
+-                audio_buffer[write_head++] = sum / channels;
+-
+-                if (write_head >= fft_size) {
+-                        set_buffer_ready(true);
+-                        memmove(audio_buffer, audio_buffer + hop_size,
+-                                sizeof(float) * (fft_size - hop_size));
+-                        write_head -= hop_size;
+-                        break;
++                for (ma_uint32 i = 0; i < n; i++) {
++                        float sum = 0.0f;
++
++                        for (ma_uint32 ch = 0; ch < channels; ch++)
++                                sum += viz_rb[read++ & VIZ_RB_MASK];
++                        mono[i] = channels == 2 ? sum * 0.5f : sum / channels;
+                 }
++                add_visualizer_samples(mono, n, sample_rate);
++                frames -= n;
+         }
+ 
+-        atomic_store_explicit(&viz_rb_read, read, memory_order_relaxed);
++        atomic_store_explicit(&viz_rb_read, read & VIZ_RB_MASK, memory_order_relaxed);
+ }
+ 
+ void reset_audio_buffer(void)
+ {
+-        memset(audio_buffer, 0, sizeof(ma_int32) * MAX_BUFFER_SIZE);
+-        write_head = 0;
++        memset(audio_buffer, 0, fft_size * sizeof(float));
++        memset(filter_past, 0, sizeof(filter_past));
++        filter_odd = window_filled = 0;
+         set_buffer_ready(false);
+ }
+ 
+diff --git a/src/sound/audiobuffer.h b/src/sound/audiobuffer.h
+index d5e424c..afc06fa 100644
+--- a/src/sound/audiobuffer.h
++++ b/src/sound/audiobuffer.h
+@@ -105,4 +105,24 @@ void visualizer_ringbuffer_push(const float *src, ma_uint32 frames, ma_uint32 ch
+  */
+ void prepare_visualizer_audiobuffer(ma_uint32 sample_rate, ma_uint32 channels);
+ 
++/**
++ * @brief Adds samples to the spectrum visualizer's window, in place of the ringbuffer's.
++ *
++ * @param mono The samples, one channel.
++ * @param frames How many.
++ * @param sample_rate Their sample rate.
++ *
++ */
++void add_visualizer_samples(const float *mono, int frames, ma_uint32 sample_rate);
++
++/**
++ * @brief The rate of the samples in the audio buffer, for audio at sample_rate.
++ */
++ma_uint32 get_visualizer_rate(ma_uint32 sample_rate);
++
++/**
++ * @brief How loud the audio buffer has a frequency, against the audio, in dB.
++ */
++float get_visualizer_response(float freq, ma_uint32 sample_rate);
++
+ #endif
+diff --git a/src/ui/common_ui.c b/src/ui/common_ui.c
+index cff58b9..a38a99b 100644
+--- a/src/ui/common_ui.c
++++ b/src/ui/common_ui.c
+@@ -740,6 +740,11 @@ uint32_t utf8_next(const char *s, int *bytes_consumed)
+ 
+ int codepoint_display_width(uint32_t cp)
+ {
++        // Most of a screen: ASCII, lines, blocks and Braille dots
++        if ((cp >= 0x20 && cp < 0x7f) || (cp >= 0x2500 && cp <= 0x259f) ||
++            (cp >= 0x2800 && cp <= 0x28ff))
++                return 1;
++
+         switch (cp) {
+         // Stars
+         case 0x2B50:  // ⭐ White Medium Star
+diff --git a/src/ui/visuals.c b/src/ui/visuals.c
+index 3636ec3..2221e5a 100644
+--- a/src/ui/visuals.c
++++ b/src/ui/visuals.c
+@@ -14,6 +14,7 @@
+ 
+ #include "common/appstate.h"
+ 
++#include "sound/audiobuffer.h"
+ #include "sound/sound_facade.h"
+ 
+ #include <complex.h>
+@@ -498,7 +499,8 @@ static sound_system_t *sound_s;
+ static float *fft_input = NULL;
+ static fftwf_plan fft_plan = NULL;
+ static fftwf_complex *fft_output = NULL;
+-static ma_uint32 sample_rate = 0;
++static ma_uint32 sample_rate = 0; // the audio buffer's
++static ma_uint32 audio_rate = 0;
+ static float bar_height[MAX_BARS] = {0.0f};
+ static float display_magnitudes[MAX_BARS] = {0.0f};
+ static float magnitudes[MAX_BARS] = {0.0f};
+@@ -654,7 +656,7 @@ void fill_eq_bands(const fftwf_complex *fft_output, int buffer_size,
+                 float octaves_above_ref = log2f(freq / reference_freq);
+                 float correction =
+                     fmaxf(octaves_above_ref, 0.0f) * correction_per_octave;
+-                band_db[i] += correction;
++                band_db[i] += correction - get_visualizer_response(center, audio_rate);
+         }
+ }
+ 
+@@ -1266,7 +1268,8 @@ void draw_spectrum_visualizer_to_buf(const Model *model, DrawBuffer *buf, sound_
+         }
+ 
+         int bit_depth = sound_system_get_bit_depth(sound_s);
+-        sample_rate = sound_system_get_sample_rate(sound_s);
++        audio_rate = sound_system_get_sample_rate(sound_s);
++        sample_rate = get_visualizer_rate(audio_rate);
+ 
+         calc_magnitudes(height, num_bars, sound_system_get_audio_buffer(sound_s), bit_depth, fft_input,
+                         fft_output, fft_size, magnitudes, fft_plan, display_magnitudes);

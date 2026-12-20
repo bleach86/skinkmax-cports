@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 54516d1..e040696 100644
+index 54516d1..6aba061 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -186,6 +186,8 @@ CXXFLAGS = $(COMMONFLAGS) -std=gnu++20 -D_ISOC11_SOURCE
@@ -7,7 +7,7 @@ index 54516d1..e040696 100644
  # Libraries
  LIBS = -lm -lopusfile -lglib-2.0 -lpthread $(PKG_LDFLAGS)
 +# Skink Max: music its GUS and OPL3 play (src/sound/chip.c)
-+LIBS += -lchipplay
++LIBS += -lchipplay -lasound
  LIBS += -lstdc++
  
  LDFLAGS += -logg -lz
@@ -15,7 +15,7 @@ index 54516d1..e040696 100644
         src/utils/choose_album_art.c \
         src/sound/sound_facade.c src/sound/sound.c src/sound/m4a.c src/sound/audiobuffer.c \
         src/sound/decoders.c src/sound/audio_file_info.c src/sound/playback.c src/sound/volume.c \
-+       src/sound/chip.c \
++       src/sound/chip.c src/sound/chip_record.c \
         src/sys/sys_integration.c src/sys/notifications.c src/sys/mpris.c src/sys/discord_rpc.c \
         src/ops/playback_ops.c src/ops/playback_clock.c src/ops/search_ops.c src/ops/search_match.c src/ops/playback_system.c \
         src/ops/playlist_ops.c src/ops/library_ops.c src/ops/track_manager.c src/ops/playback_state.c \
@@ -266,6 +266,30 @@ index b2486f6..de6aef7 100644
          default:
                  return -1;
          }
+diff --git a/src/sound/sound_facade.c b/src/sound/sound_facade.c
+index 8af790d..b019a2a 100644
+--- a/src/sound/sound_facade.c
++++ b/src/sound/sound_facade.c
+@@ -21,6 +21,7 @@
+ #include "common/model.h"
+ #include "loader/song_loader.h"
+ 
++#include "chip.h"
+ #include "decoders.h"
+ #include "playback.h"
+ #include "sound.h"
+@@ -417,7 +418,10 @@ sound_result_t sound_system_update_audio_buffer(const sound_system_t *system)
+         if (!system)
+                 return SOUND_ERROR_NOT_INITIALIZED;
+ 
+-        prepare_visualizer_audiobuffer(system->sample_rate, system->channels);
++        if (get_current_decoder_decoder_type() == CHIP)
++                chip_update_visualizer();
++        else
++                prepare_visualizer_audiobuffer(system->sample_rate, system->channels);
+ 
+         return SOUND_OK;
+ }
 diff --git a/src/sound/volume.c b/src/sound/volume.c
 index 406fad4..2908445 100644
 --- a/src/sound/volume.c
@@ -285,23 +309,24 @@ index 406fad4..2908445 100644
 +        chip_volume_all(volume);
  }
 diff --git a/src/ui/components.c b/src/ui/components.c
-index b6db925..2c9476a 100644
+index b6db925..cafbea5 100644
 --- a/src/ui/components.c
 +++ b/src/ui/components.c
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,8 @@
  #include "common_ui.h"
  #include "settings.h"
  #include "sound/audiotypes.h"
++#include "sound/chip.h"
 +#include "sound/decoders.h"
  
  #include "ui/playlist_ui.h"
  #include "ui/render_ui.h"
-@@ -2480,6 +2481,10 @@ ComponentMsg component_visualizer(const Model *model, k_Rect region, DrawBuffer
+@@ -2480,6 +2482,10 @@ ComponentMsg component_visualizer(const Model *model, k_Rect region, DrawBuffer
          if (ui->visualizer_mode == VIZ_OFF)
                  return (ComponentMsg){0};
  
-+        /* Music on the sound chips: no samples here to show */
-+        if (get_current_decoder_decoder_type() == CHIP)
++        /* Music on the sound chips, where the card can't record them */
++        if (get_current_decoder_decoder_type() == CHIP && !chip_has_visualizer())
 +                return (ComponentMsg){0};
 +
          int height = region.height;

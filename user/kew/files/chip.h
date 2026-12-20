@@ -61,6 +61,11 @@ void chip_get_file_info(const char *path, ma_format *format,
                         ma_uint32 *channels, ma_uint32 *sample_rate,
                         ma_channel *channel_map);
 
+/* The spectrum's samples, from what the chips are playing. Whether it can
+   be shown at all: not where the card can't record */
+void chip_update_visualizer(void);
+bool chip_has_visualizer(void);
+
 /* kew paused, stopped or playing again, and its volume (1.0: full) */
 void chip_pause_all(bool paused);
 void chip_volume_all(float volume);

@@ -1,0 +1,53 @@
+--- a/drivers/drv_ultra.c
++++ b/drivers/drv_ultra.c
+@@ -192,7 +192,7 @@
+ 	gus_layer_t layer;
+ 	gus_wave_t wave;
+ 	unsigned char *buffer;
+-	unsigned int length, loopstart, loopend;
++	unsigned int length, loopstart, loopend, width, i;
+ 
+ 	(void)type;
+ 	if (s->length > MAX_SAMPLE_SIZE) {
+@@ -229,8 +229,14 @@
+ 		loopend <<= 1;
+ 	}
+ 
++	/* The card blends each sample with the one after it, a loop's last too:
++	   a loop is followed by its first again, or played both ways its last */
++	width = (s->flags & SF_16BITS) ? 2 : 1;
++	if (!(s->flags & (SF_LOOP | SF_BIDI)) || loopend <= loopstart)
++		width = 0;
++
+ 	/* Load sample into normal memory */
+-	if (!(buffer = (unsigned char *) MikMod_malloc(length))) {
++	if (!(buffer = (unsigned char *) MikMod_malloc(length + width))) {
+ 		MikMod_errno = MMERR_SAMPLE_TOO_BIG;
+ 		return -1;
+ 	}
+@@ -240,6 +246,11 @@
+ 		return -1;
+ 	}
+ 
++	for (i = 0; i < width; i++)
++		buffer[loopend + i] = buffer[((s->flags & SF_BIDI) ?
++		                              loopend - width : loopstart) + i];
++	length += width;
++
+ 	samples[handle] = s;
+ 
+ 	memset(&wave, 0, sizeof(wave));
+@@ -307,10 +318,11 @@
+ 	if (!s)
+ 		return 0;
+ 
++	/* and one more, after a loop */
+ 	if (s->flags & SF_16BITS)
+-		return ((s->length << 1) + 31) & ~31;
++		return (((s->length + 1) << 1) + 31) & ~31;
+ 	else
+-		return ( s->length       + 15) & ~15;
++		return ( s->length + 1         + 15) & ~15;
+ }
+ 
+ /* The player thread: a tick each time timer 1's IRQ wakes it */

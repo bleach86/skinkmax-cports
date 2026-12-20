@@ -25,9 +25,15 @@ asyncmap 0
 noauth
 
 # The address is the MiSTer's to give; the network beyond it is reached
-# through it
+# through it, or through eth0 when there's one (/etc/dhcpcd.conf), whose
+# route has a lower metric
 noipdefault
 defaultroute
+defaultroute-metric 5000
+
+# /etc/ppp/options has proxyarp, which is for a server: with eth0 here, it
+# would have this end answer for the MiSTer's own address there
+noproxyarp
 
 # Kept up: tried again when it drops or the MiSTer isn't at PPP yet, 5
 # seconds apart, without giving up; a MiSTer that stops answering is

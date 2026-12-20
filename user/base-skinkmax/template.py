@@ -1,22 +1,28 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 17
+pkgrel = 18
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
 depends = [
+    "dhcpcd",
     "font-terminus-skinkmax",
     "linux-skinkmax",
     "opensbi-skinkmax",
     "ppp",
+    # dhcpcd needs a resolvconf; any other makes /etc/resolv.conf a link at
+    # each boot, over the name servers set there
+    "resolvconf-none",
 ]
 # Skink Max's name in base-files' os-release and login banner,
 # dinit-chimera's sysctl files, openssh's ssh-keygen service, shadow's
-# useradd defaults and console-setup's settings (below); versioned, so
-# subpackages follow (base-skinkmax-dinit replaces openssh-dinit)
+# useradd defaults, console-setup's settings and dhcpcd's (below);
+# versioned, so subpackages follow (base-skinkmax-dinit replaces
+# openssh-dinit)
 replaces = [
     "base-files>=0",
     "console-setup>=0",
+    "dhcpcd>=0",
     "dinit-chimera>=0",
     "openssh>=0",
     "shadow>=0",
@@ -28,6 +34,8 @@ pkgdesc = "Chimera base package for Skink Max"
 # pppfresh and bootlog are ours; the boot picture is public domain
 license = "GPL-2.0-only"
 url = "https://github.com/bleach86/skinkmax-cports"
+# dhcpcd's own service, enabled
+broken_symlinks = ["usr/lib/dinit.d/boot.d/dhcpcd"]
 # The services' targets are dinit-chimera's, on every system; cross builds
 # can't install it in the sysroot (it pulls in the userland) to check them
 skip_dependencies = ["usr/lib/dinit.d/*"]
@@ -37,7 +45,7 @@ skip_dependencies = ["usr/lib/dinit.d/*"]
 skip_providers = ["usr/lib/dinit.d/ssh-keygen"]
 # pppd reads its peers only from /etc/ppp/peers, useradd its defaults
 # only from /etc/default/useradd, setupcon its font only from
-# /etc/default/console-setup
+# /etc/default/console-setup, dhcpcd its settings only from /etc/dhcpcd.conf
 options = ["etcfiles"]
 
 
@@ -95,7 +103,29 @@ def install(self):
     # the console's font, which setupcon loads at boot
     self.install_file(self.files_path / "default/console-setup", "etc/default")
 
-    # the network: PPP to the MiSTer
+    # the network: the MiSTer's Ethernet port, where there's one
+    self.install_file(self.files_path / "dhcpcd.conf", "etc")
+    self.install_dir("usr/lib/dinit.d/boot.d")
+    self.install_link("usr/lib/dinit.d/boot.d/dhcpcd", "../dhcpcd")
+    self.install_file(
+        self.files_path / "sysctl/30-skinkmax-net.conf", "usr/lib/sysctl.d"
+    )
+    # its name servers are DHCP's, PPP's the fixed ones
+    self.install_file(self.files_path / "19-ppp-dns", "usr/lib/dhcpcd-hooks")
+    self.install_file(self.files_path / "21-ppp-dns", "usr/lib/dhcpcd-hooks")
+    self.install_file(
+        self.files_path / "ppp-dns.sh",
+        "usr/lib/skinkmax",
+        name="ppp-dns",
+        mode=0o755,
+    )
+    self.install_file(
+        self.files_path / "ip-up.d.dns.sh",
+        "etc/ppp/ip-up.d",
+        name="50-ppp-dns.sh",
+        mode=0o755,
+    )
+    # and PPP to the MiSTer
     self.install_file("pppfresh", "usr/lib/skinkmax", mode=0o755)
     self.install_file(self.files_path / "mister", "etc/ppp/peers")
     self.install_service(self.files_path / "pppd", enable=True)

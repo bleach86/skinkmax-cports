@@ -1,0 +1,4 @@
+# dhcpcd hook: PPP's name servers again once DHCP's are gone
+if $if_configured && { $if_up || $if_down; }; then
+	/usr/lib/skinkmax/ppp-dns
+fi

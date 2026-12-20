@@ -1,6 +1,6 @@
 pkgname = "skinkmax-config"
 pkgver = "1"
-pkgrel = 1
+pkgrel = 2
 # what it runs: dialog for the menus, tput, console-setup's setupcon and
 # kbd's keymaps, shadow's useradd, usermod and passwd, dinitctl for SSH,
 # util-linux's sfdisk, resizepart and hwclock, e2fsprogs' resize2fs (the

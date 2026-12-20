@@ -1,6 +1,6 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 6
+pkgrel = 7
 archs = ["riscv64"]
 build_style = "makefile"
 # files/skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
@@ -11,7 +11,7 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 make_use_env = True
 makedepends = ["libgus-devel", "libopl3-devel", "libskinkmax-devel"]
 # the shareware episode, so it plays as installed
-depends = ["heretic-shareware"]
+depends = ["heretic-shareware", "libskinkmax>=1.1"]
 pkgdesc = "Heretic on Skink Max's framebuffer, its sound on the GUS and OPL3"
 license = "GPL-2.0-or-later"
 url = "https://www.chocolate-doom.org"

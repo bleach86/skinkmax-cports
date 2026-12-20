@@ -1,20 +1,16 @@
 //
-// Sound effects through ALSA, in place of SDL_mixer: Doom's sound lumps,
-// mixed in software and written to the default PCM device, as DOS Doom
-// mixed them for a Sound Blaster's DAC.
+// Sound effects through libskinkmax's mixer, in place of SDL_mixer: Doom's
+// sound lumps, mixed at their own rate and played so by the sound card, as
+// DMX had a Sound Blaster play them.
 //
-// The lumps are read as Chocolate Doom's SDL module reads them (the DMX
-// header, and DMX's skipping of the first and last 16 samples) and, as
-// that module does, converted to the mixing rate, MIX_RATE, as they're
-// first played: here with linear interpolation. Volume and separation are
-// applied as that module applies them through SDL_mixer's panning.
-// libskinkmax's sound thread has a period mixed at a time; the game's
-// calls change the channels under its lock.
+// The lumps are read as Chocolate Doom's SDL module reads them: the DMX
+// header, and DMX's skipping of the first and last 16 samples. Volume and
+// separation are applied as that module applies them through SDL_mixer's
+// panning.
 //
 // Pitch (Heretic's and Hexen's random shifts, with snd_pitchshift) as that
 // module's PitchShift has it: a sound of length L at pitch p plays over
-// (2 - p / NORM_PITCH) * L, each of its converted samples taken as the
-// nearest one.
+// (2 - p / NORM_PITCH) * L.
 //
 
 #include <stdint.h>
@@ -32,26 +28,8 @@
 #include "doomtype.h"
 
 #define NUM_CHANNELS 16
-#define MIX_RATE 48000
-#define PERIOD_FRAMES 512
+#define MIX_RATE 11025         // all of these games' sounds'
 
-// A sound, decoded once: signed 16-bit mono at MIX_RATE
-typedef struct
-{
-    int16_t *samples;
-    uint32_t length;
-} alsa_sound_t;
-
-typedef struct
-{
-    sfxinfo_t *sfxinfo;     // NULL: not playing
-    alsa_sound_t *snd;
-    uint64_t pos;           // 16.16, in the sound's samples
-    uint32_t step;          // 16.16: 1, or less or more at another pitch
-    int left, right;        // 0-255
-} alsa_channel_t;
-
-static alsa_channel_t channels[NUM_CHANNELS];
 static boolean use_sfx_prefix;
 static boolean sound_initialized = false;
 
@@ -62,9 +40,6 @@ static boolean CacheSFX(sfxinfo_t *sfxinfo)
     int samplerate;
     unsigned int length;
     byte *data;
-    alsa_sound_t *snd;
-    uint64_t pos, end;
-    uint32_t step, out_length, i;
 
     lumpnum = sfxinfo->lumpnum;
     data = W_CacheLumpNum(lumpnum, PU_STATIC);
@@ -95,38 +70,12 @@ static boolean CacheSFX(sfxinfo_t *sfxinfo)
 
     // DMX skips the first 16 and last 16 samples
 
-    data += 16;
-    length -= 32;
-
-    // To MIX_RATE: a sample every step (16.16) of the lump's, linearly
-    // interpolated
-
-    data += 8;
-    step = ((uint64_t) samplerate << 16) / MIX_RATE;
-    end = (uint64_t) length << 16;
-    out_length = (end + step - 1) / step;
-
-    snd = malloc(sizeof(*snd));
-    snd->samples = malloc(out_length * sizeof(int16_t));
-    snd->length = out_length;
-
-    for (i = 0, pos = 0; i < out_length; ++i, pos += step)
-    {
-        uint32_t n = pos >> 16;
-        int32_t frac = pos & 0xffff;
-        int32_t a = (data[n] - 128) << 8;
-        int32_t b = n + 1 < length ? (data[n + 1] - 128) << 8 : a;
-
-        // In 64 bits: (b - a) * frac passes 2^31 when neighbouring
-        // samples are over half the range apart (the imp's claw)
-        snd->samples[i] = (int16_t) (a + (((int64_t) (b - a) * frac) >> 16));
-    }
+    sfxinfo->driver_data = SM_SoundNew(data + 8 + 16, length - 32, 8,
+                                       samplerate);
 
     W_ReleaseLumpNum(lumpnum);
 
-    sfxinfo->driver_data = snd;
-
-    return true;
+    return sfxinfo->driver_data != NULL;
 }
 
 static void GetSfxLumpName(sfxinfo_t *sfx, char *buf, size_t buf_len)
@@ -166,34 +115,27 @@ static void I_ALSA_CacheSounds(sfxinfo_t *sounds, int num_sounds)
 {
 }
 
+// The volume and separation as libskinkmax's left and right
+
+static int Left(int vol, int sep)
+{
+    return ((254 - sep) * vol) / 127;
+}
+
+static int Right(int vol, int sep)
+{
+    return (sep * vol) / 127;
+}
+
 static void I_ALSA_UpdateSoundParams(int handle, int vol, int sep)
 {
-    int left, right;
-
-    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
-    {
-        return;
-    }
-
-    left = ((254 - sep) * vol) / 127;
-    right = ((sep) * vol) / 127;
-
-    if (left < 0) left = 0;
-    else if ( left > 255) left = 255;
-    if (right < 0) right = 0;
-    else if (right > 255) right = 255;
-
-    SM_AudioLock();
-    channels[handle].left = left;
-    channels[handle].right = right;
-    SM_AudioUnlock();
+    SM_MixVolume(handle, Left(vol, sep), Right(vol, sep));
 }
 
 static int I_ALSA_StartSound(sfxinfo_t *sfxinfo, int channel, int vol, int sep,
                              int pitch)
 {
-    alsa_sound_t *snd;
-    uint32_t step;
+    uint32_t step = 1 << 16;
 
     if (!sound_initialized || channel < 0 || channel >= NUM_CHANNELS)
     {
@@ -205,148 +147,32 @@ static int I_ALSA_StartSound(sfxinfo_t *sfxinfo, int channel, int vol, int sep,
         return -1;
     }
 
-    snd = sfxinfo->driver_data;
-    step = 1 << 16;
-
     if (snd_pitchshift && pitch != NORM_PITCH && pitch > 0
      && pitch < 2 * NORM_PITCH)
     {
         step = (uint32_t) (((uint64_t) step * NORM_PITCH) / (2 * NORM_PITCH - pitch));
     }
 
-    SM_AudioLock();
-    channels[channel].sfxinfo = sfxinfo;
-    channels[channel].snd = snd;
-    channels[channel].step = step;
-    channels[channel].pos = 0;
-    SM_AudioUnlock();
-
-    I_ALSA_UpdateSoundParams(channel, vol, sep);
+    SM_MixPlay(channel, sfxinfo->driver_data, step,
+               Left(vol, sep), Right(vol, sep));
 
     return channel;
 }
 
 static void I_ALSA_StopSound(int handle)
 {
-    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
-    {
-        return;
-    }
-
-    SM_AudioLock();
-    channels[handle].sfxinfo = NULL;
-    SM_AudioUnlock();
+    SM_MixStop(handle);
 }
 
 static boolean I_ALSA_SoundIsPlaying(int handle)
 {
-    boolean playing;
-
-    if (!sound_initialized || handle < 0 || handle >= NUM_CHANNELS)
-    {
-        return false;
-    }
-
-    SM_AudioLock();
-    playing = channels[handle].sfxinfo != NULL;
-    SM_AudioUnlock();
-
-    return playing;
+    return SM_MixPlaying(handle);
 }
 
-// The mixing thread does the work; a channel that runs out stops itself
+// libskinkmax's thread does the work; a sound that runs out stops itself
 
 static void I_ALSA_UpdateSound(void)
 {
-}
-
-// Mix n frames, up to a period, of every playing channel into out,
-// interleaved stereo
-
-static void MixPeriod(int16_t *out, int n)
-{
-    static int32_t acc[PERIOD_FRAMES * 2];
-    int c, i;
-
-    memset(acc, 0, n * 2 * sizeof(acc[0]));
-
-    for (c = 0; c < NUM_CHANNELS; ++c)
-    {
-        alsa_channel_t *ch = &channels[c];
-        alsa_sound_t *snd = ch->snd;
-
-        if (ch->sfxinfo == NULL)
-        {
-            continue;
-        }
-
-        const int16_t *samples = snd->samples;
-        int32_t left = ch->left, right = ch->right;
-        uint64_t pos = ch->pos, end = (uint64_t) snd->length << 16;
-        uint32_t step = ch->step;
-        uint32_t frames = (end - pos + step - 1) / step;
-
-        // As many frames as are left of the sound, up to n
-
-        if (frames > n)
-        {
-            frames = n;
-        }
-
-        if (step == 1 << 16)
-        {
-            const int16_t *src = samples + (pos >> 16);
-
-            for (i = 0; i < frames; ++i)
-            {
-                int32_t s = src[i];
-
-                acc[i * 2] += (s * left) >> 8;
-                acc[i * 2 + 1] += (s * right) >> 8;
-            }
-
-            pos += (uint64_t) frames << 16;
-        }
-        else
-        {
-            for (i = 0; i < frames; ++i)
-            {
-                int32_t s = samples[pos >> 16];
-
-                acc[i * 2] += (s * left) >> 8;
-                acc[i * 2 + 1] += (s * right) >> 8;
-                pos += step;
-            }
-        }
-
-        ch->pos = pos;
-
-        if (pos >= end)
-        {
-            ch->sfxinfo = NULL;
-        }
-    }
-
-    for (i = 0; i < n * 2; ++i)
-    {
-        int32_t s = acc[i];
-
-        if (s > INT16_MAX) s = INT16_MAX;
-        else if (s < INT16_MIN) s = INT16_MIN;
-
-        out[i] = (int16_t) s;
-    }
-}
-
-// libskinkmax's thread, under its lock: frames of interleaved stereo, a
-// period at a time
-
-static void Fill(void *user, int16_t *out, int frames)
-{
-    for (; frames > 0; frames -= PERIOD_FRAMES, out += PERIOD_FRAMES * 2)
-    {
-        MixPeriod(out, frames < PERIOD_FRAMES ? frames : PERIOD_FRAMES);
-    }
 }
 
 static void I_ALSA_ShutdownSound(void)
@@ -356,7 +182,7 @@ static void I_ALSA_ShutdownSound(void)
         return;
     }
 
-    SM_AudioClose();
+    SM_MixClose();
 
     sound_initialized = false;
 }
@@ -365,11 +191,7 @@ static boolean I_ALSA_InitSound(GameMission_t mission)
 {
     use_sfx_prefix = (mission == doom || mission == strife);
 
-    memset(channels, 0, sizeof(channels));
-
-    // Stereo 16-bit at MIX_RATE, four periods buffered
-
-    if (SM_AudioOpen(MIX_RATE, 2, PERIOD_FRAMES, 4, Fill, NULL) != 0)
+    if (SM_MixOpen(MIX_RATE, NUM_CHANNELS) != 0)
     {
         return false;
     }

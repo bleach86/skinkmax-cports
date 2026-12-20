@@ -1,6 +1,6 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 18
+pkgrel = 20
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
@@ -137,6 +137,9 @@ def install(self):
         mode=0o755,
     )
     self.install_service(self.files_path / "ppp-hangup", enable=True)
+
+    # the MiSTer's shared folder (its mount point is in skinkmax.conf)
+    self.install_service(self.files_path / "mister-share", enable=True)
 
     # sshd's host key: ed25519 alone, in place of openssh's service
     self.install_file(

@@ -1,0 +1,9 @@
+# The MiSTer's shared folder at /media/mister: the folder ao486 and Minimig
+# share (shared_folder in MiSTer.ini, or games/SkinkMax/shared), which the
+# MiSTer's main program serves through the core's mailbox (skinkmax_share
+# in the kernel). With a core or main program without it, the mount fails
+# and the folder stays empty
+type = scripted
+command = /usr/bin/mount -t 9p -o trans=skinkmax,version=9p2000.L,access=any,msize=524288 mister /media/mister
+stop-command = /usr/bin/umount /media/mister
+depends-on: local.target

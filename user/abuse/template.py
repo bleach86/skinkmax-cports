@@ -1,6 +1,6 @@
 pkgname = "abuse"
 pkgver = "0.9.1"
-pkgrel = 6
+pkgrel = 7
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]

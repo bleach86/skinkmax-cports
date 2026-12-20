@@ -56,7 +56,7 @@ int sound_init( int argc, char **argv )
     char *datadir;
     char sfxdir[1024];
     struct stat st;
-    int channels = 2, bits = 16, rate = 48000;
+    int channels = 2, bits = 16, rate = 11025; // the effects' own
     int status;
 
     (void)argc;

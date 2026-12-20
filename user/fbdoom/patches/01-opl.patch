@@ -1,16 +1,96 @@
-Chocolate Doom 2.1.0's OPL library, as fbDOOM's Makefile copies it in, off
-SDL and onto Skink Max's OPL3:
+Chocolate Doom 3.1.1's OPL library, MIDI code and music player
+(i_oplmusic.c, in place of fbDOOM's older one, which has no stereo), as
+the template copies them in, off SDL and onto Skink Max's OPL3:
 
 - opl_skinkmax.c (files/), a driver for /dev/opl3 (libopl3), and the
   only one in opl.c's list: no emulator.
 - opl_timer.c's thread on pthreads, sleeping to absolute CLOCK_MONOTONIC
-  times; its clock now counts microseconds throughout (2.1.0 started it
+  times; its clock now counts microseconds throughout (upstream starts it
   from SDL's milliseconds).
 - OPL_Delay waits on a pthread condition variable, not SDL's.
 - midifile.c swaps bytes with <endian.h>'s be32toh and be16toh.
+- What those files have from the rest of Chocolate Doom: PACKED_STRUCT,
+  opl_driver_ver_t, and realloc, fopen and remove for its wrappers.
+- The music in stereo unless DMXOPTION says otherwise: the OPL3's
+  18 voices, each part on the side the song puts it.
+  A voice reused with the instrument it has is moved to the new note's
+  side, which upstream leaves out.
 
+diff --git a/fbdoom/doomtype.h b/fbdoom/doomtype.h
+index b5298eb..e9e7aee 100644
+--- a/fbdoom/doomtype.h
++++ b/fbdoom/doomtype.h
+@@ -52,6 +52,10 @@
+ #define PACKEDATTR
+ #endif
+ 
++// As Chocolate Doom 3.1.1's, for its i_oplmusic.c, midifile.c and mus2mid.c
++
++#define PACKED_STRUCT(...) struct __VA_ARGS__ PACKEDATTR
++
+ // C99 integer types; with gcc we just use this.  Other compilers 
+ // should add conditional statements that define the C99 types.
+ 
+diff --git a/fbdoom/i_oplmusic.c b/fbdoom/i_oplmusic.c
+index 54e7dac..0d0e03a 100644
+--- a/fbdoom/i_oplmusic.c
++++ b/fbdoom/i_oplmusic.c
+@@ -942,6 +942,13 @@ static void VoiceKeyOn(opl_channel_data_t *channel,
+         voice->note = note;
+     }
+ 
++    // Skink Max: a voice that already has this instrument isn't programmed
++    // again below, so it's moved to this note's side here.
++    if (voice->current_instr != NULL && voice->reg_pan != channel->pan)
++    {
++        SetVoicePan(voice, channel->pan);
++    }
++
+     voice->reg_pan = channel->pan;
+ 
+     // Program the voice with the instrument data:
+@@ -1673,7 +1680,7 @@ static void *I_OPL_RegisterSong(void *data, int len)
+ 
+     // remove file now
+ 
+-    M_remove(filename);
++    remove(filename);
+     free(filename);
+ 
+     return result;
+@@ -1735,6 +1742,13 @@ static boolean I_OPL_InitMusic(void)
+         dmxoption = snd_dmxoption != NULL ? snd_dmxoption : "";
+     }
+ 
++    // Skink Max: with neither set, the songs in stereo, on the side the
++    // music puts each part, all 18 of the chip's voices used.
++    if (dmxoption[0] == '\0')
++    {
++        dmxoption = "-opl3 -reverse";
++    }
++
+     if (chip_type == OPL_INIT_OPL3 && strstr(dmxoption, "-opl3") != NULL)
+     {
+         opl_opl3mode = 1;
+diff --git a/fbdoom/i_sound.h b/fbdoom/i_sound.h
+index e429e96..1f8954b 100644
+--- a/fbdoom/i_sound.h
++++ b/fbdoom/i_sound.h
+@@ -234,5 +234,12 @@ extern char *snd_musiccmd;
+ 
+ void I_BindSoundVariables(void);
+ 
++// DMX version to emulate for OPL emulation:
++typedef enum {
++    opl_doom1_1_666,    // Doom 1 v1.666
++    opl_doom2_1_666,    // Doom 2 v1.666, Hexen, Heretic
++    opl_doom_1_9        // Doom v1.9, Strife
++} opl_driver_ver_t;
++
+ #endif
+ 
 diff --git a/fbdoom/midifile.c b/fbdoom/midifile.c
-index 92ffd80..8b88df2 100644
+index 258154e..1a9b154 100644
 --- a/fbdoom/midifile.c
 +++ b/fbdoom/midifile.c
 @@ -19,6 +19,7 @@
@@ -21,7 +101,7 @@ index 92ffd80..8b88df2 100644
  
  #include "doomtype.h"
  #include "i_swap.h"
-@@ -427,7 +428,7 @@ static boolean ReadTrackHeader(midi_track_t *track, FILE *stream)
+@@ -430,7 +431,7 @@ static boolean ReadTrackHeader(midi_track_t *track, FILE *stream)
          return false;
      }
  
@@ -30,7 +110,16 @@ index 92ffd80..8b88df2 100644
  
      return true;
  }
-@@ -545,16 +546,16 @@ static boolean ReadFileHeader(midi_file_t *file, FILE *stream)
+@@ -459,7 +460,7 @@ static boolean ReadTrack(midi_track_t *track, FILE *stream)
+     {
+         // Resize the track slightly larger to hold another event:
+ 
+-        new_events = I_Realloc(track->events, 
++        new_events = realloc(track->events, 
+                              sizeof(midi_event_t) * (track->num_events + 1));
+         track->events = new_events;
+ 
+@@ -542,16 +543,16 @@ static boolean ReadFileHeader(midi_file_t *file, FILE *stream)
      }
  
      if (!CheckChunkHeader(&file->header.chunk_header, HEADER_CHUNK_ID)
@@ -51,7 +140,16 @@ index 92ffd80..8b88df2 100644
  
      if ((format_type != 0 && format_type != 1)
       || file->num_tracks < 1)
-@@ -699,7 +700,7 @@ int MIDI_GetNextEvent(midi_track_iter_t *iter, midi_event_t **event)
+@@ -600,7 +601,7 @@ midi_file_t *MIDI_LoadFile(char *filename)
+ 
+     // Open file
+ 
+-    stream = M_fopen(filename, "rb");
++    stream = fopen(filename, "rb");
+ 
+     if (stream == NULL)
+     {
+@@ -697,7 +698,7 @@ int MIDI_GetNextEvent(midi_track_iter_t *iter, midi_event_t **event)
  
  unsigned int MIDI_GetFileTimeDivision(midi_file_t *file)
  {
@@ -61,41 +159,30 @@ index 92ffd80..8b88df2 100644
      // Negative time division indicates SMPTE time and must be handled
      // differently.
 diff --git a/fbdoom/opl.c b/fbdoom/opl.c
-index 2800f43..597c438 100644
+index e99821c..a64a420 100644
 --- a/fbdoom/opl.c
 +++ b/fbdoom/opl.c
-@@ -19,37 +19,23 @@
- 
- #include <stdio.h>
+@@ -21,7 +21,7 @@
  #include <stdlib.h>
-+#include <string.h>
+ #include <string.h>
  
 -#include "SDL.h"
 +#include <pthread.h>
  
  #include "opl.h"
  #include "opl_internal.h"
+@@ -33,20 +33,14 @@
+ #endif
  
- //#define OPL_DEBUG_TRACE
  
--#ifdef HAVE_IOPERM
--extern opl_driver_t opl_linux_driver;
--#endif
--#if defined(HAVE_LIBI386) || defined(HAVE_LIBAMD64)
--extern opl_driver_t opl_openbsd_driver;
--#endif
--#ifdef _WIN32
--extern opl_driver_t opl_win32_driver;
--#endif
--extern opl_driver_t opl_sdl_driver;
 +// Skink Max: its own OPL3, through /dev/opl3 (opl_skinkmax.c), and nothing
 +// else; no emulator.
 +
 +extern opl_driver_t opl_skinkmax_driver;
- 
++
  static opl_driver_t *drivers[] =
  {
--#ifdef HAVE_IOPERM
+-#if (defined(__i386__) || defined(__x86_64__)) && defined(HAVE_IOPERM)
 -    &opl_linux_driver,
 -#endif
 -#if defined(HAVE_LIBI386) || defined(HAVE_LIBAMD64)
@@ -104,12 +191,14 @@ index 2800f43..597c438 100644
 -#ifdef _WIN32
 -    &opl_win32_driver,
 -#endif
+-#ifndef DISABLE_SDL2MIXER
 -    &opl_sdl_driver,
+-#endif // DISABLE_SDL2MIXER
 +    &opl_skinkmax_driver,
      NULL
  };
  
-@@ -393,20 +379,20 @@ typedef struct
+@@ -451,20 +445,20 @@ typedef struct
  {
      int finished;
  
@@ -134,9 +223,9 @@ index 2800f43..597c438 100644
 +    pthread_mutex_unlock(&delay_data->mutex);
  }
  
- void OPL_Delay(uint64_t us)
-@@ -422,26 +408,26 @@ void OPL_Delay(uint64_t us)
-     // specified time.
+ // Delay for specified number of microseconds after OPL subsystem is initialized
+@@ -486,30 +480,30 @@ void OPL_Delay(uint64_t us)
+     // before releasing the mutex lock
  
      delay_data.finished = 0;
 -    delay_data.mutex = SDL_CreateMutex();
@@ -155,6 +244,10 @@ index 2800f43..597c438 100644
      {
 -        SDL_CondWait(delay_data.cond, delay_data.mutex);
 +        pthread_cond_wait(&delay_data.cond, &delay_data.mutex);
+ #ifdef EMSCRIPTEN
+         // Use async sleep to avoid locking browser main thread
+         emscripten_sleep(us / 1000);
+ #endif
      }
  
 -    SDL_UnlockMutex(delay_data.mutex);
@@ -170,7 +263,7 @@ index 2800f43..597c438 100644
  
  void OPL_SetPaused(int paused)
 diff --git a/fbdoom/opl_timer.c b/fbdoom/opl_timer.c
-index 312fe7f..8fcb006 100644
+index 2c4ce27..8fcb006 100644
 --- a/fbdoom/opl_timer.c
 +++ b/fbdoom/opl_timer.c
 @@ -17,7 +17,8 @@
@@ -321,7 +414,7 @@ index 312fe7f..8fcb006 100644
      opl_timer_paused = 0;
      pause_offset = 0;
  
--    timer_thread = SDL_CreateThread(ThreadFunction, NULL);
+-    timer_thread = SDL_CreateThread(ThreadFunction, "OPL timer thread", NULL);
 -
 -    if (timer_thread == NULL)
 +    if (pthread_create(&timer_thread, NULL, ThreadFunction, NULL) != 0)

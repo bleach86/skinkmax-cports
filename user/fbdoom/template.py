@@ -1,9 +1,9 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 7
+pkgrel = 8
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
-# Chocolate Doom at its 2.1.0 release's commit, for the files fbDOOM lacks
-_choco = "d61a8018fd43137342a587b6e05a487e8c3a566b"
+# Chocolate Doom's release, for the files fbDOOM lacks
+_choco = "3.1.1"
 archs = ["riscv64"]
 build_style = "makefile"
 make_dir = "fbdoom"
@@ -18,12 +18,12 @@ license = "GPL-2.0-or-later"
 url = "https://github.com/maximevince/fbDOOM"
 source = [
     f"{url}/archive/{_commit}.tar.gz",
-    f"https://github.com/chocolate-doom/chocolate-doom/archive/{_choco}.tar.gz",
+    f"https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-{_choco}.tar.gz",
 ]
 source_paths = [".", "chocolate-doom"]
 sha256 = [
     "216901bd4afeb0d37fd0100e986c909d8b4300d9c4eb9feeabe569b1e8b0551e",
-    "c9c8b3873822c77063a3de39124289413d3fe6f8b0006c1f9d765898c1721b17",
+    "1edcc41254bdc194beb0d33e267fae306556c4d24110a1d3d3f865717f25da23",
 ]
 # Doom's fixed-point maths overflows signed integers by design
 hardening = ["!int"]
@@ -32,12 +32,12 @@ options = ["!check"]
 
 
 def post_extract(self):
-    # Chocolate Doom 2.1.0's OPL library, midifile.c and mus2mid.c, as
-    # released, which patches/ then fit: the music on the OPL3, the sound
-    # effects through ALSA, the picture and keyboard on the framebuffer
-    # and a virtual terminal, no SDL; the IWAD looked for in ., DOOMWADDIR,
-    # DOOMWADPATH, ~/.local/share/games/doom, then /usr/share/games/doom
-    # (doom-wad-shareware's)
+    # Chocolate Doom's OPL library, midifile.c, mus2mid.c and, over
+    # fbDOOM's older one, i_oplmusic.c, which patches/ then fit: the music
+    # on the OPL3, the sound effects through ALSA, the picture and keyboard
+    # on the framebuffer and a virtual terminal, no SDL; the IWAD looked
+    # for in ., DOOMWADDIR, DOOMWADPATH, ~/.local/share/games/doom, then
+    # /usr/share/games/doom (doom-wad-shareware's)
     for f in [
         "opl/opl.c",
         "opl/opl.h",
@@ -46,6 +46,7 @@ def post_extract(self):
         "opl/opl_queue.h",
         "opl/opl_timer.c",
         "opl/opl_timer.h",
+        "src/i_oplmusic.c",
         "src/midifile.c",
         "src/midifile.h",
         "src/mus2mid.c",

@@ -290,6 +290,45 @@ void AL_SendOutput
 
 
 /*---------------------------------------------------------------------
+   Function: AL_SetVoiceSides
+
+   Skink Max: sends the specified voice to the left, the right or both,
+   by its MIDI channel's pan, with the OPL3's own two switches.  The
+   cut-offs are Linux's OPL3 driver's.  Apogee's stereo (AL_Stereo) took
+   two voices a note for it, and was off in the release, as too slow for
+   some computers.
+---------------------------------------------------------------------*/
+
+static void AL_SetVoiceSides
+   (
+   int voice
+   )
+
+   {
+   int pan;
+   int sides;
+   int voc;
+
+   if ( ( !AL_OPL3 ) || ( AL_SendStereo ) )
+      {
+      return;
+      }
+
+   pan = Channel[ Voice[ voice ].channel ].Pan;
+   sides = ( pan < 43 ) ? 0x10 : ( pan > 85 ) ? 0x20 : 0x30;
+   if ( Voice[ voice ].sides == sides )
+      {
+      return;
+      }
+
+   Voice[ voice ].sides = sides;
+   voc = ( voice >= NUM_VOICES ) ? voice - NUM_VOICES : voice;
+   AL_SendOutput( Voice[ voice ].port, 0xC0 + voc,
+      ( ADLIB_TimbreBank[ Voice[ voice ].timbre ].Feedback & 0x0f ) | sides );
+   }
+
+
+/*---------------------------------------------------------------------
    Function: AL_SetVoiceTimbre
 
    Programs the specified voice's timbre.
@@ -322,6 +361,7 @@ static void AL_SetVoiceTimbre
 
    if ( Voice[ voice ].timbre == patch )
       {
+      AL_SetVoiceSides( voice );
       return;
       }
 
@@ -361,8 +401,9 @@ static void AL_SetVoiceTimbre
       {
       if ( AL_OPL3 )
          {
-         AL_SendOutput( port, 0xC0 + voc, ( timbre->Feedback & 0x0f ) |
-            0x30 );
+         // The new timbre's feedback, so whatever the sides were
+         Voice[ voice ].sides = 0;
+         AL_SetVoiceSides( voice );
          }
       else
          {
@@ -708,10 +749,19 @@ static void AL_SetChannelPan
    )
 
    {
+   VOICE *voice;
+
    // Don't pan drum sounds
    if ( channel != 9 )
       {
       Channel[ channel ].Pan = pan;
+
+      voice = Channel[ channel ].Voices.start;
+      while( voice != NULL )
+         {
+         AL_SetVoiceSides( voice->num );
+         voice = voice->next;
+         }
       }
    }
 
@@ -1312,8 +1362,8 @@ int AL_Init
 
    {
    // As AL_Init has it for a Sound Blaster 16: an OPL3, its left port
-   // the card's address, its right two above, and mono (its stereo is
-   // commented out, in the release)
+   // the card's address, its right two above.  Its stereo is commented
+   // out, in the release; AL_SetVoiceSides does it here
    AL_Stereo = FALSE;
    AL_OPL3   = TRUE;
    AL_LeftPort  = ADLIB_PORT;

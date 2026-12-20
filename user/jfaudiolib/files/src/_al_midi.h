@@ -120,6 +120,7 @@ typedef struct VOICE
    unsigned pitchright;
    int      timbre;
    int      port;
+   int      sides;
    unsigned status;
    } VOICE;
 

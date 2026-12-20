@@ -39,7 +39,7 @@ static unsigned int playing; /* the tone the voice plays, 0: silent */
 
 int gus_speaker_start(int voice, unsigned int program)
 {
-	uint8_t square[WAVE_LENGTH];
+	uint8_t square[WAVE_LENGTH + 1];
 	gus_wave_t wave;
 	gus_layer_t layer;
 	gus_instrument_t instrument;
@@ -47,14 +47,16 @@ int gus_speaker_start(int voice, unsigned int program)
 
 	for (i = 0; i < WAVE_LENGTH; i++)
 		square[i] = i < WAVE_LENGTH / 2 ? 0xff : 0x01;
+	/* The card blends the last toward the one after it */
+	square[WAVE_LENGTH] = square[0];
 	memset(&wave, 0, sizeof(wave));
 	memset(&layer, 0, sizeof(layer));
 	memset(&instrument, 0, sizeof(instrument));
 	wave.format = GUS_WAVE_INVERT | GUS_WAVE_LOOP;
 	wave.begin.ptr = square;
-	wave.size = WAVE_LENGTH;
+	wave.size = sizeof(square);
 	wave.loop_start = 0;
-	wave.loop_end = wave.size << 4;
+	wave.loop_end = WAVE_LENGTH << 4;
 	layer.wave = &wave;
 	instrument.mode = layer.mode = wave.mode = GUS_INSTR_SIMPLE;
 	instrument.number.instrument = program;

@@ -1,6 +1,6 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 3
+pkgrel = 4
 _boron = "2.0.8"
 _faun = "0.2.3"
 archs = ["riscv64"]
@@ -106,7 +106,15 @@ def pre_build(self):
     mus = self.cwd / "module/Ultima-IV/music/minstrel"
     mus.mkdir(parents=True, exist_ok=True)
     for name, n in _music.items():
-        self.cp(f"u4-midi/U4song{n}.mid", mus / f"{name}.mid")
+        # the six parts' pans, spread over the middle, out to the sides:
+        # three on each, as the Mockingboard's two chips play them
+        mid = (self.cwd / f"u4-midi/U4song{n}.mid").read_bytes()
+        for ch, pan in enumerate([104, 88, 72, 56, 40, 24]):
+            old = bytes([0xB0 + ch, 10, pan])
+            if mid.count(old) != 1:
+                self.error(f"U4song{n}.mid: channel {ch}'s pan isn't there")
+            mid = mid.replace(old, old[:2] + bytes([127 if pan > 64 else 0]))
+        (mus / f"{name}.mid").write_bytes(mid)
     snd = self.cwd / "module/Ultima-IV/sound"
     for f in sorted(snd.iterdir()):
         if f.suffix in (".ogg", ".rfx"):

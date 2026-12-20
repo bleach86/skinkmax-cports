@@ -41,6 +41,10 @@ typedef struct Mix_Chunk
 typedef struct Mix_Music Mix_Music;
 
 int Mix_Init(int flags);
+/* The game's SAMPLE_RATE: the rate the sound card plays nearest the
+ * effects' own, 22050 Hz; nearest 44100 without the GUS, when the music is
+ * synthesised here too */
+Uint32 Mix_SampleRate(void);
 void Mix_Quit(void);
 /* 16-bit stereo, at the rate asked for */
 int Mix_OpenAudioDevice(int frequency, Uint16 format, int channels,

@@ -17,6 +17,7 @@
  */
 
 #include <libskinkmax.h>
+#include <unistd.h>
 
 #include "SDL_mixer.h"
 
@@ -94,6 +95,15 @@ int Mix_Init(int flags)
 	return 0;
 }
 
+Uint32 Mix_SampleRate(void)
+{
+	static int rate;
+
+	if (!rate)
+		rate = SM_AudioRate(access("/dev/gus", R_OK | W_OK) == 0 ? 22050 : 44100);
+	return (Uint32)rate;
+}
+
 void Mix_Quit(void)
 {
 }
@@ -114,7 +124,8 @@ int Mix_OpenAudioDevice(int frequency, Uint16 format, int channels_,
 	for (c = 0; c < MAX_CHANNELS; c++)
 		channels[c].volume = MIX_MAX_VOLUME;
 	/* Short periods, as the music is made a period at a time */
-	if (SM_AudioOpen(frequency, 2, 256, 4, fill, NULL) < 0)
+	if (SM_AudioOpen(frequency, 2, frequency > 24000 ? 256 : 128, 4, fill,
+					 NULL) < 0)
 	{
 		SDL_SetError("no sound");
 		return -1;

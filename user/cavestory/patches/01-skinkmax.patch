@@ -320,8 +320,8 @@ index 1845dc2..e9b9d8b 100644
  #include <vector>
  
 +#if defined(SKINKMAX)
-+// Skink Max's sound hardware's rate, so nothing is resampled on the way
-+#define SAMPLE_RATE 48000
++// The sound card's, the effects' own if it plays it (SDL_mixer.h)
++#define SAMPLE_RATE Mix_SampleRate()
 +#else
  #define SAMPLE_RATE 44100
 +#endif

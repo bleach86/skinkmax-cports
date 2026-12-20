@@ -1,6 +1,6 @@
 pkgname = "cavestory"
 pkgver = "2.6.5_git20261023"
-pkgrel = 4
+pkgrel = 5
 _commit = "decfe2406e5b640153d0b77d34fc2d5c486ea433"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -14,7 +14,7 @@ makedepends = [
     "linux-headers",
 ]
 # the game's data, Cave Story, freeware
-depends = ["cavestory-data"]
+depends = ["cavestory-data", "libskinkmax>=1.1"]
 pkgdesc = "Cave Story (NXEngine-evo), on Skink Max's framebuffer"
 license = "GPL-3.0-or-later"
 url = "https://github.com/nxengine/nxengine-evo"
@@ -27,7 +27,7 @@ sha256 = "c98453aed87ebe9f92098a2970728e11b65fbaca698857725c708664399d48c1"
 # from their event devices; its Organya music played on the Gravis
 # Ultrasound (/dev/gus, through libgus), its instruments the card's
 # voices, or, without one, mixed in software with its sound effects, which
-# go to ALSA at 48 kHz either way.
+# go to ALSA either way, at their own 22050 Hz if the card plays it.
 # The data is cavestory-data's.
 # Not Chimera's nxengine-evo, which is the SDL 2 build, for X: this one is
 # cavestory, its data apart, in /usr/share/games/cavestory. Each player's

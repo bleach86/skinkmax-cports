@@ -1,0 +1,9 @@
+
+config SKINKMAX_ETH
+	tristate "Skink Max's network"
+	depends on ETHERNET && RISCV && 64BIT
+	select CRC32
+	help
+	  The MiSTer's wired network, for Skink Max: frames go through a
+	  mailbox in the DDR3 that the MiSTer's main program
+	  (support/skinkmax in Main_MiSTer) bridges to its Ethernet port.

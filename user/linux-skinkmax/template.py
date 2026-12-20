@@ -3,7 +3,7 @@
 # driver built in; based on main/linux-lts
 pkgname = "linux-skinkmax"
 pkgver = "6.18.68"
-pkgrel = 3
+pkgrel = 4
 archs = ["riscv64"]
 build_style = "linux_kernel"
 configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]
@@ -44,6 +44,7 @@ _drivers = [
     ("skinkmax_gus", "sound/drivers", "SND_SKINKMAX_GUS"),
     ("skinkmax_rng", "drivers/char/hw_random", "HW_RANDOM_SKINKMAX"),
     ("skinkmax_fb", "drivers/video/fbdev", "FB_SKINKMAX"),
+    ("skinkmax_eth", "drivers/net/ethernet", "SKINKMAX_ETH"),
 ]
 
 

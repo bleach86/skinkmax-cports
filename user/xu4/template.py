@@ -1,6 +1,6 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 4
+pkgrel = 5
 _boron = "2.0.8"
 _faun = "0.2.3"
 archs = ["riscv64"]

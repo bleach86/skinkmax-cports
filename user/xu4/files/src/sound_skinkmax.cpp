@@ -4,7 +4,7 @@
  * xu4 on Skink Max: sound effects and music through jfaudiolib, in place
  * of sound_faun.cpp, as Duke Nukem 3D and Rise of the Triad have them
  * there (skinkmax-cports user/duke3d, user/rott): the effects mixed and
- * played through ALSA at 48 kHz, the music on the OPL3 (/dev/opl3) by
+ * played through ALSA at 44.1 kHz, the music on the OPL3 (/dev/opl3) by
  * Apogee's AL_MIDI. The module's effects are WAV files and its music
  * Markus Brenner's MIDI files of the Apple II score, as the package
  * builds it. The voices of the U4-Recreated module aren't played.
@@ -140,7 +140,7 @@ static int loadSoundBuffer(int sound)
  */
 int soundInit()
 {
-    int channels = 2, bits = 16, rate = 48000;
+    int channels = 2, bits = 16, rate = 44100;
     int status;
 
     memset(buffers, 0, sizeof(buffers));

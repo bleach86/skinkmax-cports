@@ -128,6 +128,30 @@ index 3b14cfc..46728ec 100644
      Video.HardwareCursor = ini.Get_Bool("Video", "HardwareCursor", Video.HardwareCursor);
      Video.DOSMode = ini.Get_Bool("Video", "DOSMode", Video.DOSMode);
      Video.Scaler = ini.Get_String("Video", "Scaler", Video.Scaler);
+diff --git a/common/soundio_common.cpp b/common/soundio_common.cpp
+index 4597ca6..4e1be6c 100644
+--- a/common/soundio_common.cpp
++++ b/common/soundio_common.cpp
+@@ -1013,6 +1013,7 @@ static int Play_Sample_Handle(const void* sample, int priority, int volume, sign
+         st->Volume = volume;
+ 
+         SoundImp_Set_Sample_Volume(st->Imp, LockedData.SoundVolume * st->Volume);
++        SoundImp_Set_Sample_Pan(st->Imp, panloc);
+ 
+         if (!Start_Primary_Sound_Buffer(false)) {
+             //CCDebugString("Play_Sample_Handle - Can't start primary buffer!");
+diff --git a/common/soundio_imp.h b/common/soundio_imp.h
+index 6f0a4f3..36173f4 100644
+--- a/common/soundio_imp.h
++++ b/common/soundio_imp.h
+@@ -12,6 +12,7 @@ SampleTrackerTypeImp* SoundImp_Init_Sample(int bits_per_sample, bool stereo, int
+ bool SoundImp_Sample_Status(SampleTrackerTypeImp* st);
+ void SoundImp_Set_Sample_Attributes(SampleTrackerTypeImp* st, int bits_per_sample, bool stereo, int rate);
+ void SoundImp_Set_Sample_Volume(SampleTrackerTypeImp* st, unsigned int volume);
++void SoundImp_Set_Sample_Pan(SampleTrackerTypeImp* st, int pan);
+ void SoundImp_Shutdown();
+ void SoundImp_Shutdown_Sample(SampleTrackerTypeImp* st);
+ void SoundImp_Start_Sample(SampleTrackerTypeImp* st);
 diff --git a/common/vqaaudio.h b/common/vqaaudio.h
 index ee4ef5e..fc3f942 100644
 --- a/common/vqaaudio.h

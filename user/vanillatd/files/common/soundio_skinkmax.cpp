@@ -19,9 +19,11 @@
 ** sample a voice of the card's, so that the card mixes them and brings
 ** each to its rate, not the CPU. A sample's two buffers, as OpenAL's, are
 ** two slots side by side in
-** the card's memory, 16-bit, mono (8-bit samples widened, stereo ones
-** mixed down), each as long as its first buffer (a stream's buffers are
-** all one length but its last). The voice loops round the two while both
+** the card's memory, 16-bit (8-bit samples widened), each as long as its
+** first buffer (a stream's buffers are all one length but its last). A
+** stereo sample's right side is a second voice's, at the far right, with
+** slots of its own, told all its left's is; the left tells where both
+** are. The voice loops round the two while both
 ** are filled; with only the one it's in, it stops at that one's end. So
 ** the end the voice runs to is never behind it, and it can't run on
 ** through the card's memory, whenever it's looked at: where it is, read
@@ -54,6 +56,11 @@ enum
     // buffer given (8192 bytes of 8-bit samples, widened)
     SLOT_SAMPLES = 8192,
     REGION_BYTES = 65536,
+    // A stereo sample's right side: its slots, half a region after its
+    // left's (a buffer has half the samples a side), and its voice. So
+    // sources are the first 7 voices' (the game has 5, and a movie 1)
+    SIDE_BYTES = REGION_BYTES / 2,
+    SOURCES = VOICES / 2,
     MEMORY_BYTES = 1024 * 1024,
     // How near its end the voice may be when that end is set
     END_MARGIN = 32,
@@ -64,6 +71,8 @@ struct SampleTrackerTypeImp
     // The GUS voice, and where its slots are in the card's memory.
     int Voice;
     unsigned Region;
+    // How many voices it plays on, set as it starts: 2 in stereo
+    int Sides;
 
     // The format of the audio stream.
     int Bits;
@@ -86,6 +95,8 @@ struct SampleTrackerTypeImp
     unsigned char Control;
 
     unsigned short Volume;
+    // Its side: 0 left, 7 the middle, 15 right
+    unsigned char Balance;
     bool Playing;
     bool Running;
     bool Paused;
@@ -95,7 +106,7 @@ struct SampleTrackerTypeImp
 
 static volatile uint8_t* gus_memory;
 static bool sound_paused;
-static SampleTrackerTypeImp* voices[VOICES];
+static SampleTrackerTypeImp* voices[SOURCES];
 alignas(8) static int16_t widened[SLOT_SAMPLES + 4];
 
 /*
@@ -118,6 +129,11 @@ static unsigned Slot_Address(SampleTrackerTypeImp* st, int slot)
     return Voice_Address(st->Region) + slot * st->SlotSamples;
 }
 
+static void Select_Side(SampleTrackerTypeImp* st, int side)
+{
+    __gus_select_voice(st->Voice + side * SOURCES);
+}
+
 static unsigned short Frequency(int rate)
 {
     return (unsigned short)(((((unsigned)rate << 9) + (MIX_RATE >> 1)) / MIX_RATE) << 1);
@@ -125,8 +141,8 @@ static unsigned short Frequency(int rate)
 
 static void Set_Voice_Volume(SampleTrackerTypeImp* st)
 {
-    if (st->Running) {
-        __gus_select_voice(st->Voice);
+    for (int side = 0; st->Running && side < st->Sides; side++) {
+        Select_Side(st, side);
         __gus_outregw(GF1R_VOLUME, st->Paused || sound_paused ? 0 : st->Volume);
         __gus_outregw(GF1R_FREQUENCY, st->Paused || sound_paused ? 0 : Frequency(st->Rates[st->Head]));
     }
@@ -134,18 +150,23 @@ static void Set_Voice_Volume(SampleTrackerTypeImp* st)
 
 static void Stop_Voice(SampleTrackerTypeImp* st)
 {
-    __gus_select_voice(st->Voice);
-    __gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
-    // Stopped, it holds its last sample: silence it
-    __gus_outregw(GF1R_VOLUME, 0);
+    for (int side = 0; side < st->Sides; side++) {
+        Select_Side(st, side);
+        __gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
+        // Stopped, it holds its last sample: silence it
+        __gus_outregw(GF1R_VOLUME, 0);
+    }
     st->Running = false;
 }
 
 /*
-** Where the selected voice is, in samples from its first slot's start.
+** Where the voice is (the left side's), in samples from its first slot's
+** start.
 */
 static unsigned Voice_Position(SampleTrackerTypeImp* st)
 {
+    Select_Side(st, 0);
+
     unsigned high = __gus_inregw(GF1R_ACC_HIGH) & 0x1fff;
     unsigned low = __gus_inregw(GF1R_ACC_LOW);
 
@@ -153,7 +174,7 @@ static unsigned Voice_Position(SampleTrackerTypeImp* st)
 }
 
 /*
-** The selected voice's END, moved without passing the voice: its two
+** The voice's END, moved without passing the voice: its two
 ** halves are written one at a time, and in between it holds the one's new
 ** half and the other's old; the high half first when it moves up, the low
 ** first when down, keeps that between the old and the new, both ahead of
@@ -164,12 +185,17 @@ static void Set_End_Address(SampleTrackerTypeImp* st, unsigned end)
     if (end == st->End) {
         return;
     }
-    if (end > st->End) {
-        __gus_outregw_slow(GF1R_END_HIGH, end >> 11);
-        __gus_outregw_slow(GF1R_END_LOW, end << 5);
-    } else {
-        __gus_outregw_slow(GF1R_END_LOW, end << 5);
-        __gus_outregw_slow(GF1R_END_HIGH, end >> 11);
+    for (int side = 0; side < st->Sides; side++) {
+        unsigned to = end + ((side * SIDE_BYTES / 2) << 4);
+
+        Select_Side(st, side);
+        if (end > st->End) {
+            __gus_outregw_slow(GF1R_END_HIGH, to >> 11);
+            __gus_outregw_slow(GF1R_END_LOW, to << 5);
+        } else {
+            __gus_outregw_slow(GF1R_END_LOW, to << 5);
+            __gus_outregw_slow(GF1R_END_HIGH, to >> 11);
+        }
     }
     st->End = end;
 }
@@ -177,13 +203,16 @@ static void Set_End_Address(SampleTrackerTypeImp* st, unsigned end)
 static void Set_Control(SampleTrackerTypeImp* st, unsigned char control)
 {
     if (control != st->Control) {
-        __gus_outregb_slow(GF1R_VOICE_CONTROL, control);
+        for (int side = 0; side < st->Sides; side++) {
+            Select_Side(st, side);
+            __gus_outregb_slow(GF1R_VOICE_CONTROL, control);
+        }
         st->Control = control;
     }
 }
 
 /*
-** The selected voice, in its head slot, set to run on into the other if
+** The voice, in its head slot, set to run on into the other if
 ** that's filled, round the two; or else to stop at the head's end, unless
 ** it's too near that to be sure it hasn't passed it, when it's stopped.
 ** END moves before the loop goes on, and after it goes off, so that the
@@ -209,12 +238,17 @@ static void Set_End(SampleTrackerTypeImp* st)
 
 static void Start_Voice(SampleTrackerTypeImp* st)
 {
-    __gus_select_voice(st->Voice);
-    __gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
+    st->Sides = st->Channels;
+    for (int side = 0; side < st->Sides; side++) {
+        unsigned from = side * SIDE_BYTES / 2;
+
+        Select_Side(st, side);
+        __gus_outregb_slow(GF1R_VOICE_CONTROL, GF1VC_STOPPED | GF1VC_STOP);
+        __gus_outregb(GF1R_BALANCE, st->Sides > 1 ? side * 15 : st->Balance);
+        Set_Address(GF1R_START_HIGH, GF1R_START_LOW, (Slot_Address(st, 0) + from) << 4);
+        Set_Address(GF1R_ACC_HIGH, GF1R_ACC_LOW, (Slot_Address(st, st->Head) + from) << 4);
+    }
     st->Control = GF1VC_STOPPED | GF1VC_STOP;
-    __gus_outregb(GF1R_BALANCE, 7);
-    Set_Address(GF1R_START_HIGH, GF1R_START_LOW, Slot_Address(st, 0) << 4);
-    Set_Address(GF1R_ACC_HIGH, GF1R_ACC_LOW, Slot_Address(st, st->Head) << 4);
     // Stopped, its END can be written in either order.
     st->End = 0;
     st->Running = true;
@@ -235,8 +269,7 @@ static void Update(SampleTrackerTypeImp* st)
 
     if (__gus_inregb(GF1R_VOICE_CONTROL) & GF1VC_STOPPED) {
         // At the end of the last it had.
-        st->Running = false;
-        __gus_outregw(GF1R_VOLUME, 0);
+        Stop_Voice(st);
         if (st->Queued > 0) {
             st->Head = (st->Head + 1) % BUFFER_COUNT;
             st->Queued--;
@@ -263,46 +296,29 @@ static void Update(SampleTrackerTypeImp* st)
 }
 
 /*
-** A buffer into a slot: 16-bit mono, the slot's rest silence.
+** One side of a buffer into its slot: 16-bit, the slot's rest silence.
 */
-static unsigned Write_Slot(SampleTrackerTypeImp* st, int slot, const void* data, size_t datalen)
+static void Write_Side(SampleTrackerTypeImp* st, int slot, int side, const void* data, unsigned samples)
 {
-    unsigned samples;
-
     if (st->Bits == 16) {
-        const int16_t* in = (const int16_t*)data;
-        samples = datalen / (2 * st->Channels);
-        if (samples > SLOT_SAMPLES) {
-            samples = SLOT_SAMPLES;
-        }
+        const int16_t* in = (const int16_t*)data + side;
+
         for (unsigned i = 0; i < samples; i++) {
-            widened[i] = st->Channels > 1 ? (in[i * 2] + in[i * 2 + 1]) >> 1 : in[i];
+            widened[i] = in[i * st->Channels];
         }
     } else {
-        const uint8_t* in = (const uint8_t*)data;
-        samples = datalen / st->Channels;
-        if (samples > SLOT_SAMPLES) {
-            samples = SLOT_SAMPLES;
-        }
-        for (unsigned i = 0; i < samples; i++) {
-            int v = st->Channels > 1 ? (in[i * 2] + in[i * 2 + 1]) >> 1 : in[i];
-            widened[i] = (v - 128) << 8;
-        }
-    }
+        const uint8_t* in = (const uint8_t*)data + side;
 
-    // The first buffer after a stop sets the slots' length.
-    if (st->Fresh) {
-        st->SlotSamples = samples ? samples : 1;
-        st->Fresh = false;
-    }
-    if (samples > st->SlotSamples) {
-        samples = st->SlotSamples;
+        for (unsigned i = 0; i < samples; i++) {
+            widened[i] = (in[i * st->Channels] - 128) << 8;
+        }
     }
     for (unsigned i = samples; i < st->SlotSamples; i++) {
         widened[i] = 0;
     }
 
-    unsigned byte = st->Region + slot * st->SlotSamples * 2;
+    unsigned region = st->Region + side * SIDE_BYTES;
+    unsigned byte = region + slot * st->SlotSamples * 2;
     unsigned bytes = st->SlotSamples * 2;
     volatile uint64_t* to = (volatile uint64_t*)(gus_memory + byte);
     volatile uint16_t* to16 = (volatile uint16_t*)(gus_memory + byte);
@@ -325,7 +341,7 @@ static unsigned Write_Slot(SampleTrackerTypeImp* st, int slot, const void* data,
     ** last sample, interpolates toward the next, which is where it loops
     ** to.
     */
-    unsigned guard = st->Region + BUFFER_COUNT * st->SlotSamples * 2;
+    unsigned guard = region + BUFFER_COUNT * st->SlotSamples * 2;
 
     if (slot == 0) {
         *(volatile uint16_t*)(gus_memory + guard) = widened[0];
@@ -337,6 +353,30 @@ static unsigned Write_Slot(SampleTrackerTypeImp* st, int slot, const void* data,
     }
     if (slot == 0) {
         __gus_poke(guard & ~15u, gus_memory[guard & ~15u]);
+    }
+}
+
+/*
+** A buffer into a slot, each side into its own.
+*/
+static unsigned Write_Slot(SampleTrackerTypeImp* st, int slot, const void* data, size_t datalen)
+{
+    unsigned samples = datalen / (st->Bits / 8 * st->Channels);
+
+    if (samples > (unsigned)(SLOT_SAMPLES / st->Channels)) {
+        samples = SLOT_SAMPLES / st->Channels;
+    }
+
+    // The first buffer after a stop sets the slots' length.
+    if (st->Fresh) {
+        st->SlotSamples = samples ? samples : 1;
+        st->Fresh = false;
+    }
+    if (samples > st->SlotSamples) {
+        samples = st->SlotSamples;
+    }
+    for (int side = 0; side < st->Channels; side++) {
+        Write_Side(st, slot, side, data, samples);
     }
 
     return samples;
@@ -364,7 +404,6 @@ void SoundImp_Buffer_Sample_Data(SampleTrackerTypeImp* st, const void* data, siz
 
     if (st->Running) {
         // Playing its last: on round to this one after it.
-        __gus_select_voice(st->Voice);
         Set_End(st);
     } else if (st->Playing) {
         Start_Voice(st);
@@ -418,7 +457,7 @@ void SoundImp_PauseSound()
 
     __gus_lock();
     sound_paused = true;
-    for (int v = 0; v < VOICES; v++) {
+    for (int v = 0; v < SOURCES; v++) {
         if (voices[v]) {
             Set_Voice_Volume(voices[v]);
         }
@@ -434,7 +473,7 @@ bool SoundImp_ResumeSound()
 
     __gus_lock();
     sound_paused = false;
-    for (int v = 0; v < VOICES; v++) {
+    for (int v = 0; v < SOURCES; v++) {
         if (voices[v]) {
             Set_Voice_Volume(voices[v]);
         }
@@ -451,19 +490,21 @@ SampleTrackerTypeImp* SoundImp_Init_Sample(int bits_per_sample, bool stereo, int
     }
 
     __gus_lock();
-    for (int v = 0; v < VOICES && (unsigned)(v + 1) * REGION_BYTES <= MEMORY_BYTES; v++) {
+    for (int v = 0; v < SOURCES; v++) {
         if (voices[v] == nullptr) {
             SampleTrackerTypeImp* st = (SampleTrackerTypeImp*)calloc(1, sizeof(*st));
 
             if (st != nullptr) {
                 st->Voice = v;
                 st->Region = v * REGION_BYTES;
+                st->Sides = 1;
                 st->Bits = bits_per_sample;
                 st->Channels = stereo ? 2 : 1;
                 st->Rate = rate;
                 st->SlotSamples = SLOT_SAMPLES;
                 st->UnusedBufferCount = BUFFER_COUNT;
                 st->Volume = gus_voice_gvol(65535);
+                st->Balance = 7;
                 st->Fresh = true;
                 voices[v] = st;
             }
@@ -491,6 +532,20 @@ void SoundImp_Set_Sample_Volume(SampleTrackerTypeImp* st, unsigned int volume)
     __gus_lock();
     st->Volume = gus_voice_gvol(volume);
     Set_Voice_Volume(st);
+    __gus_unlock();
+}
+
+/*
+** pan is the game's: -0x7FFF left, 0 the middle, 0x7FFF right.
+*/
+void SoundImp_Set_Sample_Pan(SampleTrackerTypeImp* st, int pan)
+{
+    __gus_lock();
+    st->Balance = 7 + pan * (pan < 0 ? 7 : 8) / 0x7FFF;
+    if (st->Running && st->Sides == 1) {
+        Select_Side(st, 0);
+        __gus_outregb(GF1R_BALANCE, st->Balance);
+    }
     __gus_unlock();
 }
 

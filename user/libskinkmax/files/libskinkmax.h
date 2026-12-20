@@ -17,6 +17,7 @@
  *   screen   : /dev/fb0, in an 8-bit or a 32-bit mode two pages high,
  *              each frame drawn into the page not shown, then shown
  *   sound    : ALSA's default PCM, 16-bit, filled by a thread of its own
+ *              with what the game makes, or with its sounds mixed
  *   time     : CLOCK_MONOTONIC
  *   timer    : a DOS game's timer interrupt, a thread ticking at its
  *              rate
@@ -169,6 +170,11 @@ void SM_FbPresent(const uint8_t *pixels, int pitch);
 
 /* ----------------------------------------------------------------- sound */
 
+/* The rate nearest this one that the sound card plays, for a game that can
+   mix at any: the Sound Blaster 16 plays every one from 4000 to 48000 Hz,
+   so it's the game's own, and nothing is resampled; a core without the
+   card plays only 48000. (SM_AudioOpen takes any: ALSA resamples it) */
+int SM_AudioRate(int rate);
 /* ALSA's default PCM, 16-bit, rate and channels (interleaved), in periods
    of period frames, periods of them buffered; fill(user, buf, frames)
    called by a thread of its own for each, under the lock. 0, or -1 with
@@ -187,6 +193,34 @@ void SM_AudioPause(int paused);
 /* The lock fill runs under: around the game's changes to what it reads */
 void SM_AudioLock(void);
 void SM_AudioUnlock(void);
+
+/* ------------------------------------------------------------------- mix */
+
+/* A game's sounds, mixed for the PCM above, which is then this's: the
+   game loads each once and plays it on a voice. They're mixed at the rate
+   the card plays nearest the one asked for, the game's sounds' own, as a
+   DOS game set its Sound Blaster to: on the SB16 a sound of that rate is
+   added in as it is. One at another rate or pitch, or any on a core
+   without the card, is resampled, with linear interpolation */
+typedef struct SM_Sound SM_Sound;
+
+/* 4000 to 48000 Hz, up to 64 voices, numbered from 0: 0, or -1 with the
+   reason printed */
+int SM_MixOpen(int rate, int voices);
+void SM_MixClose(void);
+/* A mono sound, copied: 8-bit unsigned samples or 16-bit signed. NULL if
+   there's no memory or it's empty */
+SM_Sound *SM_SoundNew(const void *samples, int frames, int bits, int rate);
+/* Stopped wherever it plays, then freed */
+void SM_SoundFree(SM_Sound *sound);
+/* The sound from its start on a voice, in place of what it played. Pitch
+   is 16.16: 0x10000 as it is, 0x20000 an octave up. Volumes 0 to 256 */
+void SM_MixPlay(int voice, const SM_Sound *sound, uint32_t pitch, int left,
+				int right);
+void SM_MixVolume(int voice, int left, int right);
+void SM_MixStop(int voice);
+/* Whether the voice's sound hasn't ended */
+int SM_MixPlaying(int voice);
 
 /* ----------------------------------------------------------------- timer */
 

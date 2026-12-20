@@ -1,6 +1,6 @@
 pkgname = "libskinkmax"
-pkgver = "1.0"
-pkgrel = 2
+pkgver = "1.1"
+pkgrel = 0
 build_style = "makefile"
 make_use_env = True
 makedepends = ["alsa-lib-devel", "linux-headers"]
@@ -23,6 +23,7 @@ def post_extract(self):
         "fb.c",
         "pad.c",
         "audio.c",
+        "mix.c",
         "timer.c",
     ]:
         self.cp(self.files_path / f, f)

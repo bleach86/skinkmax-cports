@@ -77,6 +77,24 @@ static void *run(void *arg)
 	return NULL;
 }
 
+/* The card's rates are asked for with ALSA's resampling off */
+int SM_AudioRate(int rate)
+{
+	snd_pcm_t *p;
+	snd_pcm_hw_params_t *hw;
+	unsigned r = (unsigned)rate;
+
+	if (snd_pcm_open(&p, "default", SND_PCM_STREAM_PLAYBACK, 0) < 0)
+		return rate;
+	snd_pcm_hw_params_alloca(&hw);
+	if (snd_pcm_hw_params_any(p, hw) < 0 ||
+		snd_pcm_hw_params_set_rate_resample(p, hw, 0) < 0 ||
+		snd_pcm_hw_params_set_rate_near(p, hw, &r, NULL) < 0)
+		r = (unsigned)rate;
+	snd_pcm_close(p);
+	return (int)r;
+}
+
 int SM_AudioOpen(int rate, int channels, int period, int periods,
 				 void (*fill)(void *user, int16_t *buf, int frames),
 				 void *user)

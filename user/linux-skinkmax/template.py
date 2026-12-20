@@ -3,7 +3,7 @@
 # driver built in; based on main/linux-lts
 pkgname = "linux-skinkmax"
 pkgver = "6.18.68"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "linux_kernel"
 configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]

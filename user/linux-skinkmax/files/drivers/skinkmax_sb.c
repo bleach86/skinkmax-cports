@@ -15,6 +15,9 @@
  *   its registers: its own page, as this one's has the DMA controllers in
  *   it too
  * - The GUS comes in by the line input, as one beside an SB16 did
+ * - It records the FM and the GUS from its input mixer, by the 8-bit DMA
+ *   channel, so while it plays by the 16-bit one. Cores before that record
+ *   nothing and have no input mixer: it reads 0
  *
  * A core without the card answers no port, so the version in the status of
  * the sound (skinkmax_sound.c) says first that it's there.
@@ -50,14 +53,28 @@
 /*
  * ALSA's SB16 code mutes the card for a mixer program to set at boot. As the
  * card comes up, so the FM and the GUS are heard without one: all at 0 dB,
- * the line input let through.
+ * the line input let through. Both are recorded too, each side to its own.
  */
+#define RECORD_LEFT	0x50	/* the FM's left and the line's */
+#define RECORD_RIGHT	0x28	/* their rights */
 static const unsigned char volumes[][2] = {
 	{ SB_DSP4_MASTER_DEV, 0xf8 },	{ SB_DSP4_MASTER_DEV + 1, 0xf8 },
 	{ SB_DSP4_PCM_DEV, 0xf8 },	{ SB_DSP4_PCM_DEV + 1, 0xf8 },
 	{ SB_DSP4_SYNTH_DEV, 0xf8 },	{ SB_DSP4_SYNTH_DEV + 1, 0xf8 },
 	{ SB_DSP4_LINE_DEV, 0xf8 },	{ SB_DSP4_LINE_DEV + 1, 0xf8 },
 	{ SB_DSP4_OUTPUT_SW, 0x18 },
+	{ SB_DSP4_INPUT_LEFT, RECORD_LEFT },
+	{ SB_DSP4_INPUT_RIGHT, RECORD_RIGHT },
+};
+
+/* Recording on a core that can't: its DSP would stop playing for it */
+static int skinkmax_sb_no_capture(struct snd_pcm_substream *substream)
+{
+	return -ENODEV;
+}
+
+static const struct snd_pcm_ops skinkmax_sb_no_capture_ops = {
+	.open = skinkmax_sb_no_capture,
 };
 
 bool skinkmax_sb_present(void)
@@ -81,6 +98,7 @@ static int skinkmax_sb_probe(struct platform_device *pdev)
 	struct snd_opl3 *opl3;
 	struct snd_card *card;
 	struct snd_sb *chip;
+	bool records;
 	int irq, err, i;
 
 	if (!skinkmax_sb_present())
@@ -124,7 +142,7 @@ static int skinkmax_sb_probe(struct platform_device *pdev)
 			return err;
 		chip->dma16 = SB_DMA16;
 	}
-	/* The card records nothing: the 16-bit channel is for playing */
+	/* The 16-bit channel is for playing, the 8-bit one for recording */
 	chip->force_mode16 = SB_MODE_PLAYBACK_16;
 
 	strscpy(card->driver, "SB16");
@@ -145,9 +163,14 @@ static int skinkmax_sb_probe(struct platform_device *pdev)
 	err = snd_opl3_hwdep_new(opl3, 0, 1, &hwdep);
 	if (err < 0)
 		return err;
-	scoped_guard(spinlock_irqsave, &chip->mixer_lock)
+	scoped_guard(spinlock_irqsave, &chip->mixer_lock) {
 		for (i = 0; i < ARRAY_SIZE(volumes); i++)
 			snd_sbmixer_write(chip, volumes[i][0], volumes[i][1]);
+		records = snd_sbmixer_read(chip, SB_DSP4_INPUT_LEFT) == RECORD_LEFT;
+	}
+	if (!records)
+		snd_pcm_set_ops(chip->pcm, SNDRV_PCM_STREAM_CAPTURE,
+				&skinkmax_sb_no_capture_ops);
 
 	err = snd_card_register(card);
 	if (err < 0)

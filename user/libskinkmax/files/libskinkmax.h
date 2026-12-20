@@ -58,6 +58,9 @@ void SM_Sleep(int ms);
 /* The console in graphics mode with its keyboard raw: 0, or -1 with the
    reason printed. Its modes are put back at exit and on a fatal signal */
 int SM_ConsoleOpen(void);
+/* Defined, whatever it is, by a program (or its library) that stays on
+   the terminal it was started from and never calls SM_ConsoleOpen */
+extern const int SM_KeepTerminal __attribute__((weak));
 /* Its modes put back now, after the hooks have run */
 void SM_ConsoleRestore(void);
 /* fn run as the console is put back, first, before its text mode

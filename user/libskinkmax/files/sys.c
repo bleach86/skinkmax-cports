@@ -192,7 +192,11 @@ static void fatal_signal(int sig)
  * terminal's Ctrl-C, hangup) and exits as it does. Free virtual terminals
  * are found through /dev/tty0 as root, or else through the first one the
  * user may open: their own console, or 7 to 63, which base-skinkmax gives
- * the video group */
+ * the video group.
+ *
+ * A program that stays on the terminal it was started from, and is here
+ * for something else of the library's, such as the timer, has
+ * SM_KeepTerminal defined, by itself or by a library of its own */
 static int vt_fd = -1, vt_num = -1, vt_errno;
 static pid_t vt_child;
 
@@ -239,8 +243,8 @@ __attribute__((constructor)) static void vt_detach(void)
 	size_t i;
 	pid_t pid;
 
-	if (on_console(&kbmode))
-		return; /* on a console */
+	if (&SM_KeepTerminal || on_console(&kbmode))
+		return; /* stays where it is, or on a console */
 	vt_num = vt_free();
 	if (vt_num < 1)
 	{

@@ -36,6 +36,9 @@
 
 #include "chipplay_int.h"
 
+/* libskinkmax is here for its timer: the player stays on its terminal */
+extern "C" const int SM_KeepTerminal = 1;
+
 /* A .vgz's music, gunzipped, at most this big */
 #define GZ_MAX (64u << 20)
 

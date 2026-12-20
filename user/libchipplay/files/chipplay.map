@@ -1,4 +1,4 @@
 {
-	global: chip_*;
+	global: chip_*; SM_KeepTerminal;
 	local: *;
 };

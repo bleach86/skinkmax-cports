@@ -1,0 +1,6 @@
+# dhcpcd hook: the time, now that eth0 has an address (ntp-now says how)
+case "$reason" in
+BOUND | BOUND6 | REBOOT | REBOOT6 | STATIC)
+	/usr/lib/skinkmax/ntp-now </dev/null >/dev/null 2>&1 &
+	;;
+esac

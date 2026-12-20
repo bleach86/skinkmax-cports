@@ -1,10 +1,13 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 20
+pkgrel = 21
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
 depends = [
+    # the time, from the network: the MiSTer's clock is only what it was
+    # when the core was loaded, 1970 if the MiSTer had no time yet
+    "chrony",
     "dhcpcd",
     "font-terminus-skinkmax",
     "linux-skinkmax",
@@ -123,6 +126,20 @@ def install(self):
         self.files_path / "ip-up.d.dns.sh",
         "etc/ppp/ip-up.d",
         name="50-ppp-dns.sh",
+        mode=0o755,
+    )
+    # the time once there's a network, PPP's or eth0's
+    self.install_file(
+        self.files_path / "ntp-now.sh",
+        "usr/lib/skinkmax",
+        name="ntp-now",
+        mode=0o755,
+    )
+    self.install_file(self.files_path / "30-ntp", "usr/lib/dhcpcd-hooks")
+    self.install_file(
+        self.files_path / "ip-up.d.ntp.sh",
+        "etc/ppp/ip-up.d",
+        name="60-ntp.sh",
         mode=0o755,
     )
     # and PPP to the MiSTer

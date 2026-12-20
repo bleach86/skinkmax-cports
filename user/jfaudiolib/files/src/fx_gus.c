@@ -855,6 +855,11 @@ static GUSSound *GUSFX_LoadSound
          }
       }
    memset( o, samples.bits == 8 ? 0x80 : 0, END_SILENCE * outbytes );
+   if ( looped )
+      {
+      // The card blends a loop's last sample toward the one after it
+      memcpy( o, out + loop_from * outbytes, outbytes );
+      }
 
    memset( &wave, 0, sizeof( wave ) );
    memset( &layer, 0, sizeof( layer ) );

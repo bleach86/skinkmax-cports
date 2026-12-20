@@ -1,6 +1,6 @@
 pkgname = "jfaudiolib"
 pkgver = "0_git20261207"
-pkgrel = 3
+pkgrel = 4
 _commit = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 build_style = "makefile"
 make_use_env = True

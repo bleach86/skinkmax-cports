@@ -163,8 +163,12 @@ int SM_FbSetMode(int width, int height, int bpp);
 void SM_FbSetColors(int first, int n, const uint8_t *rgb);
 /* The page not shown, and its pitch in bytes */
 void *SM_FbBackPage(int *pitch);
-/* The page not shown, shown */
+/* The page not shown, shown: from the next vblank on, which this doesn't
+   wait for, so what's drawn before it lands is on the screen */
 void SM_FbFlip(void);
+/* The same, back once it's on the screen: a frame a vblank at most, and
+   the page not shown safe to draw into in parts */
+void SM_FbFlipSync(void);
 /* 8 bits: width x height pixels into the page not shown. The rows may
    start anywhere, and the last row is read a word past its end */
 void SM_FbCopy(const uint8_t *pixels, int pitch);

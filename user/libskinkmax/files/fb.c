@@ -173,6 +173,13 @@ void SM_FbFlip(void)
 	fb_page ^= 1;
 }
 
+void SM_FbFlipSync(void)
+{
+	fb.activate = FB_ACTIVATE_VBL;
+	SM_FbFlip();
+	fb.activate = FB_ACTIVATE_NOW;
+}
+
 /* In 64-bit words. The rows may start anywhere (a game's scroll
  * position): from an unaligned start, each word is put together from the
  * two aligned ones it straddles, as an unaligned load would trap; so the

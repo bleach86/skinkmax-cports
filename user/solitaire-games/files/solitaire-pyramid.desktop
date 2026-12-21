@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pyramid Solitaire
+GenericName=Card Game
+Comment=Take a pyramid of cards apart in pairs that add up to 13
+Icon=solitaire-pyramid
+TryExec=solitaire-pyramid
+Exec=solitaire-pyramid
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;patience;cards;pyramid;

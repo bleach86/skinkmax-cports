@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Spider Solitaire
+GenericName=Card Game
+Comment=Solitaire with two decks, in one, two or four suits
+Icon=solitaire-spider
+TryExec=solitaire-spider
+Exec=solitaire-spider
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;patience;cards;spider;

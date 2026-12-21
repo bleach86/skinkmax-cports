@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FreeCell
+GenericName=Card Game
+Comment=Solitaire with every card face up and a few free cells
+Icon=solitaire-freecell
+TryExec=solitaire-freecell
+Exec=solitaire-freecell
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;patience;cards;freecell;

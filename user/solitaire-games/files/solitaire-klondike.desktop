@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Klondike Solitaire
+GenericName=Card Game
+Comment=The classic solitaire, with one, two or three decks
+Icon=solitaire-klondike
+TryExec=solitaire-klondike
+Exec=solitaire-klondike
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;patience;cards;klondike;

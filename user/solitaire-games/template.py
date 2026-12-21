@@ -1,11 +1,11 @@
 pkgname = "solitaire-games"
 pkgver = "0_git20261220"
-pkgrel = 2
+pkgrel = 3
 _commit = "e34e84ba83652f0d436241113e5c29cdb39b1283"
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
-hostmakedepends = ["pkgconf", "unzip", "zip"]
+hostmakedepends = ["imagemagick", "pkgconf", "unzip", "zip"]
 makedepends = [
     "libskinkmax-devel",
     "libskinkmax-sdl-devel",
@@ -23,9 +23,17 @@ sha256 = "350976958e8b06d2dbba5fd15e3c16f0e2da4a9eb3b506cf5bb699ced84df31b"
 # framebuffer's 640x480 mode, the keyboard from the virtual terminal, the
 # mouse from its event device. The card pictures are scaled as the package
 # is built, since it takes the board a minute, and only what changed is
-# drawn again. Each player's settings in
-# ~/.local/share/solitaire-sdl, as upstream has them. The programs are
-# solitaire-klondike and so on: ace-of-penguins has a freecell and a spider
+# drawn again. Each player's settings in ~/.local/share/solitaire-sdl, as
+# upstream has them. The programs are solitaire-klondike and so on:
+# ace-of-penguins has a freecell and a spider. The menu's icons are the
+# deck's aces
+_games = {
+    "klondike": "spades",
+    "freecell": "hearts",
+    "spider": "clubs",
+    "pyramid": "diamonds",
+}
+_icon_sizes = [16, 32, 48, 128]
 tool_flags = {
     "CXXFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
     "LDFLAGS": ["-flto", "-mtune=sifive-7-series"],
@@ -43,9 +51,38 @@ def init_build(self):
         self.make_build_args += [f"HOSTCXX={self.get_tool('CXX')}"]
 
 
+def post_build(self):
+    for game, suit in _games.items():
+        for size in _icon_sizes:
+            self.do(
+                "magick",
+                f"build-skinkmax/cards/ace_of_{suit}.png",
+                "-background",
+                "none",
+                "-resize",
+                f"{size}x{size}",
+                "-gravity",
+                "center",
+                "-extent",
+                f"{size}x{size}",
+                "-strip",
+                f"build-skinkmax/{game}-{size}.png",
+            )
+
+
 def install(self):
-    for game in ["klondike", "freecell", "spider", "pyramid"]:
+    for game in _games:
         self.install_bin(f"build-skinkmax/{game}", name=f"solitaire-{game}")
+        self.install_file(
+            self.files_path / f"solitaire-{game}.desktop",
+            "usr/share/applications",
+        )
+        for size in _icon_sizes:
+            self.install_file(
+                f"build-skinkmax/{game}-{size}.png",
+                f"usr/share/icons/hicolor/{size}x{size}/apps",
+                name=f"solitaire-{game}.png",
+            )
     self.install_file(
         "build-skinkmax/data/*",
         "usr/share/games/solitaire-games",

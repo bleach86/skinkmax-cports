@@ -2,8 +2,8 @@
 # (files/drivers, each beside its kind in the tree) and patches, every
 # driver built in; based on main/linux-lts
 pkgname = "linux-skinkmax"
-pkgver = "6.18.68"
-pkgrel = 7
+pkgver = "6.18.70"
+pkgrel = 0
 archs = ["riscv64"]
 build_style = "linux_kernel"
 configure_args = ["FLAVOR=skinkmax", f"RELEASE={pkgrel}"]
@@ -16,7 +16,7 @@ pkgdesc = f"Linux kernel {pkgver[0 : pkgver.rfind('.')]}.x for Skink Max"
 license = "GPL-2.0-only"
 url = "https://kernel.org"
 source = f"https://cdn.kernel.org/pub/linux/kernel/v{pkgver[0]}.x/linux-{pkgver}.tar.xz"
-sha256 = "9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b"
+sha256 = "92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c"
 # no meaningful checking to be done
 options = [
     "!check",

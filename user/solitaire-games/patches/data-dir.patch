@@ -1,0 +1,22 @@
+--- a/sdl/app.cpp
++++ b/sdl/app.cpp
+@@ -107,6 +107,9 @@
+                                 exeDir_ + "../cards/", exeDir_ + "../sound/",
+                                 exeDir_ + "../../cards/", exeDir_ + "../../sound/",
+                                 "cards/", "sound/", "../cards/", "../sound/"};
++#ifdef SOLITAIRE_DATADIR   // where they're installed
++  d.insert(d.begin(), SOLITAIRE_DATADIR);
++#endif
+   return d;
+ }
+ 
+@@ -381,6 +384,9 @@
+ std::vector<std::string> CardApp::findFiles(const std::string &ext) const {
+   std::vector<std::string> out;
+   std::vector<std::string> dirs = {exeDir_, "./", exeDir_ + "cards/", exeDir_ + "../cards/", "cards/"};
++#ifdef SOLITAIRE_DATADIR
++  dirs.insert(dirs.begin(), SOLITAIRE_DATADIR);
++#endif
+   for (const std::string &d : dirs) {
+     DIR *dir = opendir(d.c_str());
+     if (!dir) continue;

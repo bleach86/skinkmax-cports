@@ -1,0 +1,36 @@
+--- a/sdl/cards.cpp
++++ b/sdl/cards.cpp
+@@ -200,9 +200,9 @@
+   if (h < 12) h = 12;
+   w_ = w; h_ = h;
+   radius_ = std::max(2, w / 14);
+-  if (loadCache(cacheFile)) return;
++  if (loadCache(cacheFile)) { checkOpaque(); return; }
+ #ifdef SOLITAIRE_DATADIR   // scaled ahead, as the games were built
+-  if (loadCache(SOLITAIRE_DATADIR "cards-" + std::to_string(w) + ".cache")) return;
++  if (loadCache(SOLITAIRE_DATADIR "cards-" + std::to_string(w) + ".cache")) { checkOpaque(); return; }
+ #endif
+   faces_.assign(53, Surface());
+   int total = 53;
+@@ -221,6 +221,21 @@
+   }
+   if (progress) progress(total, total);
+   saveCache(cacheFile);
++  checkOpaque();
++}
++
++// A picture's edges come out of the scaling a shade under solid
++void CardArt::checkOpaque() {
++  opaque_ = true;
++  for (Surface &s : faces_)
++    for (int y = 0; y < s.h; ++y) {
++      uint32_t *p = s.row(y);
++      int in = y < radius_ || y >= s.h - radius_ ? radius_ : 0;
++      for (int x = in; x < s.w - in; ++x) {
++        if (p[x] >> 24 >= 250) p[x] |= 0xFF000000u;
++        else opaque_ = false;
++      }
++    }
+ }
+ 
+ // Round the corners (keeping what the picture had) and draw a thin edge, so

@@ -1,0 +1,193 @@
+--- a/sdl/cards.h
++++ b/sdl/cards.h
+@@ -50,6 +50,8 @@
+   int width() const { return w_; }
+   int height() const { return h_; }
+   int radius() const { return radius_; }
++  // The pictures have no transparent pixels but in their rounded corners
++  bool opaque() const { return opaque_; }
+ 
+   const Surface &face(const Card &c) const { return faces_[c.suit * 13 + c.rank - 1]; }
+   const Surface &back() const { return faces_[52]; }
+@@ -60,6 +62,8 @@
+   std::vector<uint8_t> customBackPng_;
+   std::vector<Surface> faces_;
+   int w_ = 0, h_ = 0, radius_ = 4;
++  bool opaque_ = false;
++  void checkOpaque();
+   uint32_t signature() const;
+   bool loadCache(const std::string &file);
+   void saveCache(const std::string &file) const;
+--- a/sdl/gfx.cpp
++++ b/sdl/gfx.cpp
+@@ -107,30 +107,37 @@
+   unsigned ca = color >> 24;
+   float hw = r.w * 0.5f, hh = r.h * 0.5f;
+   float cx = r.x + hw, cy = r.y + hh;
+-  int edge = std::max(radius, thickness) + 1;
++  int right = r.x + r.w;
+   for (int y = c.y; y < c.y + c.h; ++y) {
+     uint32_t *p = s.row(y);
+-    bool bandY = (y - r.y) < edge || (r.y + r.h - 1 - y) < edge;
+-    for (int x = c.x; x < c.x + c.w; ++x) {
+-      bool near = bandY || (x - r.x) < edge || (r.x + r.w - 1 - x) < edge;
+-      float cov;
+-      if (!near) {
+-        if (thickness > 0) continue;   // inside of an outline
+-        cov = 1.0f;
+-      } else {
++    int depth = std::min(y - r.y, r.y + r.h - 1 - y);   // rows from the nearer edge
++    auto span = [&](int x0, int x1) {
++      x0 = std::max(x0, c.x);
++      x1 = std::min(x1, c.x + c.w);
++      if (ca >= 255 && x0 < x1) std::fill(p + x0, p + x1, color);
++      else for (int x = x0; x < x1; ++x) p[x] = over(p[x], color, ca);
++    };
++    auto corner = [&](int x0, int x1) {
++      x0 = std::max(x0, c.x);
++      x1 = std::min(x1, c.x + c.w);
++      for (int x = x0; x < x1; ++x) {
+         float d = roundDist(x + 0.5f - cx, y + 0.5f - cy, hw, hh, (float)radius);
+-        float outer = 0.5f - d;
+-        cov = outer < 0 ? 0 : (outer > 1 ? 1 : outer);
+-        if (thickness > 0) {
+-          float inner = 0.5f - (d + thickness);
+-          inner = inner < 0 ? 0 : (inner > 1 ? 1 : inner);
+-          cov -= inner;
+-        }
++        float cov = std::min(1.0f, std::max(0.0f, 0.5f - d));
++        if (thickness > 0) cov -= std::min(1.0f, std::max(0.0f, 0.5f - (d + thickness)));
++        if (cov > 0) p[x] = over(p[x], color, (unsigned)(cov * ca + 0.5f));
+       }
+-      if (cov <= 0) continue;
+-      unsigned a = (unsigned)(cov * ca + 0.5f);
+-      p[x] = over(p[x], color, a);
++    };
++    // only the corners' squares have partly covered pixels
++    int in = depth < radius ? radius : 0;
++    corner(r.x, r.x + in);
++    if (thickness <= 0 || depth < thickness) {
++      span(r.x + in, right - in);
++    } else if (thickness > in) {
++      int left = std::min(r.x + thickness, right - in);
++      span(r.x + in, left);
++      span(std::max(left, right - thickness), right - in);
+     }
++    corner(right - in, right);
+   }
+ }
+ 
+@@ -162,6 +169,30 @@
+   }
+ }
+ 
++void blitCard(Surface &s, const Surface &src, int x, int y, int radius) {
++  Rect r = Rect(x, y, src.w, src.h).intersect(s.clip);
++  if (r.empty()) return;
++  int x0 = r.x - x, x1 = x0 + r.w;
++  for (int yy = r.y; yy < r.y + r.h; ++yy) {
++    int sy = yy - y;
++    const uint32_t *sp = src.row(sy);
++    uint32_t *dp = s.row(yy) + r.x - x0;
++    int m0 = x0, m1 = x1;
++    if (sy < radius || sy >= src.h - radius) {
++      m0 = std::min(x1, std::max(x0, radius));
++      m1 = std::max(m0, std::min(x1, src.w - radius));
++      for (int i = x0; i < m0; ++i) dp[i] = over(dp[i], sp[i], sp[i] >> 24);
++      for (int i = m1; i < x1; ++i) dp[i] = over(dp[i], sp[i], sp[i] >> 24);
++    }
++    if (m1 > m0) memcpy(dp + m0, sp + m0, (size_t)(m1 - m0) * 4);
++  }
++}
++
++void shadow(Surface &s, Rect b, int off, uint32_t color) {
++  fillBlend(s, Rect(b.x + b.w, b.y + off, off, b.h - off), color);
++  fillBlend(s, Rect(b.x + off, b.y + b.h, b.w, off), color);
++}
++
+ Rect blitRotated(Surface &s, const Surface &src, Rect from, float cx, float cy, float angle) {
+   from = from.intersect(Rect(0, 0, src.w, src.h));
+   if (from.empty()) return Rect();
+@@ -170,17 +201,32 @@
+   float ex = std::fabs(hw * c) + std::fabs(hh * sn), ey = std::fabs(hw * sn) + std::fabs(hh * c);
+   Rect box((int)std::floor(cx - ex), (int)std::floor(cy - ey), (int)(2 * ex) + 2, (int)(2 * ey) + 2);
+   Rect r = box.intersect(s.clip);
++  if (r.empty()) return box;
++  // back from the screen into the picture, in 1/65536 pixels along a row
++  int ix = (int)std::lround(c * 65536), iy = (int)std::lround(-sn * 65536);
++  // the part of a row where the picture's x (or y) is within it
++  auto within = [&](float start, float step, int size, float &lo, float &hi) {
++    if (std::fabs(step) < 1e-4f) return start >= 0 && start < size;
++    float a = -start / step, b = (size - start) / step;
++    if (a > b) std::swap(a, b);
++    lo = std::max(lo, a);
++    hi = std::min(hi, b);
++    return lo <= hi;
++  };
++  float dx = r.x + 0.5f - cx;
+   for (int y = r.y; y < r.y + r.h; ++y) {
+-    uint32_t *dp = s.row(y);
+     float dy = y + 0.5f - cy;
+-    for (int x = r.x; x < r.x + r.w; ++x) {
+-      float dx = x + 0.5f - cx;
+-      // back from the screen into the picture
+-      float sx = dx * c + dy * sn + hw, sy = -dx * sn + dy * c + hh;
+-      if (sx < 0 || sy < 0 || sx >= from.w || sy >= from.h) continue;
+-      uint32_t px = src.row(from.y + (int)sy)[from.x + (int)sx];
+-      unsigned a = px >> 24;
+-      if (a) dp[x] = over(dp[x], px, a);
++    float sx = dx * c + dy * sn + hw, sy = -dx * sn + dy * c + hh;
++    float lo = 0, hi = (float)r.w;
++    if (!within(sx, c, from.w, lo, hi) || !within(sy, -sn, from.h, lo, hi)) continue;
++    int i = (int)lo, end = std::min(r.w, (int)hi + 2);
++    int fx = (int)(sx * 65536) + i * ix, fy = (int)(sy * 65536) + i * iy;
++    uint32_t *dp = s.row(y) + r.x;
++    for (; i < end; ++i, fx += ix, fy += iy) {
++      if ((unsigned)fx >= (unsigned)from.w << 16 || (unsigned)fy >= (unsigned)from.h << 16) continue;
++      uint32_t px = src.row(from.y + (fy >> 16))[from.x + (fx >> 16)];
++      if (px >> 24 == 255) dp[i] = px;
++      else dp[i] = over(dp[i], px, px >> 24);
+     }
+   }
+   return box;
+@@ -220,6 +266,9 @@
+ 
+ static void drawGlyph(Surface &s, const FontData &f, const FontGlyph *g, int x, int y,
+                       uint32_t color, int scale) {
++  if (!s.clip.w || y + (g->y + g->h) * scale <= s.clip.y || y + g->y * scale >= s.clip.y + s.clip.h ||
++      x + (g->x + g->w) * scale <= s.clip.x || x + g->x * scale >= s.clip.x + s.clip.w)
++    return;
+   unsigned ca = color >> 24;
+   const uint8_t *bits = f.bits + g->off;
+   for (int gy = 0; gy < g->h; ++gy)
+--- a/sdl/gfx.h
++++ b/sdl/gfx.h
+@@ -37,13 +37,14 @@
+ struct Surface {
+   int w = 0, h = 0;
+   std::vector<uint32_t> px;
++  uint32_t *mem = nullptr;   // the pixels, when they aren't px (the screen's)
+   Rect clip;   // drawing is limited to this (set by resize to the whole surface)
+ 
+   Surface() {}
+   Surface(int w_, int h_) { resize(w_, h_); }
+   void resize(int w_, int h_);
+-  uint32_t *row(int y) { return &px[(size_t)y * w]; }
+-  const uint32_t *row(int y) const { return &px[(size_t)y * w]; }
++  uint32_t *row(int y) { return (mem ? mem : px.data()) + (size_t)y * w; }
++  const uint32_t *row(int y) const { return (mem ? mem : px.data()) + (size_t)y * w; }
+   void resetClip() { clip = Rect(0, 0, w, h); }
+ };
+ 
+@@ -61,6 +62,11 @@
+ void frameRound(Surface &s, Rect r, int radius, uint32_t color, int thickness = 1);
+ // Copy src (with its alpha) onto s at x,y; alpha 0-255 fades the whole picture
+ void blit(Surface &s, const Surface &src, int x, int y, int alpha = 255);
++// The same for a picture that only its corners' radius x radius squares
++// have transparent pixels in
++void blitCard(Surface &s, const Surface &src, int x, int y, int radius);
++// The shadow of an opaque box, off pixels right and down of it: what shows of it
++void shadow(Surface &s, Rect box, int off, uint32_t color);
+ // Draw the part 'from' of src turned by angle (radians) around its centre,
+ // which lands at (cx, cy). Returns the area it may have touched.
+ Rect blitRotated(Surface &s, const Surface &src, Rect from, float cx, float cy, float angle);

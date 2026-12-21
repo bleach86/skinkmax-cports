@@ -1,0 +1,580 @@
+--- a/sdl/app.cpp
++++ b/sdl/app.cpp
+@@ -215,8 +215,8 @@
+       while (SDL_PollEvent(&e)) handleEvent(e);
+     }
+     if (video::sizeChanged()) relayout();
+-    frame();
+-    if (busy) SDL_Delay(10);
++    // a frame shown has waited for the screen
++    if (!frame() && busy) SDL_Delay(5);
+   }
+   saveSettings();
+   sound::shutdown();
+@@ -238,11 +238,10 @@
+   int w = video::width(), h = video::height();
+   if (w <= 0 || h <= 0) return;
+   fb_.resize(w, h);
+-  under_.clear();
+   layout(w, tableTop(), tableBottom());
+   for (auto &d : dialogs_) d->layout(w, h);
+   ensureCards();
+-  dirty_ = true;
++  dirty_ = redrawAll_ = true;
+ }
+ 
+ void CardApp::ensureCards() {
+@@ -253,7 +252,7 @@
+   std::string cache = configDir_ + short_ + ".cache";
+ #endif
+   art_.build(cw_, ch_, cache, [this](int done, int total) { loadingScreen(done, total); });
+-  dirty_ = true;
++  dirty_ = redrawAll_ = true;
+ }
+ 
+ void CardApp::loadingScreen(int done, int total) {
+@@ -651,7 +650,9 @@
+ 
+ // ---------------------------------------------------------------- drawing
+ void CardApp::drawCard(Surface &s, const PCard &pc, int x, int y) {
+-  gfx::blit(s, pc.up ? art_.face(pc.c) : art_.back(), x, y);
++  const Surface &pic = pc.up ? art_.face(pc.c) : art_.back();
++  if (art_.opaque()) gfx::blitCard(s, pic, x, y, art_.radius());
++  else gfx::blit(s, pic, x, y);
+ }
+ 
+ void CardApp::drawSlot(Surface &s, Rect r, const std::string &label) {
+@@ -663,23 +664,146 @@
+   }
+ }
+ 
++static void addRect(std::vector<Rect> &v, const Rect &r) {
++  if (!r.empty()) v.push_back(r);
++}
++
++// Rectangles joined where that makes no more to draw or copy
++static void joinRects(std::vector<Rect> &v) {
++  for (size_t i = 0; i < v.size(); ++i)
++    for (size_t k = i + 1; k < v.size();) {
++      Rect u = v[i].unite(v[k]);
++      if (u.area() > v[i].area() + v[k].area()) { ++k; continue; }
++      v[i] = u;
++      v.erase(v.begin() + k);
++      k = i + 1;
++    }
++}
++
++static Rect kbFrame(const Rect &r) { return Rect(r.x - 3, r.y - 3, r.w + 6, r.h + 6); }
++
++std::vector<std::vector<CardApp::Drawn>> CardApp::tableNow() const {
++  std::vector<std::vector<Drawn>> now(piles_.size() + 1);
++  for (size_t p = 0; p < piles_.size() && p < geo_.size(); ++p) {
++    const PileGeo &g = geo_[p];
++    if (!g.visible) continue;
++    const Pile &pile = piles_[p];
++    int end = dragging_ && pressPile_ == (int)p ? pressIndex_ : (int)pile.size();
++    for (int i = drawFrom((int)p); i < end; ++i) {
++      if (g.fan == FAN_DEALS && i % std::max(1, g.dealGroup) != 0) continue;
++      const PCard &c = pile[i];
++      now[p].push_back({c.up ? c.c.suit * 13 + c.c.rank : 0, cardRect((int)p, i)});
++    }
++  }
++  std::vector<Drawn> &marks = now.back();
++  marks.push_back({-1, extraRect()});
++  if (selPile_ >= 0 && selPile_ < (int)piles_.size())
++    for (int i = std::max(selIndex_, 0); i < (int)piles_[selPile_].size(); ++i)
++      marks.push_back({-1, cardRect(selPile_, i)});
++  if (kbActive_ && kbPile_ >= 0 && kbPile_ < (int)piles_.size())
++    marks.push_back({-1, kbFrame(kbIndex_ >= 0 && kbIndex_ < (int)piles_[kbPile_].size()
++                                     ? cardRect(kbPile_, kbIndex_)
++                                     : Rect(geo_[kbPile_].x, geo_[kbPile_].y, cw_, ch_))});
++  return now;
++}
++
++// The parts of the screen that aren't as the last renderTable left them
++std::vector<Rect> CardApp::changedRects() {
++  const Rect screen(0, 0, fb_.w, fb_.h);
++  std::vector<std::vector<Drawn>> now = tableNow();
++  std::vector<Rect> out;
++  std::string status = statusText();
++  const Rect dialog = dialogs_.empty() ? Rect() : dialogs_.back()->rect;
++  if (redrawAll_ || winning_ || now.size() != drawn_.size() || dialogs_.size() != drawnDialogs_ ||
++      !(Drawn{0, dialog} == Drawn{0, drawnDialog_})) {
++    out.push_back(screen);
++  } else {
++    if (status != drawnStatus_) out.push_back(Rect(0, tableBottom(), fb_.w, fb_.h - tableBottom()));
++    for (size_t p = 0; p < now.size(); ++p) {
++      Rect r;
++      for (size_t i = 0; i < std::max(now[p].size(), drawn_[p].size()); ++i) {
++        if (i < now[p].size() && i < drawn_[p].size() && now[p][i] == drawn_[p][i]) continue;
++        if (i < now[p].size()) r = r.unite(now[p][i].r);
++        if (i < drawn_[p].size()) r = r.unite(drawn_[p][i].r);
++      }
++      addRect(out, r.intersect(screen));
++    }
++    if (menu_.isOpen() && !drawnMenu_.empty() && Drawn{0, menu_.dropArea()} == Drawn{0, drawnMenu_}) {
++      if (!(Drawn{0, menu_.hotArea()} == Drawn{0, drawnHot_})) {   // the same menu, another row
++        addRect(out, drawnHot_);
++        addRect(out, menu_.hotArea());
++      }
++    } else if (menu_.isOpen() || drawnMenuOpen_) {
++      addRect(out, Rect(0, 0, fb_.w, tableTop()));
++      addRect(out, drawnMenu_.intersect(screen));
++      Rect d = menu_.dropPanel();   // its shadow apart
++      addRect(out, d.intersect(screen));
++      if (!d.empty()) {
++        addRect(out, Rect(d.x + d.w, d.y, 3, d.h + 3).intersect(screen));
++        addRect(out, Rect(d.x, d.y + d.h, d.w, 3).intersect(screen));
++      }
++    }
++    for (auto &d : dialogs_)   // with their shadows
++      addRect(out, Rect(d->rect.x, d->rect.y, d->rect.w + 5, d->rect.h + 5).intersect(screen));
++    joinRects(out);
++  }
++  redrawAll_ = winning_;   // what the celebration leaves goes too
++  drawn_.swap(now);
++  drawnDialogs_ = dialogs_.size();
++  drawnDialog_ = dialog;
++  drawnMenuOpen_ = menu_.isOpen();
++  drawnMenu_ = menu_.dropArea();
++  drawnHot_ = menu_.hotArea();
++  drawnStatus_ = status;
++  return out;
++}
++
+ void CardApp::renderTable() {
++  for (const Rect &r : changedRects()) {
++    fb_.clip = r;
++    renderRect(r);
++    damage_.push_back(r);
++  }
++  fb_.resetClip();
++}
++
++// Everything that shows in area, which is the clip
++void CardApp::renderRect(Rect area) {
+   Surface &s = fb_;
+-  s.resetClip();
++  // nothing of the table shows through an open menu
++  Rect panel = menu_.dropPanel(), in = panel.intersect(area);
++  if (dialogs_.empty() && in.area() == area.area()) {
++    menu_.draw(s, s.w, title_);
++    return;
++  }
+   int top = tableTop(), bottom = tableBottom();
+   gfx::fillGradient(s, Rect(0, top, s.w, bottom - top), TABLE_TOP, TABLE_BOTTOM);
+   for (size_t p = 0; p < piles_.size() && p < geo_.size(); ++p) {
+     const PileGeo &g = geo_[p];
+     if (!g.visible) continue;
+-    if (g.slot) drawSlot(s, Rect(g.x, g.y, cw_, ch_), g.label);
+     const Pile &pile = piles_[p];
+     int end = (int)pile.size();
+     if (dragging_ && pressPile_ == (int)p) end = pressIndex_;
+     int from = drawFrom((int)p);
++    const Rect slot(g.x, g.y, cw_, ch_);
++    if (g.slot && (from >= end || !art_.opaque())) {
++      drawSlot(s, slot, g.label);
++    } else if (g.slot) {   // a card on it: it shows only at the round corners
++      const int rad = art_.radius();
++      for (int y : {slot.y, slot.y + slot.h - rad}) {
++        s.clip = area.intersect(Rect(slot.x, y, slot.w, rad));
++        drawSlot(s, slot, "");
++      }
++      s.clip = area;
++    }
+     for (int i = from; i < end; ++i) {
+       if (g.fan == FAN_DEALS && i % std::max(1, g.dealGroup) != 0) continue;
+       Rect r = cardRect((int)p, i);
++      // what shows of it above the next one
++      if (g.fan == FAN_DOWN && i + 1 < end && art_.opaque())
++        s.clip = area.intersect(Rect(r.x, r.y, r.w, cardRect((int)p, i + 1).y + art_.radius() - r.y));
+       drawCard(s, pile[i], r.x, r.y);
++      s.clip = area;
+     }
+   }
+   drawExtra(s);
+@@ -696,8 +820,7 @@
+     Rect r = kbIndex_ >= 0 && kbIndex_ < (int)piles_[kbPile_].size()
+                  ? cardRect(kbPile_, kbIndex_)
+                  : Rect(geo_[kbPile_].x, geo_[kbPile_].y, cw_, ch_);
+-    Rect o(r.x - 3, r.y - 3, r.w + 6, r.h + 6);
+-    gfx::frameRound(s, o, art_.radius() + 3, rgb(255, 220, 40), 3);
++    gfx::frameRound(s, kbFrame(r), art_.radius() + 3, rgb(255, 220, 40), 3);
+   }
+ 
+   if (winning_) {
+@@ -717,73 +840,70 @@
+     gfx::text(s, f, b.x + 20, b.y + 10, t, rgb(255, 230, 80));
+   }
+ 
+-  drawStatus(s);
++  if (area.y + area.h > bottom) drawStatus(s);
+   menu_.draw(s, s.w, title_);
+   if (!dialogs_.empty()) {
+     gfx::fillBlend(s, Rect(0, 0, s.w, s.h), rgba(0, 0, 0, 70));
+     for (auto &d : dialogs_) d->draw(s);
+   }
+-  damage_.push_back(Rect(0, 0, s.w, s.h));
+ }
+ 
+-void CardApp::drawStatus(Surface &s) {
+-  int y = tableBottom();
+-  Rect r(0, y, s.w, s.h - y);
+-  gfx::fill(s, r, rgb(16, 52, 28));
+-  gfx::fill(s, Rect(0, y, s.w, 1), rgb(40, 90, 55));
+-  const FontData &f = gfx::fontUI();
++// The status bar's two ends, a tab between
++std::string CardApp::statusText() {
+   uint32_t secs = (clockRunning_ ? SDL_GetTicks() - startTicks_ : 0) / 1000;
+   elapsed_ = secs;
+   char buf[128];
+   snprintf(buf, sizeof buf, "Game %lu     Moves: %d     Time: %lu:%02lu", (unsigned long)seed_, moves_,
+            (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+-  gfx::text(s, f, 8, y + 4, buf, rgb(220, 235, 220));
+-  std::string m = modeName();
+-  if (!m.empty()) gfx::text(s, f, s.w - 8 - gfx::textWidth(f, m), y + 4, m, rgb(220, 235, 220));
+-  damage_.push_back(r);
+-}
+-
+-// Sprites (cards in the air, dragged cards, the mouse pointer) are drawn
+-// over the table each frame; what was under them is kept to put back.
+-void CardApp::restoreUnder() {
+-  for (auto it = under_.rbegin(); it != under_.rend(); ++it) {
+-    Rect r = it->r;
+-    for (int y = 0; y < r.h; ++y) memcpy(fb_.row(r.y + y) + r.x, &it->px[(size_t)y * r.w], r.w * 4);
+-    damage_.push_back(r);
+-  }
+-  under_.clear();
++  return std::string(buf) + "\t" + modeName();
+ }
+ 
+-void CardApp::saveUnderAndDraw(Rect r, const std::function<void()> &draw) {
+-  r = r.intersect(Rect(0, 0, fb_.w, fb_.h));
+-  if (r.empty()) return;
+-  Under u;
+-  u.r = r;
+-  u.px.resize((size_t)r.w * r.h);
+-  for (int y = 0; y < r.h; ++y) memcpy(&u.px[(size_t)y * r.w], fb_.row(r.y + y) + r.x, r.w * 4);
+-  under_.push_back(std::move(u));
+-  draw();
+-  damage_.push_back(r);
++void CardApp::drawStatus(Surface &s) {
++  int y = tableBottom();
++  Rect r(0, y, s.w, s.h - y);
++  gfx::fill(s, r, rgb(16, 52, 28));
++  gfx::fill(s, Rect(0, y, s.w, 1), rgb(40, 90, 55));
++  const FontData &f = gfx::fontUI();
++  size_t tab = drawnStatus_.find('\t');
++  gfx::text(s, f, 8, y + 4, drawnStatus_.substr(0, tab), rgb(220, 235, 220));
++  std::string m = drawnStatus_.substr(tab + 1);
++  if (!m.empty()) gfx::text(s, f, s.w - 8 - gfx::textWidth(f, m), y + 4, m, rgb(220, 235, 220));
+ }
+ 
+ static float ease(float t) { return 1 - (1 - t) * (1 - t); }
+ 
+-void CardApp::drawSprites() {
+-  uint32_t now = SDL_GetTicks();
++// Sprites (cards in the air, dragged cards, the mouse pointer) are drawn
++// over the table each frame, on the screen's own memory. Without s: only
++// where they go, and what they cover all of.
++void CardApp::drawSprites(uint32_t now, Surface *s, std::vector<Rect> &rects, std::vector<Rect> &solid) {
++  const Rect screen(0, 0, fb_.w, fb_.h);
++  const int rad = art_.radius();
++  auto cards = [&](const PCard *c, int n, int x, int y, int step) {
++    Rect r(x, y, cw_, ch_ + (n - 1) * step);
++    if (!s) {
++      addRect(rects, r.intersect(screen));
++      if (art_.opaque()) addRect(solid, Rect(r.x, r.y + rad, r.w, r.h - 2 * rad).intersect(screen));
++      return;
++    }
++    for (int k = 0; k < n; ++k) {
++      if (k + 1 < n && art_.opaque()) s->clip = screen.intersect(Rect(x, y + k * step, cw_, step + rad));
++      drawCard(*s, c[k], x, y + k * step);
++      s->resetClip();
++    }
++  };
+   // dialogs and menus cover the table: no sprites under them but the pointer
+   bool covered = !dialogs_.empty() || menu_.isOpen();
+   if (!covered && winning_ && exploding_) {
+     Rect area(0, tableTop(), fb_.w, tableBottom() - tableTop());
+     for (const Spark &sp : sparks_) {
+-      const Surface &pic = art_.face(sp.c);
+       float cx = sp.x + sp.src.w * 0.5f, cy = sp.y + sp.src.h * 0.5f;
+-      float e = (sp.src.w + sp.src.h) * 0.75f + 2;
+-      Rect box = Rect((int)(cx - e), (int)(cy - e), (int)(2 * e), (int)(2 * e)).intersect(area);
+-      saveUnderAndDraw(box, [&] {
+-        fb_.clip = box;
+-        gfx::blitRotated(fb_, pic, sp.src, cx, cy, sp.rot);
+-        fb_.resetClip();
+-      });
++      float e = std::sqrt((float)(sp.src.w * sp.src.w + sp.src.h * sp.src.h)) * 0.5f + 2;
++      Rect box = Rect((int)(cx - e), (int)(cy - e), (int)(2 * e) + 1, (int)(2 * e) + 1).intersect(area);
++      if (box.empty()) continue;
++      if (!s) { rects.push_back(box); continue; }
++      s->clip = box;
++      gfx::blitRotated(*s, art_.face(sp.c), sp.src, cx, cy, sp.rot);
++      s->resetClip();
+     }
+   }
+   if (!covered) {
+@@ -791,27 +911,22 @@
+       if (!f.aimed || now < f.start) continue;
+       float t = std::min(1.0f, (now - f.start) / (float)std::max<uint32_t>(1, f.dur));
+       t = ease(t);
+-      int x = (int)(f.x0 + (f.x1 - f.x0) * t), y = (int)(f.y0 + (f.y1 - f.y0) * t);
+-      saveUnderAndDraw(Rect(x, y, cw_, ch_), [&] { drawCard(fb_, f.pc, x, y); });
++      cards(&f.pc, 1, (int)(f.x0 + (f.x1 - f.x0) * t), (int)(f.y0 + (f.y1 - f.y0) * t), 0);
+     }
+-    if (dragging_ && pressPile_ >= 0) {
++    if (dragging_ && pressPile_ >= 0 && pressIndex_ < (int)piles_[pressPile_].size()) {
+       const Pile &pile = piles_[pressPile_];
+       int down = 0, up = 0;
+       if (geo_[pressPile_].fan == FAN_DOWN) fanSteps(pressPile_, down, up);
+-      int x = mouseX_ - grabDX_, y = mouseY_ - grabDY_;
+-      int n = (int)pile.size() - pressIndex_;
+-      Rect r(x, y, cw_, ch_ + std::max(0, n - 1) * up);
+-      saveUnderAndDraw(r, [&] {
+-        for (int k = 0; k < n; ++k) drawCard(fb_, pile[pressIndex_ + k], x, y + k * up);
+-      });
++      cards(&pile[pressIndex_], (int)pile.size() - pressIndex_, mouseX_ - grabDX_, mouseY_ - grabDY_, up);
+     }
+   }
+   if (video::drawsOwnCursor() && mouseShown_) {
+-    saveUnderAndDraw(Rect(mouseX_, mouseY_, 12, 19), [&] { drawCursor(mouseX_, mouseY_); });
++    if (s) drawCursor(*s, mouseX_, mouseY_);
++    else addRect(rects, Rect(mouseX_, mouseY_, 12, 19).intersect(screen));
+   }
+ }
+ 
+-void CardApp::drawCursor(int x, int y) {
++void CardApp::drawCursor(Surface &s, int x, int y) {
+   static const char *const arrow[] = {
+       "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ",
+       "X....X      ", "X.....X     ", "X......X    ", "X.......X   ", "X........X  ",
+@@ -821,14 +936,13 @@
+     for (int c = 0; c < 12; ++c) {
+       char ch = arrow[r][c];
+       int px = x + c, py = y + r;
+-      if (ch == ' ' || px < 0 || py < 0 || px >= fb_.w || py >= fb_.h) continue;
+-      fb_.row(py)[px] = ch == 'X' ? rgb(0, 0, 0) : rgb(255, 255, 255);
++      if (ch == ' ' || px < 0 || py < 0 || px >= s.w || py >= s.h) continue;
++      s.row(py)[px] = ch == 'X' ? rgb(0, 0, 0) : rgb(255, 255, 255);
+     }
+ }
+ 
+-void CardApp::frame() {
++bool CardApp::frame() {
+   uint32_t now = SDL_GetTicks();
+-  restoreUnder();
+   if (winning_) updateWin(now);
+   updateFlies(now);
+   if (!winning_ && autoFinish_ && flies_.empty() && dialogs_.empty()) {
+@@ -847,17 +961,19 @@
+     dirty_ = false;
+     if (winning_) winDrawnBanner_ = true;
+   } else if (!winning_ && clockRunning_ && (SDL_GetTicks() - startTicks_) / 1000 != elapsed_) {
+-    drawStatus(fb_);
+-  }
+-  drawSprites();
+-  // fewer, bigger copies when there are many little ones
+-  if (damage_.size() > 12) {
+-    Rect u;
+-    for (const Rect &r : damage_) u = u.unite(r);
+-    damage_.assign(1, u);
++    renderTable();
+   }
+-  video::present(fb_, damage_);
++  std::vector<Rect> sprites, solid;
++  drawSprites(now, nullptr, sprites, solid);
++  auto same = [](const Rect &a, const Rect &b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; };
++  if (damage_.empty() && !(winning_ && exploding_) && sprites.size() == sprites_.size() &&
++      std::equal(sprites.begin(), sprites.end(), sprites_.begin(), same))
++    return false;
++  drawSprites(now, &video::page(fb_, damage_, sprites, solid), sprites, solid);
++  video::show();
++  sprites_.swap(sprites);
+   damage_.clear();
++  return true;
+ }
+ 
+ // ---------------------------------------------------------------- animation
+@@ -890,8 +1006,9 @@
+ }
+ 
+ void CardApp::dealCard(const PCard &pc, int to, int x, int y) {
+-  flyCard(pc, x, y, to, (int)dealNext_, 200, SND_COUNT);
+-  dealNext_ += piles_.size() > 20 ? 14 : 24;
++  // few enough in the air at once to be drawn at the screen's rate
++  flyCard(pc, x, y, to, (int)dealNext_, 130, SND_COUNT);
++  dealNext_ += piles_.size() > 20 ? 20 : 30;
+ }
+ 
+ void CardApp::updateFlies(uint32_t now) {
+@@ -1127,13 +1244,14 @@
+ void CardApp::updateExplode(uint32_t now) {
+   float k = fb_.h / 768.0f;
+   int top = tableTop(), floor = tableBottom();
++  bool behind = now - winTick_ >= 48;   // under 20 frames a second: no more for now
+   int steps = 0;
+   while (now - winTick_ >= 16 && steps < 4) {
+     winTick_ += 16;
+     ++steps;
+     // a card every 100 ms; sometimes four at once
+     launchTimer_ += 16;
+-    if (launchTimer_ >= 100) {
++    if (launchTimer_ >= 100 && !behind) {
+       launchTimer_ = 0;
+       int n = rand() % 100 < 10 ? 4 : 1;
+       for (int i = 0; i < n; ++i) launchSpark();
+@@ -1180,7 +1298,7 @@
+     case SDL_EVENT_WINDOW_RESIZED:
+     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+     case SDL_EVENT_WINDOW_EXPOSED:
+-      dirty_ = true;
++      dirty_ = redrawAll_ = true;
+       break;
+     case SDL_EVENT_MOUSE_MOTION:
+       mouseMotion((int)e.motion.x, (int)e.motion.y);
+--- a/sdl/app.h
++++ b/sdl/app.h
+@@ -109,6 +109,7 @@
+   virtual void loadExtra(const std::vector<int> &v) { (void)v; }
+   // Draw on top of the piles (highlights); the table is otherwise drawn here
+   virtual void drawExtra(Surface &s) { (void)s; }
++  virtual Rect extraRect() const { return Rect(); }   // what it draws in now
+   // Piles the keyboard cursor visits, left to right then top to bottom
+   virtual std::vector<int> keyboardPiles();
+   // Arrow keys: return true if the game moved the cursor itself
+@@ -239,10 +240,8 @@
+   uint32_t winTick_ = 0;
+   bool winDrawnBanner_ = false;
+ 
+-  // sprites drawn over the table each frame: saved pixels to put back
+-  struct Under { Rect r; std::vector<uint32_t> px; };
+-  std::vector<Under> under_;
+-  std::vector<Rect> damage_;
++  // what changed on the table, and where the sprites shown over it are
++  std::vector<Rect> damage_, sprites_;
+ 
+   // test scripts (SOLITAIRE_SCRIPT=file): see runScript in app.cpp
+   std::vector<std::string> script_;
+@@ -265,13 +264,29 @@
+   void loadingScreen(int done, int total);
+ 
+   // frame
++  // What the table last drawn had where, so that only what changed is drawn
++  struct Drawn {
++    int card;   // suit, rank and side; -1: a highlight
++    Rect r;
++    bool operator==(const Drawn &o) const {
++      return card == o.card && r.x == o.r.x && r.y == o.r.y && r.w == o.r.w && r.h == o.r.h;
++    }
++  };
++  std::vector<std::vector<Drawn>> drawn_;   // each pile's cards, then the highlights
++  bool redrawAll_ = true;
++  size_t drawnDialogs_ = 0;
++  Rect drawnDialog_, drawnMenu_, drawnHot_;
++  std::string drawnStatus_;
++  bool drawnMenuOpen_ = false;
++  std::vector<std::vector<Drawn>> tableNow() const;
++  std::vector<Rect> changedRects();
++  void renderRect(Rect area);
+   void renderTable();
+   void drawStatus(Surface &s);
+-  void frame();
+-  void restoreUnder();
+-  void saveUnderAndDraw(Rect r, const std::function<void()> &draw);
+-  void drawSprites();
+-  void drawCursor(int x, int y);
++  bool frame();   // false: nothing new to show
++  void drawSprites(uint32_t now, Surface *s, std::vector<Rect> &rects, std::vector<Rect> &solid);
++  void drawCursor(Surface &s, int x, int y);
++  std::string statusText();
+   void updateFlies(uint32_t now);
+   void updateWin(uint32_t now);
+ 
+--- a/sdl/pyramid.cpp
++++ b/sdl/pyramid.cpp
+@@ -198,6 +198,11 @@
+     return true;
+   }
+ 
++  Rect extraRect() const override {
++    if (picked_ < 0 || piles_[picked_].empty()) return Rect();
++    Rect r = cardRect(picked_, (int)piles_[picked_].size() - 1);
++    return Rect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
++  }
+   void drawExtra(Surface &s) override {
+     if (picked_ >= 0 && !piles_[picked_].empty()) {
+       Rect r = cardRect(picked_, (int)piles_[picked_].size() - 1);
+--- a/sdl/ui.cpp
++++ b/sdl/ui.cpp
+@@ -58,7 +58,7 @@
+   if (open_ < 0) return;
+   // the drop-down
+   Rect d = dropRect(open_);
+-  gfx::fillBlend(s, Rect(d.x + 3, d.y + 3, d.w, d.h), rgba(0, 0, 0, 60));   // shadow
++  gfx::shadow(s, d, 3, rgba(0, 0, 0, 60));
+   gfx::fill(s, d, PANEL);
+   gfx::frame(s, d, EDGE, 1);
+   int y = d.y + 4;
+@@ -89,6 +89,15 @@
+   }
+ }
+ 
++Rect MenuBar::hotArea() const {
++  if (open_ < 0 || hot_ < 0) return Rect();
++  Rect d = dropRect(open_);
++  int lh = gfx::lineHeight(gfx::fontUI()) + 4;
++  int y = d.y + 4;
++  for (int i = 0; i < hot_; ++i) y += menus[open_].items[i].separator ? 7 : lh;
++  return Rect(d.x, y, d.w, lh);
++}
++
+ int MenuBar::itemAt(int x, int y) const {
+   if (open_ < 0) return -1;
+   Rect d = dropRect(open_);
+@@ -245,7 +254,7 @@
+ }
+ 
+ void Dialog::draw(Surface &s) {
+-  gfx::fillBlend(s, Rect(rect.x + 5, rect.y + 5, rect.w, rect.h), rgba(0, 0, 0, 70));
++  gfx::shadow(s, rect, 5, rgba(0, 0, 0, 70));
+   gfx::fill(s, rect, PANEL);
+   int th = gfx::lineHeight(gfx::fontBold()) + 8;
+   gfx::fill(s, Rect(rect.x, rect.y, rect.w, th), TITLE);
+--- a/sdl/ui.h
++++ b/sdl/ui.h
+@@ -45,6 +45,13 @@
+   bool isOpen() const { return open_ >= 0 || barFocus_; }
+   void openMenu(int index);              // -1: just highlight the bar (keyboard)
+   void close();
++  // The open menu's drop-down, with its shadow (empty: none)
++  Rect dropArea() const {
++    Rect r = dropRect(open_);
++    return r.empty() ? r : Rect(r.x, r.y, r.w + 3, r.h + 3);
++  }
++  Rect dropPanel() const { return dropRect(open_); }   // without it
++  Rect hotArea() const;   // the row picked out in it (empty: none)
+   // Event handlers: true when the menu used the event (redraw then)
+   bool mouseDown(int x, int y);
+   bool mouseUp(int x, int y);
+--- a/sdl/video.h
++++ b/sdl/video.h
+@@ -27,7 +27,15 @@
+ int height();
+ // true: the screen size changed since the last call
+ bool sizeChanged();
+-void present(const Surface &fb, const std::vector<Rect> &rects);
++// The next frame, in two steps. page: the picture not shown yet, brought up
++// to date with the table (changed: what is new in it), for the sprites to be
++// drawn on; sprites: where they go, solid: what they cover all of, so that
++// the table isn't copied there first. show: it is put on the screen, and the
++// call returns when it is there.
++Surface &page(const Surface &table, const std::vector<Rect> &changed,
++              const std::vector<Rect> &sprites, const std::vector<Rect> &solid);
++void show();
++void present(const Surface &fb, const std::vector<Rect> &rects);   // without sprites
+ 
+ // Display modes offered in Options > Display Mode
+ struct Mode { int w, h, bpp; std::string name; };

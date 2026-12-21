@@ -13,7 +13,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  
 -#ifdef DRV_ULTRA
 +  libgus on Skink Max, for its games and players: MikMod's
-+  drivers/dos/dosgus.c, from libmikmod 3.3.13, for Skink Max's GUS
++  drivers/dos/dosgus.c, from libmikmod 3.3.17, for Skink Max's GUS
 +  through /dev/gus (Skink Max's skinkmax_gus driver): its ports and its
 +  1 MB of memory. The GF1's IRQ comes as a read of /dev/gus, in a thread
 +  of its own that runs the IRQ handler; a mutex stands for DOS's
@@ -1081,10 +1081,10 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
 @@ -20,38 +20,65 @@
  
  /*==============================================================================
-   libGUS-alike definitions for DOS
+   libGUS-alike definitions for DOS.
 +
 +  libgus on Skink Max, for its games and players: MikMod's
-+  drivers/dos/dosgus.h, from libmikmod 3.3.13, for Skink Max's GUS (the
++  drivers/dos/dosgus.h, from libmikmod 3.3.17, for Skink Max's GUS (the
 +  GF1, rebuilt in the FPGA) through /dev/gus: its ports are bytes of a
 +  mapped page (the ISA card's 0x2X0 at 0x00, 0x3X0 at 0x10), taking
 +  8-bit accesses only; the ports a Skink Max GUS doesn't have (MIDI, the
@@ -1284,7 +1284,7 @@ diff -ruN a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
  	- No Interwawe support (if IW works the old way, it's ok).
 +
 +	libgus on Skink Max, for its games and players: MikMod's
-+	drivers/dos/libgus.h, from libmikmod 3.3.13, for dosgus.c on /dev/gus.
++	drivers/dos/libgus.h, from libmikmod 3.3.17, for dosgus.c on /dev/gus.
 +	Its __LITTLE_ENDIAN is gone: musl's endian.h defines it, as a value.
  */
  

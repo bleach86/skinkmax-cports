@@ -1,13 +1,13 @@
 pkgname = "libgus"
-pkgver = "3.3.13"
-pkgrel = 6
+pkgver = "3.3.17"
+pkgrel = 0
 build_style = "makefile"
 make_use_env = True
 pkgdesc = "Library for Skink Max's Gravis Ultrasound"
 license = "LGPL-2.0-or-later"
 url = "http://mikmod.shlomifish.org"
 source = f"$(SOURCEFORGE_SITE)/mikmod/libmikmod-{pkgver}.tar.gz"
-sha256 = "9fc1799f7ea6a95c7c5882de98be85fc7d20ba0a4a6fcacae11c8c6b382bb207"
+sha256 = "5bc13934eea726d6a8d6494ddce76b5a56a0388c1439bc48b857e384b164726b"
 # MikMod's libGUS-alike library for DOS (drivers/dos: dosgus.c, dosgus.h
 # and libgus.h), which its GUS driver used there, ported to Skink Max's
 # /dev/gus (patches/01-skinkmax.patch) and built on its own

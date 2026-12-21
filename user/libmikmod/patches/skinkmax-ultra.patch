@@ -46,7 +46,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  ==============================================================================*/
  
  #ifdef HAVE_CONFIG_H
-@@ -44,195 +64,38 @@
+@@ -44,200 +64,38 @@
  
  #ifdef DRV_ULTRA
  
@@ -66,11 +66,16 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  #include <stdlib.h>
  #include <string.h>
  
+-#if defined(__EMX__) || defined(__DJGPP__) || defined(_DOS)
+-#include "dos/libgus.h"
+-#else
 -#include <libgus.h>
+-#endif
 -
 -#if !defined(GUS_INSTR_SIMPLE) || !defined(GUS_WAVE_BIDIR)
 -#error libgus version is too old
 -#endif
+-
 -/* just in case */
 -#ifndef LIBGUS_VERSION_MAJOR
 -#define LIBGUS_VERSION_MAJOR 0x0003
@@ -269,7 +274,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  
  #define GUS_SAMPLES			256	/* Max. GUS samples loadable */
  #define GUS_CHANNELS			32	/* Max. GUS channels available */
-@@ -257,11 +120,7 @@
+@@ -262,11 +120,7 @@
  	int vol;
  	int decvol;
  	int pan;
@@ -281,7 +286,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  } GUS_VOICE;
  
  /* Global declarations follow */
-@@ -270,169 +129,58 @@
+@@ -275,169 +129,58 @@
  static GUS_VOICE voices[GUS_CHANNELS];	/* channel status */
  
  static int ultra_dev = 0;	/* GUS index, if more than one card */
@@ -484,7 +489,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  }
  
  /* Load a new sample directly into GUS DRAM and return a handle */
-@@ -446,8 +194,9 @@
+@@ -451,8 +194,9 @@
  	unsigned char *buffer;
  	unsigned int length, loopstart, loopend;
  
@@ -495,7 +500,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		return -1;
  	}
  
-@@ -457,7 +206,7 @@
+@@ -462,7 +206,7 @@
  			break;
  
  	if (handle == GUS_SAMPLES) {
@@ -504,7 +509,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		return -1;
  	}
  
-@@ -482,7 +231,7 @@
+@@ -487,7 +231,7 @@
  
  	/* Load sample into normal memory */
  	if (!(buffer = (unsigned char *) MikMod_malloc(length))) {
@@ -513,7 +518,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		return -1;
  	}
  
-@@ -517,7 +266,8 @@
+@@ -522,7 +266,8 @@
  	/* Download the sample to GUS RAM */
  	if (libgus_memory_alloc(&instrument)) {
  		MikMod_free(buffer);
@@ -523,7 +528,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		return -1;
  	}
  
-@@ -540,16 +290,20 @@
+@@ -545,16 +290,20 @@
  	samples[handle] = NULL;
  }
  
@@ -546,7 +551,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  	if (!s)
  		return 0;
  
-@@ -559,139 +313,159 @@
+@@ -564,139 +313,159 @@
  		return ( s->length       + 15) & ~15;
  }
  
@@ -788,7 +793,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		panning = (voice->pan == PAN_SURROUND) ?
  			       ULTRA_PAN_MIDDLE : (voice->pan << 6);
  
-@@ -699,11 +473,13 @@
+@@ -704,11 +473,13 @@
  			voice->kick = 0;
  			voice->decvol = voice->vol;
  			if (voice->start > 0)
@@ -806,7 +811,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		} else {
  			if (voice->changes & CH_FREQ)
  				libgus_do_voice_frequency(channel, voice->frq);
-@@ -718,61 +494,34 @@
+@@ -723,61 +494,34 @@
  	}
  }
  
@@ -879,7 +884,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		voices[t].flags = 0;
  		voices[t].handle = 0;
  		voices[t].size = 0;
-@@ -787,65 +536,29 @@
+@@ -792,65 +536,29 @@
  		voices[t].active = 0;
  	}
  
@@ -950,7 +955,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		if (vol != voices[voice].vol) {
  			voices[voice].decvol =
  			voices[voice].vol = vol;
-@@ -856,13 +569,13 @@
+@@ -861,13 +569,13 @@
  /* Returns the volume of the given voice */
  static UWORD Ultra_VoiceGetVolume(UBYTE voice)
  {
@@ -966,7 +971,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		if (frq != voices[voice].frq) {
  			voices[voice].frq = frq;
  			voices[voice].changes |= CH_FREQ;
-@@ -872,13 +585,13 @@
+@@ -877,13 +585,13 @@
  /* Returns the frequency of the given voice */
  static ULONG Ultra_VoiceGetFrequency(UBYTE voice)
  {
@@ -982,7 +987,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		if (pan != voices[voice].pan) {
  			voices[voice].pan = pan;
  			voices[voice].changes |= CH_PAN;
-@@ -888,7 +601,7 @@
+@@ -893,7 +601,7 @@
  /* Returns the panning of the given voice */
  static ULONG Ultra_VoiceGetPanning(UBYTE voice)
  {
@@ -991,7 +996,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  }
  
  /* Start a new sample on a voice */
-@@ -896,7 +609,7 @@
+@@ -901,7 +609,7 @@
  							ULONG size, ULONG reppos, ULONG repend,
  							UWORD flags)
  {
@@ -1000,7 +1005,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  		return;
  
  	if (flags & SF_LOOP)
-@@ -911,51 +624,31 @@
+@@ -916,51 +624,31 @@
  	voices[voice].repend = repend;
  	voices[voice].kick = 1;
  	voices[voice].active = 1;
@@ -1056,7 +1061,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  	return -1;
  }
  
-@@ -975,12 +668,11 @@
+@@ -980,12 +668,11 @@
  	NULL,
  	"Gravis Ultrasound native mode",
  	"Gravis Ultrasound native mode driver v1.2",
@@ -1073,7 +1078,7 @@ diff -ruN a/drivers/drv_ultra.c b/drivers/drv_ultra.c
  
  	Ultra_CommandLine,
  	Ultra_IsThere,
-@@ -995,7 +687,7 @@
+@@ -1000,7 +687,7 @@
  	Ultra_PlayStart,
  	Ultra_PlayStop,
  	Ultra_Update,

@@ -66,6 +66,7 @@ typedef uint64_t Uint64;
 #define SDL_INIT_AUDIO 0x00000010u
 #define SDL_INIT_VIDEO 0x00000020u
 #define SDL_INIT_JOYSTICK 0x00000200u
+#define SDL_INIT_EVENTS 0x00004000u
 
 /* With the video, the mouse is opened */
 bool SDL_Init(Uint32 flags);
@@ -258,6 +259,8 @@ typedef Uint16 SDL_Keymod;
 /* The modifiers held, and Caps Lock's and Num Lock's states, from the
    keys' events */
 SDL_Keymod SDL_GetModState(void);
+/* A key by the name on it, or SDLK_UNKNOWN */
+SDL_Keycode SDL_GetKeyFromName(const char *name);
 
 /* ------------------------------------------------------------------ mouse */
 
@@ -309,7 +312,9 @@ typedef enum SDL_EventType
     SDL_EVENT_FIRST = 0,
     SDL_EVENT_QUIT = 0x100,
     SDL_EVENT_WINDOW_SHOWN = 0x202,
+    SDL_EVENT_WINDOW_EXPOSED = 0x204,
     SDL_EVENT_WINDOW_RESIZED = 0x206,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207,
     SDL_EVENT_WINDOW_MINIMIZED = 0x209,
     SDL_EVENT_WINDOW_MAXIMIZED = 0x20A,
     SDL_EVENT_WINDOW_RESTORED = 0x20B,

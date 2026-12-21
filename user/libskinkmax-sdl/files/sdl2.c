@@ -330,7 +330,7 @@ void smsdl_front_emit(const struct smsdl_event *c)
 		e.button.windowID = 1;
 		e.button.button = (Uint8)c->button;
 		e.button.state = c->down ? SDL_PRESSED : SDL_RELEASED;
-		e.button.clicks = 1;
+		e.button.clicks = (Uint8)c->clicks;
 		e.button.x = c->x;
 		e.button.y = c->y;
 		break;

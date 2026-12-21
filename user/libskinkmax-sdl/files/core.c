@@ -470,12 +470,22 @@ static void mouse_moved(int dx, int dy)
 		smsdl_front_emit(&e);
 }
 
+/* SDL's defaults: presses no more than this far apart, in time and in
+ * pixels, are one double-click (or triple ...) */
+#define CLICK_MS 500
+#define CLICK_RADIUS 32
+
 static void mouse_button(int n, int pressed)
 {
 	/* SDL's numbers for libskinkmax's: left, right, middle, side, extra */
 	static const int sdl_button[5] = { SMSDL_BUTTON_LEFT, SMSDL_BUTTON_RIGHT,
 									   SMSDL_BUTTON_MIDDLE, SMSDL_BUTTON_X1,
 									   SMSDL_BUTTON_X2 };
+	static struct
+	{
+		uint64_t ms;
+		int x, y, count;
+	} clicks[5];
 	struct smsdl_event e;
 	uint32_t bit;
 
@@ -494,6 +504,21 @@ static void mouse_button(int n, int pressed)
 	e.button = sdl_button[n];
 	e.x = mouse_x / area_counts;
 	e.y = mouse_y / area_counts;
+	if (pressed)
+	{
+		uint64_t now = smsdl_ticks_ms();
+
+		if (now >= clicks[n].ms + CLICK_MS ||
+			abs(e.x - clicks[n].x) > CLICK_RADIUS ||
+			abs(e.y - clicks[n].y) > CLICK_RADIUS)
+			clicks[n].count = 0;
+		clicks[n].ms = now;
+		clicks[n].x = e.x;
+		clicks[n].y = e.y;
+		if (clicks[n].count < 255)
+			clicks[n].count++;
+	}
+	e.clicks = clicks[n].count;
 	smsdl_front_emit(&e);
 }
 

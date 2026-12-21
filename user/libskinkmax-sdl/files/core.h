@@ -199,6 +199,7 @@ struct smsdl_event
 	int x, y;           /* motion, button: the pointer */
 	int xrel, yrel;     /* motion */
 	int button;         /* mouse button, SDL's number */
+	int clicks;         /* button: 1 a click, 2 a double-click ... */
 	int wheel;          /* wheel: clicks away from the user */
 	int which;          /* pad's number */
 	int index, value;   /* pad's or controller's axis, hat or button */

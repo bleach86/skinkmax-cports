@@ -136,6 +136,13 @@ SDL_Keymod SDL_GetModState(void)
 	return smsdl_mod_state();
 }
 
+SDL_Keycode SDL_GetKeyFromName(const char *name)
+{
+	SDL_Scancode sc = smsdl_scancode_from_name(name);
+
+	return sc == SDL_SCANCODE_UNKNOWN ? SDLK_UNKNOWN : smsdl_keycode(sc);
+}
+
 void SM_SDLMouseArea(int w, int h, int counts)
 {
 	smsdl_mouse_area(w, h, counts);
@@ -312,7 +319,7 @@ void smsdl_front_emit(const struct smsdl_event *c)
 		e.button.windowID = 1;
 		e.button.button = (Uint8)c->button;
 		e.button.down = c->down != 0;
-		e.button.clicks = 1;
+		e.button.clicks = (Uint8)c->clicks;
 		e.button.x = (float)c->x;
 		e.button.y = (float)c->y;
 		break;

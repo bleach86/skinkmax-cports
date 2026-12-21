@@ -1,6 +1,6 @@
 pkgname = "vanillatd"
 pkgver = "0_git20261118"
-pkgrel = 6
+pkgrel = 7
 _commit = "9103a8e5aa9189ac222b74b5e439d0ae2c4fc39a"
 archs = ["riscv64"]
 build_style = "cmake"
@@ -27,7 +27,10 @@ sha256 = "f075f2cd0249f873bd1197dbc7c298aa89f0c3c4829a5d50af1148d4fb9e4f8d"
 # libgus), each a voice of the card's playing its two buffers round in the
 # card's memory, the card mixing them. A movie that falls behind sets the
 # palette of a frame it skipped, not the empty one of the frame it draws,
-# which upstream sets, the screen going black (02). Tiberian Dawn only.
+# which upstream sets, the screen going black (02). A vehicle jumping to a
+# new track shifts its path with memmove, not upstream's memcpy of the
+# overlapping array, which fortify stops with a trap (SIGILL) (03).
+# Tiberian Dawn only.
 # The game's data isn't packaged: each player's copy goes in
 # ~/.local/share/games/vanillatd (the freeware CD's files, the GDI and Nod
 # discs' in gdi/ and nod/); settings and saves stay in

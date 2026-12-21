@@ -1,0 +1,13 @@
+diff --git a/tiberiandawn/drive.cpp b/tiberiandawn/drive.cpp
+index dc4499d..0d6ba52 100644
+--- a/tiberiandawn/drive.cpp
++++ b/tiberiandawn/drive.cpp
+@@ -693,7 +693,7 @@ bool DriveClass::While_Moving(void)
+                             Per_Cell_Process(true);
+                             if (Start_Driver(c)) {
+                                 Set_Speed(oldspeed);
+-                                memcpy(&Path[0], &Path[1], CONQUER_PATH_MAX - 1);
++                                memmove(&Path[0], &Path[1], CONQUER_PATH_MAX - 1);
+                                 Path[CONQUER_PATH_MAX - 1] = FACING_NONE;
+                             } else {
+                                 Path[0] = FACING_NONE;

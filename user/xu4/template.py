@@ -1,6 +1,6 @@
 pkgname = "xu4"
 pkgver = "1.4.3"
-pkgrel = 5
+pkgrel = 6
 _boron = "2.0.8"
 _faun = "0.2.3"
 archs = ["riscv64"]
@@ -15,6 +15,7 @@ makedepends = [
     "linux-headers",
     "zlib-ng-compat-devel",
 ]
+depends = ["jfaudiolib>=0_git20261207-r7"]
 pkgdesc = "Ultima IV: Quest of the Avatar engine (xu4) on Skink Max"
 license = "GPL-3.0-or-later AND LGPL-3.0-only AND GPL-2.0-or-later"
 url = "https://xu4.sourceforge.net"
@@ -37,8 +38,9 @@ sha256 = [
 # and Faun: the 320x200 picture drawn by the CPU onto the framebuffer,
 # with the game browser and pause screen OpenGL drew (its MSDF text), the
 # keyboard from the virtual terminal, pads from their event devices, the
-# sound effects through ALSA and the music on the OPL3 by jfaudiolib, the
-# shared library Duke Nukem 3D's also on. The music is the Apple II score in Markus
+# sound effects through ALSA and the music on the GUS or the OPL3, the
+# Sound Options' Music Device (patch 03), by jfaudiolib, the shared
+# library Duke Nukem 3D's also on. The music is the Apple II score in Markus
 # Brenner's MIDI files, as xu4 1.0 played it; the module's Ogg and rFX
 # effects are made WAV files at build time (skinkmax/sndconv.c, with
 # Faun's rFX synthesiser). The game's own data isn't free: each player

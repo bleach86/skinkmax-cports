@@ -1,0 +1,110 @@
+diff --git a/src/intro.cpp b/src/intro.cpp
+index acdf1f7..fd0818e 100644
+--- a/src/intro.cpp
++++ b/src/intro.cpp
+@@ -220,6 +220,7 @@ IntroController::IntroController() :
+     soundMenu.add(MI_SOUND_01,  new IntMenuItem("Music Volume         %s", 2,  2,/*'m'*/  0, &settingsChanged.musicVol, 0, MAX_VOLUME, 1, MENU_OUTPUT_VOLUME));
+     soundMenu.add(MI_SOUND_02,  new IntMenuItem("Sound Effect Volume  %s", 2,  3,/*'s'*/  0, &settingsChanged.soundVol, 0, MAX_VOLUME, 1, MENU_OUTPUT_VOLUME));
+     soundMenu.add(MI_SOUND_03, new BoolMenuItem("Fading               %s", 2,  4,/*'f'*/  0, &settingsChanged.volumeFades));
++    soundMenu.add(MI_SOUND_04, new EnumMenuItem("Music Device         %s", 2,  5,/*'d'*/  6, &settingsChanged.musicDevice, soundGetMusicDevices()));
+     soundMenu.add(USE_SETTINGS,                 "\010 Use These Settings", 2, 11,/*'u'*/  2);
+     soundMenu.add(CANCEL,                       "\010 Cancel",             2, 12,/*'c'*/  2);
+     soundMenu.addShortcutKey(CANCEL, ' ');
+@@ -1347,6 +1348,7 @@ void IntroController::updateSoundMenu(MenuEvent &event) {
+                 // save settings
+                 xu4.settings->setData(settingsChanged);
+                 xu4.settings->write();
++                musicSetDevice(xu4.settings->musicDevice);
+                 musicPlay(introMusic);
+                 break;
+             case CANCEL:
+diff --git a/src/intro.h b/src/intro.h
+index c21ef93..c321f2d 100644
+--- a/src/intro.h
++++ b/src/intro.h
+@@ -173,6 +173,7 @@ private:
+         MI_SOUND_01,
+         MI_SOUND_02,
+         MI_SOUND_03,
++        MI_SOUND_04,
+         MI_INPUT_01,
+         MI_INPUT_02,
+         MI_INPUT_03,
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 086bd13..bc3189f 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -10,6 +10,7 @@
+ #include "error.h"
+ #include "filesystem.h"
+ #include "screen.h"
++#include "sound.h"
+ #include "xu4.h"
+ 
+ #ifdef ANDROID
+@@ -227,6 +228,7 @@ bool Settings::read() {
+     musicVol              = DEFAULT_MUSIC_VOLUME;
+     soundVol              = DEFAULT_SOUND_VOLUME;
+     volumeFades           = DEFAULT_VOLUME_FADES;
++    musicDevice           = DEFAULT_MUSIC_DEVICE;
+     shortcutCommands      = DEFAULT_SHORTCUT_COMMANDS;
+     keydelay              = DEFAULT_KEY_DELAY;
+     keyinterval           = DEFAULT_KEY_INTERVAL;
+@@ -313,6 +315,8 @@ bool Settings::read() {
+             soundVol = toInt(val);
+         else if (VALUE("volumeFades="))
+             volumeFades = toInt(val);
++        else if (VALUE("musicDevice="))
++            musicDevice = settingEnum(soundGetMusicDevices(), val);
+         else if (VALUE("shortcutCommands="))
+             shortcutCommands = toInt(val);
+         else if (VALUE("keydelay="))
+@@ -423,6 +427,7 @@ bool Settings::write() {
+             "musicVol=%d\n"
+             "soundVol=%d\n"
+             "volumeFades=%d\n"
++            "musicDevice=%s\n"
+             "shortcutCommands=%d\n"
+             "keydelay=%d\n"
+             "keyinterval=%d\n"
+@@ -449,6 +454,7 @@ bool Settings::write() {
+             musicVol,
+             soundVol,
+             volumeFades,
++            soundGetMusicDevices()[ musicDevice ],
+             shortcutCommands,
+             keydelay,
+             keyinterval,
+diff --git a/src/settings.h b/src/settings.h
+index e912542..89b09e5 100644
+--- a/src/settings.h
++++ b/src/settings.h
+@@ -36,6 +36,8 @@
+ #define DEFAULT_MUSIC_VOLUME            10
+ #define DEFAULT_SOUND_VOLUME            10
+ #define DEFAULT_VOLUME_FADES            1
++// 0 = GUS
++#define DEFAULT_MUSIC_DEVICE            0
+ #define DEFAULT_SHORTCUT_COMMANDS       0
+ #define DEFAULT_KEY_DELAY               500
+ #define DEFAULT_KEY_INTERVAL            30
+@@ -127,6 +129,7 @@ public:
+     uint8_t             battleDiff;     // Used by Creature
+     uint8_t             filter;         // Defined by screen
+     uint8_t             lineOfSight;    // Defined by screen
++    uint8_t             musicDevice;    // Defined by sound
+     char game[MOD_NAME_LIMIT];
+     char soundtrack[MOD_NAME_LIMIT];
+ 
+diff --git a/src/sound.h b/src/sound.h
+index b95f349..4f205b5 100644
+--- a/src/sound.h
++++ b/src/sound.h
+@@ -91,5 +91,7 @@ void musicSetVolume(int);
+ int  musicVolumeDec();
+ int  musicVolumeInc();
+ bool musicToggle();
++const char** soundGetMusicDevices();
++void musicSetDevice(int);
+ 
+ #endif /* SOUND_H */

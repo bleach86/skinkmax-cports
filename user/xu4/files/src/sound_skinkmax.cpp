@@ -4,8 +4,10 @@
  * xu4 on Skink Max: sound effects and music through jfaudiolib, in place
  * of sound_faun.cpp, as Duke Nukem 3D and Rise of the Triad have them
  * there (skinkmax-cports user/duke3d, user/rott): the effects mixed and
- * played through ALSA at 44.1 kHz, the music on the OPL3 (/dev/opl3) by
- * Apogee's AL_MIDI. The module's effects are WAV files and its music
+ * played through ALSA at 44.1 kHz, the music on the device of the Sound
+ * Options' Music Device: the GUS (/dev/gus), by libgusmidi and the
+ * Gravis patches, or the OPL3 (/dev/opl3), by Apogee's AL_MIDI; the OPL3
+ * if the GUS can't be had. The module's effects are WAV files and its music
  * Markus Brenner's MIDI files of the Apple II score, as the package
  * builds it. The voices of the U4-Recreated module aren't played.
  *
@@ -53,6 +55,7 @@ static char* musicData[MUSIC_MAX];
 static uint32_t musicBytes[MUSIC_MAX];
 static int fxStarted;
 static int musicStarted;
+static int musicDevice;         // The Music Device the music was started on.
 static int musicEnabled;
 static int currentTrack;
 static int soundVolume;         // 0-255
@@ -136,6 +139,31 @@ static int loadSoundBuffer(int sound)
 }
 
 /*
+ * The Music Device setting's choices, by number.
+ */
+enum { MUSIC_GUS, MUSIC_OPL3 };
+
+const char** soundGetMusicDevices()
+{
+    static const char* names[] = { "GUS", "OPL3", NULL };
+    return names;
+}
+
+/*
+ * Start the music on a Music Device; on the OPL3 if the GUS fails.
+ */
+static int musicOpen(int device)
+{
+    if (device == MUSIC_GUS && MUSIC_Init(ASS_GUS, NULL) == MUSIC_Ok)
+        return 1;
+    if (MUSIC_Init(ASS_OPL3, NULL) == MUSIC_Ok)
+        return 1;
+    errorWarning("Unable to start the music: %s",
+                 MUSIC_ErrorString(MUSIC_ErrorCode));
+    return 0;
+}
+
+/*
  * Initialize sound & music service.
  */
 int soundInit()
@@ -155,12 +183,8 @@ int soundInit()
         errorWarning("Unable to start the sound: %s",
                      FX_ErrorString(FX_Error));
 
-    status = MUSIC_Init(ASS_OPL3, NULL);
-    if (status == MUSIC_Ok)
-        musicStarted = 1;
-    else
-        errorWarning("Unable to start the music: %s",
-                     MUSIC_ErrorString(MUSIC_ErrorCode));
+    musicDevice = xu4.settings->musicDevice;
+    musicStarted = musicOpen(musicDevice);
 
     musicEnabled = 1;
     musicSetVolume(xu4.settings->musicVol);
@@ -384,6 +408,29 @@ bool musicToggle()
         musicFadeOut(1000);
 
     return musicEnabled;
+}
+
+/*
+ * Move the music to another Music Device, the track playing started
+ * again there.
+ */
+void musicSetDevice(int device)
+{
+    int track = currentTrack;
+
+    if (device == musicDevice)
+        return;
+    musicDevice = device;
+    if (musicStarted) {
+        MUSIC_StopSong();
+        MUSIC_Shutdown();
+    }
+    musicStarted = musicOpen(device);
+    currentTrack = MUSIC_NONE;
+    if (musicStarted) {
+        MUSIC_SetVolume(musicVolume);
+        musicPlay(track);
+    }
 }
 
 /*

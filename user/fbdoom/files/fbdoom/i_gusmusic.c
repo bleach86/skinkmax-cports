@@ -2,7 +2,7 @@
 // Music on Skink Max's Gravis Ultrasound, as DMX played it on an
 // UltraSound: the songs made MIDI files (Chocolate Doom's mus2mid.c) and
 // played by jfaudiolib's GUS driver, through libgusmidi, with the patch
-// map the IWAD carries for the card, its DMXGUS lump.
+// map the IWAD carries for the card, its DMXGUS or DMXGUSC lump.
 //
 // snd_musicdevice 5 in the config file picks it, the GUS as DMX's setup
 // numbered the cards, and so does -gus; 3 (the Sound Blaster, the
@@ -38,10 +38,19 @@ static boolean IsMid(byte *mem, int len)
     return len > 4 && !memcmp(mem, "MThd", 4);
 }
 
-// The patch map Doom's setup gave DMX for the card, from the IWAD
+// The patch map Doom's setup gave DMX for the card, from the IWAD: Doom's
+// DMXGUS, or Doom II's DMXGUSC, looked for in that order as Chocolate
+// Doom's gusconf.c looks
 static void LoadPatchMap(void)
 {
-    int lumpnum = W_CheckNumForName("DMXGUS");
+    char *name = "DMXGUS";
+    int lumpnum = W_CheckNumForName(name);
+
+    if (lumpnum < 0)
+    {
+        name = "DMXGUSC";
+        lumpnum = W_CheckNumForName(name);
+    }
 
     if (lumpnum < 0)
     {
@@ -51,7 +60,7 @@ static void LoadPatchMap(void)
     if (gusmidi_dmxgus(W_CacheLumpNum(lumpnum, PU_STATIC),
                        W_LumpLength(lumpnum)) == 0)
     {
-        printf("I_GUS: the DMXGUS patch map\n");
+        printf("I_GUS: the %s patch map\n", name);
     }
 
     W_ReleaseLumpNum(lumpnum);

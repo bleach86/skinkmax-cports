@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 9
+pkgrel = 10
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom's release, for the files fbDOOM lacks
 _choco = "3.1.1"
@@ -47,11 +47,11 @@ def post_extract(self):
     # Chocolate Doom's OPL library, midifile.c, mus2mid.c and, over
     # fbDOOM's older one, i_oplmusic.c, which patches/ then fit: the music
     # on the OPL3, or with -gus or snd_musicdevice 5 on the GUS with the
-    # IWAD's DMXGUS map (i_gusmusic.c, by jfaudiolib and libgusmidi), the
-    # sound effects through ALSA, the picture and keyboard
-    # on the framebuffer and a virtual terminal, no SDL; the IWAD looked
-    # for in ., DOOMWADDIR, DOOMWADPATH, ~/.local/share/games/doom, then
-    # /usr/share/games/doom (doom-wad-shareware's)
+    # IWAD's DMXGUS or DMXGUSC map (i_gusmusic.c, by jfaudiolib and
+    # libgusmidi), the sound effects through ALSA, the picture and
+    # keyboard on the framebuffer and a virtual terminal, no SDL; the IWAD
+    # looked for in ., DOOMWADDIR, DOOMWADPATH, ~/.local/share/games/doom,
+    # then /usr/share/games/doom (doom-wad-shareware's)
     for f in [
         "opl/opl.c",
         "opl/opl.h",

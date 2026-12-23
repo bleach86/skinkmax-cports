@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 8
+pkgrel = 9
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom's release, for the files fbDOOM lacks
 _choco = "3.1.1"
@@ -10,10 +10,22 @@ make_dir = "fbdoom"
 # fbDOOM's Makefile adds its own CFLAGS to the environment's, and sets CC
 # itself (gcc), so CC alone goes on the command line (pre_build)
 make_use_env = True
-makedepends = ["libopl3-devel", "libskinkmax-devel", "linux-headers"]
+hostmakedepends = ["pkgconf"]
+makedepends = [
+    "jfaudiolib-devel",
+    "libgusmidi-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+    "linux-headers",
+]
 # the shareware episode, so it plays as installed
-depends = ["doom-wad-shareware", "libskinkmax>=1.1"]
-pkgdesc = "Doom on Skink Max's framebuffer, its music on the OPL3"
+depends = [
+    "doom-wad-shareware",
+    "jfaudiolib>=0_git20261207-r7",
+    "libgusmidi>=1.0-r2",
+    "libskinkmax>=1.1",
+]
+pkgdesc = "Doom on Skink Max's framebuffer, its music on the OPL3 or the GUS"
 license = "GPL-2.0-or-later"
 url = "https://github.com/maximevince/fbDOOM"
 source = [
@@ -34,7 +46,9 @@ options = ["!check"]
 def post_extract(self):
     # Chocolate Doom's OPL library, midifile.c, mus2mid.c and, over
     # fbDOOM's older one, i_oplmusic.c, which patches/ then fit: the music
-    # on the OPL3, the sound effects through ALSA, the picture and keyboard
+    # on the OPL3, or with -gus or snd_musicdevice 5 on the GUS with the
+    # IWAD's DMXGUS map (i_gusmusic.c, by jfaudiolib and libgusmidi), the
+    # sound effects through ALSA, the picture and keyboard
     # on the framebuffer and a virtual terminal, no SDL; the IWAD looked
     # for in ., DOOMWADDIR, DOOMWADPATH, ~/.local/share/games/doom, then
     # /usr/share/games/doom (doom-wad-shareware's)

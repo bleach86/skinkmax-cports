@@ -38,6 +38,7 @@
 #ifndef LIBGUSMIDI_H
 #define LIBGUSMIDI_H
 
+#include <stddef.h>
 #include <sys/types.h>
 
 #ifdef __cplusplus
@@ -63,6 +64,11 @@ void gusmidi_release(void);
    one the map names, those it leaves blank (128) as themselves; 0, or -1
    if it can't be read. Until gusmidi_close */
 int gusmidi_ultramid(const char *path);
+
+/* A DMX game's own patch map, its WAD's DMXGUS lump, the text and its
+   length: each instrument played as DMX plays it on a card with this
+   memory; 0, or -1 if there's no map in it. Until gusmidi_close */
+int gusmidi_dmxgus(const char *text, size_t len);
 
 /* MIDI channel messages: channel 0 to 15, the rest 7 bits but the pitch
    bend's 14 (8192 the middle) */

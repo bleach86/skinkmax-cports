@@ -4,7 +4,7 @@
  * (sequencer.c), into blocks from libgus's allocator, those played
  * longest ago that no voice is playing dropped to make room. As gusmidi's
  * were, its program's part made a library. A game's own ULTRAMID.INI
- * plays some instruments as others.
+ * plays some instruments as others, as does a DMX game's DMXGUS lump.
  *
  * This library is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -59,7 +59,8 @@ static unsigned long use_clock;
 static char missing[MAX_PATCH];
 static time_t no_room[MAX_PATCH];
 
-/* The instrument each plays as: itself, or the game's map's (ULTRAMID.INI) */
+/* The instrument each plays as: itself, or the game's map's (ULTRAMID.INI,
+   DMXGUS) */
 static unsigned char patch_map[MAX_PATCH];
 
 /* A sample's memory back to libgus's allocator */
@@ -469,6 +470,12 @@ int gusmidi_load(int instr)
 	return instrument_load(instrument_mapped(instr));
 }
 
+/* The maps' column for the card's memory: 256K, 512K, 768K or 1024K */
+static int ram_column(void)
+{
+	return gus.ram <= 256 ? 1 : gus.ram <= 512 ? 2 : gus.ram <= 768 ? 3 : 4;
+}
+
 /* Its lines a patch's number and the patches for 256K, 512K, 768K and
    1024K, as its "Explanation of Columns" has them, 128 left blank */
 int gusmidi_ultramid(const char *path)
@@ -479,7 +486,7 @@ int gusmidi_ultramid(const char *path)
 
 	if (!synth_open || !(f = fopen(path, "re")))
 		return -1;
-	col = gus.ram <= 256 ? 1 : gus.ram <= 512 ? 2 : gus.ram <= 768 ? 3 : 4;
+	col = ram_column();
 	__gus_lock();
 	while (fgets(line, sizeof(line), f))
 		if (line[0] != '#' &&
@@ -492,6 +499,76 @@ int gusmidi_ultramid(const char *path)
 		}
 	__gus_unlock();
 	fclose(f);
+	return n ? 0 : -1;
+}
+
+/* A DMXGUS line's fields at its commas, as Chocolate Doom's gusconf.c
+   (Simon Howard, GPL-2.0-or-later) splits them: a '#' ends the line, the
+   spaces after a comma and the last field's trailing ones left out */
+static int dmx_split(char *line, char **fields, int max)
+{
+	char *p;
+	int n = 1;
+
+	fields[0] = line;
+	for (p = line; *p; p++) {
+		if (*p == ',') {
+			*p = 0;
+			do
+				p++;
+			while (*p && isspace((unsigned char)*p));
+			fields[n++] = p;
+			p--;
+			if (n >= max)
+				break;
+		} else if (*p == '#') {
+			*p = 0;
+			break;
+		}
+	}
+	p = fields[n - 1] + strlen(fields[n - 1]);
+	while (p > fields[n - 1] && isspace((unsigned char)p[-1]))
+		*--p = 0;
+	return n;
+}
+
+/* Its lines a patch's number, the patches for 256K, 512K, 768K and 1024K
+   and a file, as gusconf.c reads them. DMX loads the file of the first
+   line that sends an instrument to a patch, and plays every instrument
+   sent there with it (gusconf.c's "DMX uses wrong patch name"): here
+   that line's instrument. Drums outside General MIDI's 35 to 81 are left
+   as gusconf.c leaves them */
+int gusmidi_dmxgus(const char *text, size_t len)
+{
+	char *buf, *p, *next, *fields[6];
+	int first[MAX_PATCH], col, instr, to, i, n = 0;
+
+	if (!synth_open || !text || !(buf = malloc(len + 1)))
+		return -1;
+	memcpy(buf, text, len);
+	buf[len] = 0;
+	col = ram_column();
+	for (i = 0; i < MAX_PATCH; i++)
+		first[i] = -1;
+	__gus_lock();
+	for (p = buf; p; p = next) {
+		if ((next = strchr(p, '\n')))
+			*next++ = 0;
+		if (dmx_split(p, fields, 6) < 6)
+			continue;
+		instr = atoi(fields[0]);
+		to = atoi(fields[col]);
+		if (instr < 0 || instr >= MAX_PATCH || to < 0 || to >= MAX_PATCH)
+			continue;
+		if ((instr >= 128 && instr < 128 + 35) || instr > 128 + 81)
+			continue;
+		if (first[to] < 0)
+			first[to] = instr;
+		patch_map[instr] = first[to];
+		n++;
+	}
+	__gus_unlock();
+	free(buf);
 	return n ? 0 : -1;
 }
 

@@ -11,11 +11,13 @@
  */
 /*
  * Skink Max: as Linux 2.4's (linux-2.4.37.11, drivers/sound/gus_vol.c),
- * for gusmidi. The master volume is the driver's default (the mixer's
- * synth level, 60), and the channel's main volume is on (it's how ALSA
+ * for libgusmidi. The master volume is the mixer's synth level: the
+ * driver's default, 60, or less as a program's GM master volume sets it
+ * (sequencer.c); and the channel's main volume is on (it's how ALSA
  * sequencer clients, games among them, set their music's level).
  */
 #include "gus_linearvol.h"
+#include "synth.h"
 
 #define GUS_VOLUME	gus_wave_volume
 #define GUS_USE_CHN_MAIN_VOLUME
@@ -23,7 +25,13 @@
 unsigned short gus_adagio_vol(int vel, int mainv, int xpn, int voicev);
 unsigned short gus_linear_vol(int vol, int mainvol);
 
-static int      gus_wave_volume = 60;
+static int      gus_wave_volume = GUS_SYNTH_LEVEL;
+
+/* Skink Max: as the mixer's SOUND_MIXER_SYNTH set it, 0 to 100 */
+void gus_set_synth_level(int level)
+{
+	gus_wave_volume = level < 0 ? 0 : level > 100 ? 100 : level;
+}
 
 /*
  * Calculate gus volume from note velocity, main volume, expression, and

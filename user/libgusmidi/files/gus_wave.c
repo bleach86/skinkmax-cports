@@ -21,12 +21,19 @@
  * do_loop_irq and do_volume_irq run). The samples go straight into the
  * card's memory, mapped, rather than by DMA (each line then poked, for
  * the core's cache to see it with the chip running), unsigned ones made
- * signed as the driver's PIO path makes them. The sample table takes back an instrument's
- * samples when gusmidi.c makes room (guswave_unload_patch), its slots
- * reused. The output rate is the card's (libgus), as freq_div_table has
- * it. Pan on a playing note takes the controller's 7 bits, as
- * guswave_setup_voice does for a new one. gus_reset is gus_wave_reset,
- * libgus having its own.
+ * signed as the driver's PIO path makes them. The sample table takes
+ * back an instrument's samples when libgusmidi.c makes room
+ * (guswave_unload_patch), its slots reused. The output rate is the
+ * card's (libgus), as freq_div_table has it. Pan on a playing note takes
+ * the controller's 7 bits, as guswave_setup_voice does for a new one.
+ * gus_reset is gus_wave_reset, libgus having its own. The synth has a
+ * block of the card's voices, not all of it, its voice n the card's
+ * first + n, so that a game's sound effects can play on the others
+ * (libgus's queue), as the DOS games' sound systems shared the card
+ * between their music and effects: the interrupts of the others go on to
+ * the handlers libgus had, and the voices rest on a silent sample of the
+ * synth's own in the card's memory, not at address 0, which libgus's
+ * allocator gives out.
  */
 
 #include <stdlib.h>
@@ -34,7 +41,7 @@
 
 #include <dosgus.h>
 
-#include "gusmidi.h"
+#include "synth.h"
 
 #define MAX_SAMPLE	1023
 #define GUS_BANK_SIZE	(256 * 1024)
@@ -81,6 +88,10 @@ struct voice_alloc_info voice_alloc;
 struct channel_info chn_info[16];
 
 static int      nr_voices = 0;
+static int      first_voice;	/* the card's voice of the synth's 0 */
+static uint32_t silent_addr;	/* where the voices rest */
+static void     (*other_wave_irq)(unsigned int, unsigned int, unsigned int);
+static void     (*other_volume_irq)(unsigned int, unsigned int, unsigned int);
 static unsigned gus_rate;
 static uint8_t *gus_memory;
 static int      volume_base, volume_scale, volume_method;
@@ -185,20 +196,21 @@ static void gus_write_addr(int reg, unsigned long address, int frac, int is16bit
 
 static void gus_select_voice(int voice)
 {
-	if (voice < 0 || voice > 31)
+	if (voice < 0 || voice >= nr_voices)
 		return;
-	__gus_select_voice(voice);
+	__gus_select_voice(first_voice + voice);
 }
 
+/* The synth's voices: the card's count, 14 at least, is libgus's
+   (gus_reset), the synth having a block of them */
 static void gus_select_max_voices(int nvoices)
 {
-	if (nvoices < 14)
-		nvoices = 14;
+	if (nvoices < 1)
+		nvoices = 1;
 	if (nvoices > 32)
 		nvoices = 32;
 
 	voice_alloc.max_voice = nr_voices = nvoices;
-	gus_write8(0x0e, (nvoices - 1) | 0xc0);
 }
 
 static void gus_voice_on(unsigned int mode)
@@ -269,7 +281,7 @@ static void gus_voice_init(int voice)
 	gus_select_voice(voice);
 	gus_voice_volume(0);
 	gus_voice_off();
-	gus_write_addr(0x0a, 0, 0, 0);	/* Set current position to 0 */
+	gus_write_addr(0x0a, silent_addr, 0, 0);	/* On the silent sample */
 	gus_write8(0x00, 0x03);	/* Voice off */
 	gus_write8(0x0d, 0x03);	/* Ramping off */
 	voice_alloc.map[voice] = 0;
@@ -439,7 +451,7 @@ static void gus_wave_reset(void)
 	volume_scale = 4;
 	volume_method = VOL_METHOD_ADAGIO;
 
-	for (i = 0; i < 32; i++)
+	for (i = 0; i < nr_voices; i++)
 	{
 		gus_voice_init(i);	/* Turn voice off */
 		gus_voice_init2(i);
@@ -1271,32 +1283,48 @@ static void do_volume_irq(int voice)
 static void wave_irq(unsigned int voice, unsigned int voice_ctl,
 		     unsigned int volume_ctl)
 {
-	(void)voice_ctl;
-	(void)volume_ctl;
-	if ((int) voice < nr_voices)
-		do_loop_irq(voice);
+	int v = (int) voice - first_voice;
+
+	if (v >= 0 && v < nr_voices)
+		do_loop_irq(v);
+	else if (other_wave_irq)
+		other_wave_irq(voice, voice_ctl, volume_ctl);
 }
 
 static void volume_irq(unsigned int voice, unsigned int voice_ctl,
 		       unsigned int volume_ctl)
 {
-	(void)voice_ctl;
-	(void)volume_ctl;
-	if ((int) voice < nr_voices)
-		do_volume_irq(voice);
+	int v = (int) voice - first_voice;
+
+	if (v >= 0 && v < nr_voices)
+		do_volume_irq(v);
+	else if (other_volume_irq)
+		other_volume_irq(voice, voice_ctl, volume_ctl);
 }
 
-void gus_wave_open(uint8_t *memory, unsigned rate, int nvoices)
+void gus_wave_open(uint8_t *memory, unsigned rate, int first, int nvoices,
+		   uint32_t silence)
 {
+	int i;
+
 	__gus_lock();
 	gus_memory = memory;
-	gus_memory[0] = 0;	/* Put a silent sample to the beginning */
-	gus_memory[1] = 0;
+	/* A silent sample for the voices to rest on, poked for the core's
+	   cache to see it with the chip running */
+	silent_addr = silence;
+	for (i = 0; i < 32; i++)
+	{
+		gus_memory[silence + i] = 0;
+		__gus_poke(silence + i, 0);
+	}
 	gus_rate = rate;
+	first_voice = first;
 	nr_voices = nvoices;
 	memset(&voice_alloc, 0, sizeof(voice_alloc));
 	reset_sample_memory();
 	gus_wave_reset();
+	other_wave_irq = gus.wt_callback;
+	other_volume_irq = gus.vl_callback;
 	gus.wt_callback = wave_irq;
 	gus.vl_callback = volume_irq;
 	__gus_unlock();
@@ -1305,10 +1333,11 @@ void gus_wave_open(uint8_t *memory, unsigned rate, int nvoices)
 void gus_wave_close(void)
 {
 	__gus_lock();
-	gus.wt_callback = NULL;
-	gus.vl_callback = NULL;
+	gus.wt_callback = other_wave_irq;
+	gus.vl_callback = other_volume_irq;
 	gus_wave_reset();
 	gus_memory = NULL;
+	nr_voices = 0;
 	__gus_unlock();
 }
 

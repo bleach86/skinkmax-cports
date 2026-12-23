@@ -1,10 +1,10 @@
 /*
- * gusmidi: General MIDI on Skink Max's Gravis Ultrasound, its voices
- * playing GUS patches (.pat), as an ALSA sequencer port. What the parts
- * share: Linux's OSS sequencer's voice and channel state (sound_config.h's
- * voice_alloc_info and channel_info), and the calls between the synth
- * (gus_wave.c), the channels (sequencer.c), the patch files
- * (patchload.c) and the program (gusmidi.c).
+ * libgusmidi's parts: General MIDI on Skink Max's Gravis Ultrasound, its
+ * voices playing GUS patches (.pat). What they share: Linux's OSS
+ * sequencer's voice and channel state (sound_config.h's voice_alloc_info
+ * and channel_info), and the calls between the synth (gus_wave.c), the
+ * channels (sequencer.c), the patch files (patchload.c) and the library's
+ * calls (libgusmidi.c, libgusmidi.h).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -16,8 +16,8 @@
  * General Public License for more details.
  */
 
-#ifndef GUSMIDI_H
-#define GUSMIDI_H
+#ifndef SYNTH_H
+#define SYNTH_H
 
 #include <linux/soundcard.h>
 #include <stdint.h>
@@ -49,7 +49,10 @@ struct channel_info {
 extern struct voice_alloc_info voice_alloc;
 extern struct channel_info chn_info[16];
 
-void gus_wave_open(uint8_t *memory, unsigned rate, int voices);
+/* On the card's voices first to first + voices - 1, its memory mapped at
+   memory, resting on 32 bytes of silence at silence */
+void gus_wave_open(uint8_t *memory, unsigned rate, int first, int voices,
+		   uint32_t silence);
 void gus_wave_close(void);
 int guswave_set_instr(int voice, int instr_no);
 int guswave_kill_note(int voice, int note, int velocity);
@@ -81,8 +84,16 @@ void seq_control(int chn, int ctrl, int value);
 void seq_program(int chn, int pgm);
 void seq_pitch_bend(int chn, int value);
 void seq_sysex(const unsigned char *data, int len);
+/* GM's master volume, 0 to 16383, full scale the synth level's default */
+void seq_master_volume(int level);
 
-/* gusmidi.c: an instrument in the card's memory before it's played (0,
+/* gus_vol.c: the mixer's synth level, the master volume, 0 to 100 (the
+   driver's default, GUS_SYNTH_LEVEL); notes start at it, those playing
+   keep theirs, as with OSS's mixer */
+#define GUS_SYNTH_LEVEL 60
+void gus_set_synth_level(int level);
+
+/* libgusmidi.c: an instrument in the card's memory before it's played (0,
    or -1 if it can't be); whether one is there */
 int gusmidi_load(int instr);
 int gusmidi_loaded(int instr);

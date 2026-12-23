@@ -29,7 +29,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "gusmidi.h"
+#include "synth.h"
 
 /* A patch file this size or larger isn't read */
 #define MAX_PATCH_FILE (32 << 20)

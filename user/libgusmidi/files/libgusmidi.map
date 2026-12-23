@@ -1,0 +1,19 @@
+/* libgusmidi's calls, libgusmidi.h's; the parts' own stay inside */
+{
+	global:
+		gusmidi_open;
+		gusmidi_close;
+		gusmidi_load;
+		gusmidi_release;
+		gusmidi_note_on;
+		gusmidi_note_off;
+		gusmidi_key_pressure;
+		gusmidi_control;
+		gusmidi_program;
+		gusmidi_pitch_bend;
+		gusmidi_sysex;
+		gusmidi_reset;
+		gusmidi_master_volume;
+	local:
+		*;
+};

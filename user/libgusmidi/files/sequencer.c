@@ -21,7 +21,7 @@
  * This program is modifiable/redistributable under the terms
  * of the GNU General Public Licence.
  *
- * Skink Max: the events come from gusmidi.c's ALSA sequencer port, one
+ * Skink Max: the events come from the library's calls (libgusmidi.c), one
  * synth, so the device checks are gone; each event holds libgus's lock,
  * as the OSS sequencer ran them with the synth's interrupts kept out. The
  * channel mode messages, which neither had (an ALSA client sends them to
@@ -29,14 +29,18 @@
  * as the MIDI 1.0 specification has them (and RP-015 for which
  * controllers a reset leaves). The pedal lets go below 64, as
  * the specification has it, and the GM System On message resets as the GS
- * one does.
+ * one does. GM's master volume (the MIDI 1.0 specification's universal
+ * real time message, as jfaudiolib's ALSA driver sends its games' music
+ * volume) sets the mixer's synth level, its full scale the driver's
+ * default, for the notes after it, as the mixer did; it's the default
+ * again for each program.
  */
 
 #include <string.h>
 
 #include <dosgus.h>
 
-#include "gusmidi.h"
+#include "synth.h"
 
 /* As Linux 2.4's drivers/sound/midi_ctrl.h */
 static unsigned char ctrl_def_values[128] =
@@ -122,6 +126,7 @@ void seq_reset(void)
 		reset_channel(chn);
 	}
 	memset(sustained, 0, sizeof(sustained));
+	gus_set_synth_level(GUS_SYNTH_LEVEL);
 	__gus_unlock();
 }
 
@@ -350,6 +355,17 @@ void seq_pitch_bend(int chn, int w14)
 }
 
 /* playmidi's load_sysex: the GS reset; and GM System On */
+void seq_master_volume(int level)
+{
+	if (level < 0)
+		level = 0;
+	if (level > 16383)
+		level = 16383;
+	__gus_lock();
+	gus_set_synth_level((GUS_SYNTH_LEVEL * level + 8191) / 16383);
+	__gus_unlock();
+}
+
 void seq_sysex(const unsigned char *data, int len)
 {
 	static const unsigned char gm_on[] = { 0xf0, 0x7e, 0x7f, 0x09, 0x01, 0xf7 };
@@ -360,6 +376,12 @@ void seq_sysex(const unsigned char *data, int len)
 	{
 		data++;
 		len--;
+	}
+	/* Master volume: 7f, any device, 04 01, the level's 14 bits LSB first */
+	if (len >= 6 && data[0] == 0x7f && data[2] == 0x04 && data[3] == 0x01)
+	{
+		seq_master_volume((data[4] & 0x7f) | (data[5] & 0x7f) << 7);
+		return;
 	}
 	if (!(len == (int) sizeof(gm_on) - 1 &&
 	      memcmp(data, gm_on + 1, len) == 0) &&

@@ -1,17 +1,18 @@
 pkgname = "raptor"
 pkgver = "0.8.2"
-pkgrel = 7
+pkgrel = 8
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 makedepends = [
     "libgus-devel",
+    "libgusmidi-devel",
     "libopl3-devel",
     "libskinkmax-devel",
     "linux-headers",
 ]
 # the shareware episode, so it plays as installed
-depends = ["raptor-shareware"]
+depends = ["libgusmidi>=1.0-r2", "raptor-shareware"]
 pkgdesc = "Raptor: Call of the Shadows, on Skink Max's framebuffer"
 license = "GPL-2.0-only"
 url = "https://github.com/skynettx/raptor"
@@ -20,15 +21,17 @@ sha256 = "b60c9036cda1097941ab3a16d48b93650a3b79a986f2c72425079574404b9abc"
 # A Skink Max backend (files/, on libskinkmax) in place of SDL: the
 # 320x200 screen in the framebuffer's 8-bit mode, its 256 colours the
 # hardware palette, at the core's 70 Hz; the keyboard from the virtual
-# terminal, the mouse and pads from their event devices; the music, and
-# the AdLib's effects, on the OPL3 (libopl3) in place of the OPL emulator,
-# timed by libskinkmax's timer; the digitized effects on the Gravis
-# Ultrasound (/dev/gus, libgus), each a voice of the card's, in place of
-# mixing. A new player's SETUP.INI is upstream's default with the effects
-# on the GUS. It finds the data in ~/.local/share/Raptor first, then in
-# /usr/share/games/raptor, and keeps each player's setup and saves in
-# ~/.local/share/Raptor. No setup program (upstream's needs SDL), and no
-# exit screen's window: the exit screen is written to the console
+# terminal, the mouse and pads from their event devices; the digitized
+# effects on the Gravis Ultrasound (/dev/gus, libgus), each a voice of the
+# card's, in place of mixing; the music on the GUS too (libgusmidi), or
+# on the OPL3 (libopl3) in place of the OPL emulator, as SETUP.INI's
+# music card says, -gus or -opl3 over it, and the AdLib's effects on the
+# OPL3, timed by libskinkmax's timer. A new player's SETUP.INI is
+# upstream's default with the music and the effects on the GUS. It finds
+# the data in ~/.local/share/Raptor first, then in /usr/share/games/raptor,
+# and keeps each player's setup and saves in ~/.local/share/Raptor. No
+# setup program (upstream's needs SDL), and no exit screen's window: the
+# exit screen is written to the console
 tool_flags = {
     "CFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
     "CXXFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
@@ -40,9 +43,8 @@ options = ["!check"]
 
 def post_extract(self):
     self.cp(self.files_path / "skinkmax", "skinkmax", recursive=True)
-    self.cp(
-        self.files_path / "src/i_video_skinkmax.cpp", "src/i_video_skinkmax.cpp"
-    )
+    for f in ["i_video_skinkmax.cpp", "mpugus.cpp"]:
+        self.cp(self.files_path / "src" / f, "src/" + f)
 
 
 def install(self):

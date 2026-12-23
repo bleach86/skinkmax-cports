@@ -2,8 +2,9 @@
 # default, GAME=hexen or GAME=strife): the game with skinkmax/'s config.h,
 # and src/'s Skink Max files (i_video_fbdev.c, i_input_tty.c,
 # i_mouse_evdev.c and i_alsasound.c on libskinkmax, i_gussound.c on
-# libgus, i_stubs_skinkmax.c, opl/opl_skinkmax.c on libopl3) in place of
-# its SDL ones. Run from the tree's top:
+# libgus, i_gusmusic.c on libgusmidi, i_stubs_skinkmax.c,
+# opl/opl_skinkmax.c on libopl3) in place of its SDL ones. Run from the
+# tree's top:
 #   make -f skinkmax/Makefile GAME=... CC="..." CFLAGS="..." LDFLAGS="..."
 
 CC      ?= cc
@@ -14,7 +15,7 @@ GAME ?= heretic
 BUILD := build-skinkmax/$(GAME)
 
 CPPFLAGS := -Iskinkmax -Isrc -Isrc/$(GAME) -Iopl -DHAVE_CONFIG_H
-LDLIBS += -lgus -lopl3 -lskinkmax -lpthread -lm
+LDLIBS += -lgusmidi -lgus -lopl3 -lskinkmax -lpthread -lm
 
 # src/'s, less SDL's: video, input, joystick, the SDL and PC speaker
 # sound, FluidSynth and Windows music, and ENDTEXT and the network game's
@@ -31,8 +32,8 @@ BASE := aes_prng d_event d_iwad d_loop d_mode deh_str gusconf i_cdmus \
 	w_wad w_file w_file_stdc w_file_posix w_merge z_zone
 # Dehacked patches: Heretic's and Strife's, not Hexen's
 DEH := $(if $(filter heretic strife,$(GAME)),deh_io deh_main deh_mapping deh_text)
-PORT := i_video_fbdev i_videohr_fbdev i_input_tty i_mouse_evdev i_gussound i_alsasound \
-	i_stubs_skinkmax
+PORT := i_video_fbdev i_videohr_fbdev i_input_tty i_mouse_evdev i_gussound i_gusmusic \
+	i_alsasound i_stubs_skinkmax
 OPL := opl opl_queue opl_timer opl_skinkmax
 GAME_SRC := $(basename $(notdir $(wildcard src/$(GAME)/*.c)))
 

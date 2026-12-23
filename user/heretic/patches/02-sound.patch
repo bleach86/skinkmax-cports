@@ -35,10 +35,21 @@ index 70502d0..6399b88 100644
  #include "config.h"
  #include "doomtype.h"
 diff --git a/src/i_sound.c b/src/i_sound.c
-index 7a7bdb3..0c716e6 100644
+index 7a7bdb3..0aa2f3f 100644
 --- a/src/i_sound.c
 +++ b/src/i_sound.c
-@@ -88,7 +88,8 @@ static const sound_module_t *sound_modules[] =
+@@ -57,7 +57,9 @@ char *snd_musiccmd = "";
+ 
+ int snd_pitchshift = -1;
+ 
+-int snd_musicdevice = SNDDEVICE_SB;
++// Skink Max: the music on its GUS, unless the config file says otherwise
++
++int snd_musicdevice = SNDDEVICE_GUS;
+ int snd_sfxdevice = SNDDEVICE_SB;
+ 
+ // Low-level sound and music modules we are using
+@@ -88,7 +90,8 @@ static const sound_module_t *sound_modules[] =
  #ifndef DISABLE_SDL2MIXER
      &sound_sdl_module,
  #endif // DISABLE_SDL2MIXER
@@ -48,16 +59,91 @@ index 7a7bdb3..0c716e6 100644
      NULL,
  };
  
+@@ -105,6 +108,8 @@ static const music_module_t *music_modules[] =
+ #ifndef DISABLE_SDL2MIXER
+     &music_sdl_module,
+ #endif // DISABLE_SDL2MIXER
++    // Skink Max: the music on its GUS (i_gusmusic.c), or its OPL3
++    &music_gus_module,
+     &music_opl_module,
+     NULL,
+ };
+@@ -161,15 +166,34 @@ static void InitSfxModule(GameMission_t mission)
+ static void InitMusicModule(void)
+ {
+     int i;
++    snddevice_t device = snd_musicdevice;
+ 
+     music_module = NULL;
+ 
++    //!
++    // Skink Max: play the music on the GUS, whatever snd_musicdevice says.
++    //
++
++    if (M_ParmExists("-gus"))
++    {
++        device = SNDDEVICE_GUS;
++    }
++
++    //!
++    // Skink Max: play the music on the OPL3, whatever snd_musicdevice says.
++    //
++
++    if (M_ParmExists("-opl3"))
++    {
++        device = SNDDEVICE_SB;
++    }
++
+     for (i=0; music_modules[i] != NULL; ++i)
+     {
+         // Is the music device in the list of devices supported
+         // by this module?
+ 
+-        if (SndDeviceInList(snd_musicdevice, 
++        if (SndDeviceInList(device, 
+                             music_modules[i]->sound_devices,
+                             music_modules[i]->num_sound_devices))
+         {
+@@ -192,6 +216,13 @@ static void InitMusicModule(void)
+             }
+         }
+     }
++
++    // Skink Max: the OPL3 without the GUS
++
++    if (device == SNDDEVICE_GUS && music_opl_module.Init())
++    {
++        music_module = &music_opl_module;
++    }
+ }
+ 
+ //
+@@ -246,12 +277,14 @@ void I_InitSound(GameMission_t mission)
+         // the TIMIDITY_CFG environment variable here before SDL_mixer
+         // is opened.
+ 
++#ifndef DISABLE_SDL2MIXER
+         if (!nomusic
+          && (snd_musicdevice == SNDDEVICE_GENMIDI
+           || snd_musicdevice == SNDDEVICE_GUS))
+         {
+             I_InitTimidityConfig();
+         }
++#endif // DISABLE_SDL2MIXER
+ 
+         if (!nosfx)
+         {
 diff --git a/src/i_sound.h b/src/i_sound.h
-index 376e1bb..0b1cb98 100644
+index 376e1bb..41b1a63 100644
 --- a/src/i_sound.h
 +++ b/src/i_sound.h
-@@ -257,6 +257,8 @@ void I_OPL_DevMessages(char *, size_t);
+@@ -257,6 +257,9 @@ void I_OPL_DevMessages(char *, size_t);
  void I_InitTimidityConfig(void);
  extern const sound_module_t sound_sdl_module;
  extern const sound_module_t sound_pcsound_module;
 +extern const sound_module_t sound_gus_module;
 +extern const sound_module_t sound_alsa_module;
++extern const music_module_t music_gus_module;
  extern const music_module_t music_sdl_module;
  extern const music_module_t music_opl_module;
  extern const music_module_t music_pack_module;

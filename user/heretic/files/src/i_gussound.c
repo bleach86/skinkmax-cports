@@ -17,6 +17,11 @@
 // module's PitchShift has it: a sound of length L at pitch p plays over
 // (2 - p / NORM_PITCH) * L, so at that much lower a rate.
 //
+// The music can share the card (i_gusmusic.c), as the music played beside
+// the sound effects on an UltraSound in DOS: I_GUS_ShareCard gives it the
+// voices past the effects', and the card's memory is shared out by
+// libgus's allocator.
+//
 // Without the card (no /dev/gus, or in use), the ALSA module plays them.
 //
 
@@ -25,6 +30,7 @@
 #include <string.h>
 
 #include "deh_str.h"
+#include "i_gussound.h"
 #include "i_sound.h"
 #include "m_misc.h"
 #include "w_wad.h"
@@ -36,6 +42,9 @@
 // Heretic's and Hexen's channels (snd_Channels); 16 voices play at
 // 41.16 kHz
 #define NUM_VOICES 16
+
+// The card's most, the music's with the effects'
+#define MAX_CARD_VOICES 32
 
 // The library's command queue, and timer 1's rate: commands go to the
 // card at its ticks
@@ -69,6 +78,9 @@ static unsigned int next_program = 1;
 static unsigned int use_counter;
 static boolean use_sfx_prefix;
 static boolean sound_initialized = false;
+
+// Called as the card closes, when the music shares it
+static void (*music_closing)(void);
 
 // Told to play: the card hears of it at timer 1's next tick or two.
 // With the library's lock held.
@@ -426,11 +438,108 @@ static void I_GUS_UpdateSound(void)
 {
 }
 
-static void I_GUS_ShutdownSound(void)
+// The card reset to this many voices, the effects' first, which stops
+// every voice
+
+static void SetCardVoices(int num_voices)
 {
+    int i;
+
+    __gus_lock();
+
+    for (i = 0; i < NUM_VOICES; ++i)
+    {
+        voices[i].sfxinfo = NULL;
+    }
+
+    gus_reset(num_voices, 0);
+
+    __gus_unlock();
+}
+
+int I_GUS_ShareCard(int most, int *first, void (*closing)(void))
+{
+    int num_voices;
+
+    if (!sound_initialized || music_closing != NULL)
+    {
+        return 0;
+    }
+
+    num_voices = MAX_CARD_VOICES - NUM_VOICES;
+
+    if (most < num_voices)
+    {
+        num_voices = most;
+    }
+
+    if (num_voices < 1)
+    {
+        return 0;
+    }
+
+    SetCardVoices(NUM_VOICES + num_voices);
+    music_closing = closing;
+    *first = NUM_VOICES;
+
+    return num_voices;
+}
+
+void I_GUS_UnshareCard(void)
+{
+    if (music_closing == NULL)
+    {
+        return;
+    }
+
+    music_closing = NULL;
+    SetCardVoices(NUM_VOICES);
+}
+
+void I_GUS_FreeSounds(void)
+{
+    int i;
+
     if (!sound_initialized)
     {
         return;
+    }
+
+    __gus_lock();
+
+    for (i = 0; i < num_loaded; )
+    {
+        if (SoundPlaying(loaded_sfx[i]))
+        {
+            ++i;
+        }
+        else
+        {
+            FreeProgram(loaded_sfx[i]->driver_data);
+            loaded_sfx[i] = loaded_sfx[--num_loaded];
+        }
+    }
+
+    __gus_unlock();
+}
+
+static void I_GUS_ShutdownSound(void)
+{
+    void (*closing)(void);
+
+    if (!sound_initialized)
+    {
+        return;
+    }
+
+    // The music off the card first, if it shares it
+
+    closing = music_closing;
+    music_closing = NULL;
+
+    if (closing != NULL)
+    {
+        closing();
     }
 
     gus_close(0);

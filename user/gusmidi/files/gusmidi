@@ -1,0 +1,6 @@
+# gusmidi: General MIDI on the GUS, an ALSA sequencer port. It takes the
+# card only while a program plays on the port
+type = process
+command = /usr/bin/gusmidi
+smooth-recovery = true
+depends-on: local.target

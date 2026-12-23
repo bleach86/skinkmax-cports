@@ -36,33 +36,51 @@ index 438be7c..80179c1 100644
                      strcpy(duke3dgrp, "nam.grp");
                  }
 diff --git a/src/sounds.c b/src/sounds.c
-index 69ba1ef..2e27675 100644
+index 69ba1ef..9177bb3 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
-@@ -46,6 +46,10 @@ static int MusicLen = 0;
+@@ -46,6 +46,21 @@ static int MusicLen = 0;
  static int MusicVoice = -1;
  static int MusicPaused = 0;
  
 +#ifdef SKINKMAX
 +extern int CommandOPL3;
++
++// Skink Max: the game's own patch map for the GUS, ULTRAMID.INI, where
++// its files are, its path for the GUS's driver; NULL if there's none
++static char *UltraMidPath(void)
++{
++   char *path = NULL;
++
++   if (findfrompath("ULTRAMID.INI", &path) && findfrompath("ultramid.ini", &path))
++      return NULL;
++   return path;
++}
 +#endif
 +
  
  /*
  ===================
-@@ -138,6 +142,16 @@ void MusicStartup( void )
+@@ -138,6 +153,23 @@ void MusicStartup( void )
        musicdevicetype = MusicDevice - 1;
     }
     
 +#ifdef SKINKMAX
 +   // Skink Max: the music on the GUS by default, beside the effects, as
-+   // the DOS game played it on an UltraSound, and on the card the sound
-+   // system finds (the OPL3) without one; on the OPL3 with -opl3
++   // the DOS game played it on an UltraSound, with the game's patch map,
++   // and on the card the sound system finds (the OPL3) without one; on
++   // the OPL3 with -opl3
 +   if (CommandOPL3)
 +      musicdevicetype = ASS_OPL3;
-+   if (musicdevicetype == ASS_AutoDetect && MUSIC_Init( ASS_GUS, MusicParams ) == MUSIC_Ok)
-+      status = MUSIC_Ok;
-+   else
++   status = MUSIC_Error;
++   if (musicdevicetype == ASS_AutoDetect)
++      {
++      char *map = UltraMidPath();
++
++      status = MUSIC_Init( ASS_GUS, map ? map : "" );
++      free(map);
++      }
++   if (status != MUSIC_Ok)
 +#endif
     status = MUSIC_Init( musicdevicetype, MusicParams );
  

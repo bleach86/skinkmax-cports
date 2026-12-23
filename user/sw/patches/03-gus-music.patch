@@ -38,15 +38,26 @@ index e3e958d..41fbce1 100644
              {
              netparam = ++i;
 diff --git a/src/sounds.c b/src/sounds.c
-index e1e56fa..c97f47a 100644
+index e1e56fa..e4d95af 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
-@@ -1205,12 +1205,17 @@ void FlipStereo(void)
+@@ -1205,12 +1205,28 @@ void FlipStereo(void)
      FX_SetReverseStereo(gs.FlipStereo);
      }
  
 +#ifdef SKINKMAX
 +extern int CommandOPL3;
++
++// Skink Max: the game's own patch map for the GUS, ULTRAMID.INI, where
++// its files are, its path for the GUS's driver; NULL if there's none
++static char *UltraMidPath(void)
++    {
++    char *path = NULL;
++
++    if (findfrompath("ULTRAMID.INI", &path) && findfrompath("ultramid.ini", &path))
++        return NULL;
++    return path;
++    }
 +#endif
 +
  void
@@ -59,7 +70,7 @@ index e1e56fa..c97f47a 100644
  
      // if they chose None lets return
      if (FXDevice < 0) {
-@@ -1228,7 +1233,14 @@ SoundStartup(void)
+@@ -1228,7 +1244,14 @@ SoundStartup(void)
  
      //gs.FxOn = TRUE;
  
@@ -75,19 +86,26 @@ index e1e56fa..c97f47a 100644
          if (status == FX_Ok)
              {
              FxInitialized = TRUE;
-@@ -1336,6 +1348,16 @@ void MusicStartup( void )
+@@ -1336,6 +1359,23 @@ void MusicStartup( void )
          CDInitialized = TRUE;
          }
  
 +#ifdef SKINKMAX
 +    // Skink Max: the music on the GUS by default, beside the effects, as
-+    // the DOS game played it on an UltraSound, and on the card the sound
-+    // system finds (the OPL3) without one; on the OPL3 with -opl3
++    // the DOS game played it on an UltraSound, with the game's patch map,
++    // and on the card the sound system finds (the OPL3) without one; on
++    // the OPL3 with -opl3
 +    if (CommandOPL3)
 +        devicetype = ASS_OPL3;
-+    if (devicetype == ASS_AutoDetect && MUSIC_Init( ASS_GUS, MusicParams ) == MUSIC_Ok)
-+        status = MUSIC_Ok;
-+    else
++    status = MUSIC_Error;
++    if (devicetype == ASS_AutoDetect)
++        {
++        char *map = UltraMidPath();
++
++        status = MUSIC_Init( ASS_GUS, map ? map : "" );
++        free(map);
++        }
++    if (status != MUSIC_Ok)
 +#endif
      status = MUSIC_Init( devicetype, MusicParams );
  

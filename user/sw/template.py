@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 8
+pkgrel = 9
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -11,7 +11,7 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["jfaudiolib>=0_git20261207-r6", "sw-shareware"]
+depends = ["jfaudiolib>=0_git20261207-r7", "sw-shareware"]
 pkgdesc = "Shadow Warrior (JFShadowWarrior) on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND custom:BUILDLIC"
 url = "https://github.com/jonof/jfsw"
@@ -30,14 +30,14 @@ sha256 = [
 # place of SDL: the picture on the framebuffer, the keyboard from the
 # virtual terminal, the mouse from its event device; the sound by Skink
 # Max's jfaudiolib, the effects on the GUS, each a voice of the card's,
-# the card mixing them, or through ALSA without one, the music on the GUS
-# beside them, as on an UltraSound in DOS, half the card's voices each, or
-# on the OPL3 by Apogee's own AL_MIDI, with -opl3 or without a GUS (03);
-# the renderer's line loops rewritten for RV64 (02), all as duke3d's,
-# built -O3 with LTO. The game's data where
-# upstream has it: each player's own in ~/.jfsw, with its configuration,
-# saves and log, then DATADIR, /usr/share/games/jfsw, the shareware
-# episode's
+# the card mixing them, or through ALSA without one, the music on the
+# GUS beside them, as on an UltraSound in DOS, half the card's voices
+# each, with the game's ULTRAMID.INI patch map, or on the OPL3 by
+# Apogee's own AL_MIDI, with -opl3 or without a GUS (03); the renderer's
+# line loops rewritten for RV64 (02), all as duke3d's, built -O3 with
+# LTO. The game's data where upstream has it: each player's own in
+# ~/.jfsw, with its configuration, saves and log, then DATADIR,
+# /usr/share/games/jfsw, the shareware episode's
 tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 # The Build engine's fixed-point maths overflows signed integers by design
 hardening = ["!int"]

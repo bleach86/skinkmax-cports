@@ -40,7 +40,7 @@
 #include <dosgus.h>
 
 // Heretic's and Hexen's channels (snd_Channels); 16 voices play at
-// 41.16 kHz
+// 38.59 kHz
 #define NUM_VOICES 16
 
 // The card's most, the music's with the effects'

@@ -2,9 +2,13 @@
  * Rise of the Triad (Taradino) on Skink Max: the music, in place of
  * rott/dukemusc.c, sdlmusic.c and adlmusic.c. Taradino's MUSIC_ interface
  * on jfaudiolib's, the shared library Duke Nukem 3D's also on: Apogee's
- * own MIDI player and AL_MIDI, with the instruments of Rise of the Triad's
- * source release (gmtimbre.c), on Skink Max's OPL3 chip, as the DOS game
- * played them on an FM card. Music mode 1 is the chip, 0 none.
+ * own MIDI player, its songs played on Skink Max's GUS by libgusmidi,
+ * beside the effects, as the DOS game played them on an UltraSound, or on
+ * the OPL3 chip by AL_MIDI, with the instruments of Rise of the Triad's
+ * source release (gmtimbre.c), as it played them on an FM card. Music
+ * mode 1, Taradino's General MIDI, is the GUS (the chip without one); 2,
+ * its AdLib music, the chip, which the menu's ADLIB MUSIC switches to;
+ * 0 none.
  *
  * Copyright (C) 1994-1995 Apogee Software, Ltd.
  *
@@ -23,7 +27,7 @@
 
 #include "music.h"
 
-#include "sndcards.h" /* jfaudiolib's: ASS_OPL3 */
+#include "sndcards.h" /* jfaudiolib's: ASS_GUS, ASS_OPL3 */
 
 /* jfaudiolib's, under its own names (rottrename.h renames the game's) */
 typedef struct
@@ -52,36 +56,50 @@ int JF_MUSIC_FadeVolume(int tovolume, int milliseconds) JF(MUSIC_FadeVolume);
 int JF_MUSIC_FadeActive(void) JF(MUSIC_FadeActive);
 extern int JF_MUSIC_ErrorCode JF(MUSIC_ErrorCode);
 
-/* Off and the chip: the menu's choice between two players goes */
-const int num_music_modules = 2;
+/* Off, the GUS and the chip: the menu's ADLIB MUSIC between the two */
+const int num_music_modules = 3;
 
 unsigned char *music_songdata = NULL;
 size_t music_songdatasize = 0;
 int music_loopflag = MUSIC_PlayOnce;
 
 /* Kept in the configuration file, as Taradino writes it, with its default:
- * unused on the OPL3, but an empty value is a line its reader rejects */
+ * unused here, but an empty value is a line its reader rejects */
 char *soundfont_cfg = "soundfont.sf2";
 
-static int started;
+static int started; /* the mode playing, 0 none */
 
+/* Another mode, as Taradino's modules switch: the old one shut down, and
+ * the song played again from its start on the new one */
 int MUSIC_Init(int mode)
 {
 	int status;
 
-	if (started)
+	if (started == mode)
 		return MUSIC_Ok;
+	if (started)
+	{
+		JF_MUSIC_Shutdown();
+		started = 0;
+	}
 	if (mode == 0)
 		return MUSIC_Ok;
 
-	status = JF_MUSIC_Init(ASS_OPL3, NULL);
+	status = MUSIC_Error;
+	if (mode == 1)
+		status = JF_MUSIC_Init(ASS_GUS, NULL);
+	if (status != MUSIC_Ok)
+		status = JF_MUSIC_Init(ASS_OPL3, NULL);
 	if (status != MUSIC_Ok)
 	{
 		fprintf(stderr, "\n Couldn't start the music: %s",
 				JF_MUSIC_ErrorString(JF_MUSIC_ErrorCode));
 		return MUSIC_Error;
 	}
-	started = 1;
+	started = mode;
+	if (music_songdata)
+		JF_MUSIC_PlaySong(music_songdata, (unsigned int)music_songdatasize,
+						  music_loopflag);
 	return MUSIC_Ok;
 }
 

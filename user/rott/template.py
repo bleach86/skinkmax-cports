@@ -1,6 +1,6 @@
 pkgname = "rott"
 pkgver = "2026.11.29"
-pkgrel = 10
+pkgrel = 11
 _tag = "20261129"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -8,7 +8,7 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["rott-shareware"]
+depends = ["jfaudiolib>=0_git20261207-r6", "rott-shareware"]
 pkgdesc = "Rise of the Triad (Taradino) on Skink Max's framebuffer"
 license = "GPL-2.0-or-later"
 url = "https://github.com/fabiangreffrath/taradino"
@@ -18,8 +18,10 @@ sha256 = "8c109a7084fe7f6c3f812aa21842532413652e4762dd7d50cce6a193267242a9"
 # SDL: the picture on the framebuffer, the keyboard from the virtual
 # terminal, the mouse and joysticks from their event devices, the sound
 # effects on the GUS, each a voice of the card's, the card mixing them, or
-# through ALSA without one, the music on the OPL3 by Apogee's own AL_MIDI:
-# jfaudiolib, the shared library duke3d's also on. The shareware game's
+# through ALSA without one, the music on the GUS beside them, as on an
+# UltraSound in DOS, or with the menu's ADLIB MUSIC, or without a GUS, on
+# the OPL3 by Apogee's own AL_MIDI: jfaudiolib, the shared library
+# duke3d's also on. The shareware game's
 # demos played: its demo header has 5 players' PlayerHasGun, not 11, so
 # upstream read them 4 bytes off. The game's data where upstream has it:
 # each player's own in ~/.local/share/taradino, then

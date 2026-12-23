@@ -52,4 +52,12 @@ int GUSFX_Play3D( char *ptr, unsigned int length, int loopstart, int loopend,
        int pitchoffset, int angle, int distance, int priority,
        unsigned int callbackval );
 
+/* The music's voices beside the effects': up to most of those past the
+   effects', 32 at most in all, from *first; how many, or 0 if the effects
+   aren't on the card or it's shared already. The card is reset to them,
+   which stops the effects playing. closing is called as the effects shut
+   down, before the card closes; GUSFX_UnshareCard gives the voices back */
+int  GUSFX_ShareCard( int most, int *first, void ( *closing )( void ) );
+void GUSFX_UnshareCard( void );
+
 #endif

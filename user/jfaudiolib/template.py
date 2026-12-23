@@ -1,11 +1,17 @@
 pkgname = "jfaudiolib"
 pkgver = "0_git20261207"
-pkgrel = 4
+pkgrel = 6
 _commit = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]
-makedepends = ["libgus-devel", "libopl3-devel", "libskinkmax-devel"]
+makedepends = [
+    "alsa-lib-devel",
+    "libgus-devel",
+    "libgusmidi-devel",
+    "libopl3-devel",
+    "libskinkmax-devel",
+]
 depends = ["libskinkmax>=1.1"]
 pkgdesc = "Apogee Sound System, as Jonathon Fowler's ports have it"
 license = "GPL-2.0-or-later"
@@ -16,9 +22,15 @@ sha256 = "8d09653d6e91ffc66ebde14880d7d964a37c47cdaef99516d98f829d226b5583"
 # built a copy of it until now, with Skink Max's drivers (files/src/,
 # fitted in by patches/): the effects out through ALSA's PCM, on
 # libskinkmax, with no SDL (01); the music on the OPL3 by Apogee's own
-# AL_MIDI, from Rise of the Triad's source, on libopl3 (02); and the
+# AL_MIDI, from Rise of the Triad's source, on libopl3 (02); the
 # effects on the GUS's voices, through libgus, when FX_Init auto-detects
-# the card (03). Built by files/Makefile, as a shared library; its headers
+# the card (03); upstream's ALSA sequencer driver for the music, the
+# GUS's through gusmidi, by number only, so the OPL3 stays the default,
+# to the port the game's music parameters name, gusmidi's ("GUS") if none
+# (04); and the music on the GUS itself, through libgusmidi, beside the
+# effects when they're on the card, as the DOS games played it, by number
+# (ASS_GUS, after the OPL3), the OPL3 staying the default (05). Built by
+# files/Makefile, as a shared library; its headers
 # in /usr/include/jfaudiolib, found by pkg-config
 # no tests
 options = ["!check"]

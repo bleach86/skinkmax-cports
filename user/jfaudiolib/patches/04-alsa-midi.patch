@@ -1,0 +1,55 @@
+diff --git a/src/driver_alsa.c b/src/driver_alsa.c
+index 2ec7e8c..149fb1f 100644
+--- a/src/driver_alsa.c
++++ b/src/driver_alsa.c
+@@ -281,9 +281,8 @@ static void * threadProc(void * parm)
+ int ALSADrv_MIDI_Init(midifuncs *funcs, const char *params)
+ {
+     int result;
++    snd_seq_addr_t dest;
+ 
+-    (void)params;
+-    
+     ALSADrv_MIDI_Shutdown();
+     memset(funcs, 0, sizeof(midifuncs));
+ 
+@@ -314,7 +313,21 @@ int ALSADrv_MIDI_Init(midifuncs *funcs, const char *params)
+         return ALSAErr_Error;
+     }
+     
+-    result = snd_seq_connect_to(seq, seq_port, 128, 0);
++    // Skink Max: the port the game's music parameters name, as
++    // aplaymidi -p takes one ("20:0", or a client's name); gusmidi's, on
++    // the GUS, if they name none
++    if (!params || !*params) {
++        params = "GUS";
++    }
++    result = snd_seq_parse_address(seq, &dest, params);
++    if (result < 0) {
++        ALSADrv_MIDI_Shutdown();
++        ASS_Message("ALSADrv: no MIDI port %s: err %d\n", params, result);
++        ErrorCode = ALSAErr_ConnectTo;
++        return ALSAErr_Error;
++    }
++
++    result = snd_seq_connect_to(seq, seq_port, dest.client, dest.port);
+     if (result < 0) {
+         ALSADrv_MIDI_Shutdown();
+         ASS_Message("ALSADrv: snd_seq_connect_to err %d\n", result);
+diff --git a/src/music.c b/src/music.c
+index d3cdd70..7b8f6f5 100644
+--- a/src/music.c
++++ b/src/music.c
+@@ -145,6 +145,12 @@ int MUSIC_Init
+          {
+          continue;
+          }
++      // Skink Max: the OPL3 is the music's card unless a game asks for
++      // the ALSA sequencer (the GUS's, gusmidi) by number
++      else if (SoundCard == ASS_AutoDetect && card == ASS_ALSA)
++         {
++         continue;
++         }
+       else if (SoundCard == ASS_AutoDetect)
+          {
+          ASS_Message("MUSIC_Init: trying %s\n", SoundDriver_GetName(card));

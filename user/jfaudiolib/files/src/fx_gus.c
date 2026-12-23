@@ -29,6 +29,10 @@
  * Voices that end are found at the card's timer ticks, in the thread that
  * takes its IRQ, which calls the game's callback for them, as MultiVoc's
  * mixing thread does.
+ *
+ * The music can share the card, as the GUS's music did beside its sound
+ * effects in DOS: GUSFX_ShareCard gives it the voices past the effects',
+ * and the card's memory is shared out by libgus's allocator.
  */
 
 #include <stdint.h>
@@ -107,6 +111,7 @@ static int GUSFX_VoiceHandle = MIN_HANDLE;
 static int GUSFX_TotalVolume = 255;
 static int GUSFX_SwapLeftRight = FALSE;
 static void ( *GUSFX_CallBackFunc )( unsigned int ) = NULL;
+static void ( *GUSFX_SharedClosing )( void ) = NULL;
 
 typedef struct
    {
@@ -1618,7 +1623,9 @@ int GUSFX_Init
    }
 
 
-int GUSFX_Shutdown
+/* Every voice stopped, with its callback, as MultiVoc's MV_Shutdown stops
+   them */
+static void GUSFX_StopVoices
    (
    void
    )
@@ -1626,12 +1633,6 @@ int GUSFX_Shutdown
    {
    int i, handle;
 
-   if ( !GUSFX_Installed )
-      {
-      return GUSFX_Ok;
-      }
-
-   // Every voice stopped, with its callback, as MultiVoc's MV_Shutdown
    for( i = 0; i < GUSFX_NumVoices; i++ )
       {
       __gus_lock();
@@ -1643,6 +1644,94 @@ int GUSFX_Shutdown
          GUSFX_StopSound( handle );
          }
       }
+   }
+
+
+/* The card's voices, the effects' first: the card reset to them, which
+   stops every voice, so the effects' are stopped first */
+static void GUSFX_SetCardVoices
+   (
+   int voices
+   )
+
+   {
+   GUSFX_StopVoices();
+
+   __gus_lock();
+   gus_reset( max( voices, 14 ), 0 );
+   __gus_unlock();
+
+   ASS_Message( "GUSFX: %d voices at %u Hz\n", gus.voices, gus.freq );
+   }
+
+
+int GUSFX_ShareCard
+   (
+   int most,
+   int *first,
+   void ( *closing )( void )
+   )
+
+   {
+   int voices;
+
+   if ( !GUSFX_Installed || GUSFX_SharedClosing )
+      {
+      return 0;
+      }
+
+   voices = min( most, MAX_VOICES - GUSFX_NumVoices );
+   if ( voices < 1 )
+      {
+      return 0;
+      }
+
+   GUSFX_SetCardVoices( GUSFX_NumVoices + voices );
+   GUSFX_SharedClosing = closing;
+   *first = GUSFX_NumVoices;
+
+   return voices;
+   }
+
+
+void GUSFX_UnshareCard
+   (
+   void
+   )
+
+   {
+   if ( !GUSFX_SharedClosing )
+      {
+      return;
+      }
+
+   GUSFX_SharedClosing = NULL;
+   GUSFX_SetCardVoices( GUSFX_NumVoices );
+   }
+
+
+int GUSFX_Shutdown
+   (
+   void
+   )
+
+   {
+   void ( *closing )( void );
+
+   if ( !GUSFX_Installed )
+      {
+      return GUSFX_Ok;
+      }
+
+   // The music off the card first, if it shares it
+   closing = GUSFX_SharedClosing;
+   GUSFX_SharedClosing = NULL;
+   if ( closing )
+      {
+      closing();
+      }
+
+   GUSFX_StopVoices();
 
    __gus_lock();
    gus_timer_callback( NULL );

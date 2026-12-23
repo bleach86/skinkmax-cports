@@ -1,0 +1,55 @@
+diff --git a/include/sndcards.h b/include/sndcards.h
+index 8f2a166..40dd878 100644
+--- a/include/sndcards.h
++++ b/include/sndcards.h
+@@ -44,6 +44,7 @@ typedef enum
+    ASS_ALSA,
+    ASS_SDL,
+    ASS_OPL3,
++   ASS_GUS,
+    ASS_NumSoundCards,
+    ASS_AutoDetect = -2
+    } soundcardnames;
+diff --git a/src/drivers.c b/src/drivers.c
+index 15d10ae..11bd160 100644
+--- a/src/drivers.c
++++ b/src/drivers.c
+@@ -57,6 +57,10 @@
+ # include "driver_opl3.h"
+ #endif
+ 
++#ifdef HAVE_GUS
++# include "driver_gus.h"
++#endif
++
+ int ASS_PCMSoundDriver = -1;
+ int ASS_CDSoundDriver = -1;
+ int ASS_MIDISoundDriver = -1;
+@@ -318,6 +322,27 @@ static struct {
+         UNSUPPORTED_COMPLETELY,
+     #endif
+     },
++
++    // A GUS through /dev/gus, played by libgusmidi, beside the effects
++    // when they're on the card (fx_gus.c)
++    {
++        "GUS",
++    #ifdef HAVE_GUS
++        GUSDrv_GetError,
++        GUSDrv_ErrorString,
++        UNSUPPORTED_PCM,
++        UNSUPPORTED_CD,
++        GUSDrv_MIDI_Init,
++        GUSDrv_MIDI_Shutdown,
++        GUSDrv_MIDI_StartPlayback,
++        GUSDrv_MIDI_HaltPlayback,
++        GUSDrv_MIDI_SetTempo,
++        GUSDrv_MIDI_Lock,
++        GUSDrv_MIDI_Unlock,
++    #else
++        UNSUPPORTED_COMPLETELY,
++    #endif
++    },
+ };
+ 
+ 

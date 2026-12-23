@@ -3,7 +3,13 @@ pkgver = "1.0"
 pkgrel = 0
 build_style = "makefile"
 make_use_env = True
-makedepends = ["alsa-lib-devel", "libgus-devel", "linux-headers"]
+makedepends = [
+    "alsa-lib-devel",
+    "libgus-devel",
+    "linux-headers",
+    "minizip-devel",
+    "zlib-ng-compat-devel",
+]
 depends = ["timgm6mb-patches"]
 pkgdesc = "General MIDI on Skink Max's GUS, as an ALSA sequencer port"
 license = "GPL-2.0-only AND Zlib"
@@ -18,7 +24,7 @@ sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
 # emulation, Nathan Laredo's, in user space on libgus: the port, "GUS",
 # plays TimGM6mb's patches, or a user's own in ~/ultrasnd; and
 # gusmidi-patches, which puts Gravis's own there from its 4.11 install
-# disks
+# disks, as images or zipped
 # The service's target is dinit-chimera's, on every system; cross builds
 # can't install it in the sysroot to check it, as base-skinkmax has it
 skip_dependencies = ["usr/lib/dinit.d/*"]

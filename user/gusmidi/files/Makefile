@@ -16,4 +16,4 @@ gusmidi: $(OBJ)
 
 # blast, from zlib's contrib (the package's source)
 gusmidi-patches: gusmidi-patches.c contrib/blast/blast.c contrib/blast/blast.h
-	$(CC) $(CFLAGS) $(LDFLAGS) -Icontrib/blast -o $@ gusmidi-patches.c contrib/blast/blast.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -Icontrib/blast -o $@ gusmidi-patches.c contrib/blast/blast.c -lminizip -lz

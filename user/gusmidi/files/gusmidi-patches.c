@@ -7,7 +7,9 @@
  * gusmidi-patches [-d DIR] FILE...
  *
  * The FILEs are the six disks, as images (1.44 MB FAT12 floppies), or the
- * ULTRASND.001 to ULTRASND.006 on them, in any order. The six are one
+ * ULTRASND.001 to ULTRASND.006 on them, in any order, or zip files with
+ * them in, read with zlib's minizip (Gilles Vollant); a zip's other files
+ * are passed over. The six are one
  * archive, its directory near the end of ULTRASND.001: ULTRASND.001's last
  * four bytes give where it starts (six bytes before its first entry) and
  * the four eight bytes before them where it ends, with an entry of 59
@@ -31,7 +33,7 @@
  * zlib's contrib/blast (Mark Adler). The patches are all stored;
  * ULTRASND.INI is imploded. A file can run on past the end of its disk's
  * part into the next, so the six are read as one. Every file is checked
- * against its CRC-32.
+ * against its CRC-32, zlib's.
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms of the GNU General Public License, version 2, as
@@ -48,6 +50,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <minizip/unzip.h>
+#include <zlib.h>
 
 #include "blast.h"
 
@@ -69,23 +74,6 @@ static uint32_t u32(const uint8_t *p)
 static unsigned u16(const uint8_t *p)
 {
 	return p[0] | p[1] << 8;
-}
-
-static uint32_t crc32(const uint8_t *p, size_t n)
-{
-	static uint32_t table[256];
-	uint32_t c = 0xffffffff;
-
-	if (!table[1])
-		for (uint32_t i = 0; i < 256; i++) {
-			uint32_t t = i;
-			for (int k = 0; k < 8; k++)
-				t = t & 1 ? 0xedb88320 ^ (t >> 1) : t >> 1;
-			table[i] = t;
-		}
-	while (n--)
-		c = table[(c ^ *p++) & 0xff] ^ (c >> 8);
-	return ~c;
 }
 
 static uint8_t *read_file(const char *path, size_t *len)
@@ -175,17 +163,15 @@ static int from_floppy(const uint8_t *img, size_t len, uint8_t **out, size_t *ou
 	return 0;
 }
 
-static int add(const char *path)
+/* A disk's image or an ULTRASND.00n, named name, as part of the six; 0, or
+   -1 if it's neither. buf is kept if it's an ULTRASND.00n */
+static int add_buf(const char *name, uint8_t *buf, size_t len)
 {
-	const char *base = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
-	uint8_t *buf, *p;
-	size_t len, plen;
+	const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+	uint8_t *p;
+	size_t plen;
 	int n;
 
-	if (!(buf = read_file(path, &len))) {
-		fprintf(stderr, "gusmidi-patches: %s: can't read it, or it's too big to be one of the disks\n", path);
-		return -1;
-	}
 	if ((n = from_floppy(buf, len, &p, &plen))) {
 		free(buf);
 	} else if (!strncasecmp(base, "ULTRASND.00", 11) && base[11] >= '1' &&
@@ -194,13 +180,92 @@ static int add(const char *path)
 		p = buf;
 		plen = len;
 	} else {
-		fprintf(stderr, "gusmidi-patches: %s: not one of the disks, nor an ULTRASND.00n\n", path);
-		free(buf);
 		return -1;
 	}
 	free(part[n - 1]);
 	part[n - 1] = p;
 	part_len[n - 1] = plen;
+	return 0;
+}
+
+static int is_zip(const char *path)
+{
+	uint8_t magic[4];
+	int fd = open(path, O_RDONLY | O_CLOEXEC), zip;
+
+	if (fd < 0)
+		return 0;
+	zip = read(fd, magic, 4) == 4 && !memcmp(magic, "PK\3\4", 4);
+	close(fd);
+	return zip;
+}
+
+/* The disks, or their ULTRASND.00n, in a zip */
+static int add_zip(const char *path)
+{
+	unzFile z = unzOpen64(path);
+	int found = 0, err;
+
+	if (!z) {
+		fprintf(stderr, "gusmidi-patches: %s: can't read the zip\n", path);
+		return -1;
+	}
+	for (err = unzGoToFirstFile(z); err == UNZ_OK; err = unzGoToNextFile(z)) {
+		unz_file_info64 info;
+		char name[1024];
+		uint8_t *buf;
+		size_t got = 0;
+		int n = 0;
+
+		if (unzGetCurrentFileInfo64(z, &info, name, sizeof(name), NULL, 0, NULL, 0) != UNZ_OK)
+			break;
+		if (!info.uncompressed_size || info.uncompressed_size > FLOPPY_MAX)
+			continue;
+		if (unzOpenCurrentFile(z) != UNZ_OK || !(buf = malloc(info.uncompressed_size)))
+			break;
+		while (got < info.uncompressed_size &&
+		       (n = unzReadCurrentFile(z, buf + got, info.uncompressed_size - got)) > 0)
+			got += n;
+		/* its CRC-32's checked as it closes */
+		if (n < 0 || got != info.uncompressed_size || unzCloseCurrentFile(z) != UNZ_OK) {
+			fprintf(stderr, "gusmidi-patches: %s: %s is damaged\n", path, name);
+			free(buf);
+			unzClose(z);
+			return -1;
+		}
+		if (add_buf(name, buf, got))
+			free(buf);
+		else
+			found++;
+	}
+	unzClose(z);
+	if (err != UNZ_END_OF_LIST_OF_FILE) {
+		fprintf(stderr, "gusmidi-patches: %s: can't read the zip\n", path);
+		return -1;
+	}
+	if (!found) {
+		fprintf(stderr, "gusmidi-patches: %s: none of the disks are in it\n", path);
+		return -1;
+	}
+	return 0;
+}
+
+static int add(const char *path)
+{
+	uint8_t *buf;
+	size_t len;
+
+	if (is_zip(path))
+		return add_zip(path);
+	if (!(buf = read_file(path, &len))) {
+		fprintf(stderr, "gusmidi-patches: %s: can't read it, or it's too big to be one of the disks\n", path);
+		return -1;
+	}
+	if (add_buf(path, buf, len)) {
+		fprintf(stderr, "gusmidi-patches: %s: not one of the disks, nor an ULTRASND.00n\n", path);
+		free(buf);
+		return -1;
+	}
 	return 0;
 }
 
@@ -266,7 +331,8 @@ int main(int argc, char **argv)
 			snprintf(dir, sizeof(dir), "%s", optarg);
 		} else {
 			fprintf(stderr, "usage: gusmidi-patches [-d DIR] FILE...\n"
-			        "  FILE: the UltraSound 4.11 install disks' images, or their ULTRASND.001 to .006\n"
+			        "  FILE: the UltraSound 4.11 install disks' images, or their ULTRASND.001 to .006,\n"
+			        "        or zips with them in\n"
 			        "  DIR: where ULTRASND.INI and midi/ go, ~/ultrasnd if not given\n");
 			return opt == 'h' ? 0 : 2;
 		}
@@ -357,7 +423,7 @@ int main(int argc, char **argv)
 				continue;
 			}
 		}
-		if (crc32(buf, size) != crc) {
+		if (crc32(0, buf, size) != crc) {
 			fprintf(stderr, "gusmidi-patches: %s is damaged (its CRC doesn't match)\n", name);
 			free(buf);
 			bad++;

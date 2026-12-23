@@ -1,0 +1,75 @@
+diff --git a/src/sdlport/setup.cpp b/src/sdlport/setup.cpp
+index 354e549..090ed6c 100644
+--- a/src/sdlport/setup.cpp
++++ b/src/sdlport/setup.cpp
+@@ -76,6 +76,9 @@ void showHelp(const char* executableName)
+     printf( "  -h, --help        Display this text\n" );
+     printf( "  -mono             Disable stereo sound\n" );
+     printf( "  -nosound          Disable sound\n" );
++#ifdef SKINKMAX
++    printf( "  -opl3             Music on the OPL3, not the GUS\n" );
++#endif
+     printf( "  -scale <arg>      Scale to <arg>\n" );
+ //    printf( "  -x <arg>          Set the width to <arg>\n" );
+ //    printf( "  -y <arg>          Set the height to <arg>\n" );
+@@ -101,6 +104,9 @@ void createRCFile( char *rcfile )
+         fputs( ASSETDIR "\n\n", fd );
+ #endif
+         fputs( "; Use mono audio only\nmono=0\n\n", fd );
++#ifdef SKINKMAX
++        fputs( "; Music on the OPL3, not the GUS\nopl3=0\n\n", fd );
++#endif
+         fputs( "; Grab the mouse to the window\ngrabmouse=0\n\n", fd );
+         fputs( "; Set the scale factor\nscale=2\n\n", fd );
+         fputs( "; Use anti-aliasing\n; Looks horrible, never enable it\nantialias=0\n\n", fd );
+@@ -151,6 +157,13 @@ void readRCFile()
+                 result = strtok( NULL, "\n" );
+                 flags.mono = atoi( result );
+             }
++#ifdef SKINKMAX
++            else if( strcasecmp( result, "opl3" ) == 0 )
++            {
++                result = strtok( NULL, "\n" );
++                flags.opl3 = atoi( result );
++            }
++#endif
+             else if( strcasecmp( result, "grabmouse" ) == 0 )
+             {
+                 result = strtok( NULL, "\n" );
+@@ -326,6 +339,12 @@ void parseCommandLine( int argc, char **argv )
+         {
+             flags.mono = 1;
+         }
++#ifdef SKINKMAX
++        else if( !strcasecmp( argv[ii], "-opl3" ) )
++        {
++            flags.opl3 = 1;
++        }
++#endif
+         else if( !strcasecmp( argv[ii], "-datadir" ) )
+         {
+             char datadir[255];
+@@ -359,6 +378,9 @@ void setup( int argc, char **argv )
+     flags.software           = 0;    // Don't use software renderer by default
+     flags.mono               = 0;    // Enable stereo sound
+     flags.nosound            = 0;    // Enable sound
++#ifdef SKINKMAX
++    flags.opl3               = 0;    // The music on the GUS
++#endif
+     flags.grabmouse          = 0;    // Don't grab the mouse
+     flags.xres = xres        = 320;  // Default window width
+     flags.yres = yres        = 200;  // Default window height
+diff --git a/src/sdlport/setup.h b/src/sdlport/setup.h
+index 6f49e15..7208919 100644
+--- a/src/sdlport/setup.h
++++ b/src/sdlport/setup.h
+@@ -22,6 +22,9 @@ struct flags_struct
+     short overlay;
+     int antialias;
+     int software;
++#ifdef SKINKMAX
++    short opl3;     // Skink Max: the music on the OPL3, not the GUS
++#endif
+ };
+ 
+ struct keys_struct

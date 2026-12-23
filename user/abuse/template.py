@@ -1,13 +1,13 @@
 pkgname = "abuse"
 pkgver = "0.9.1"
-pkgrel = 7
+pkgrel = 8
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the sound effects and music, Bobby Prince's, downloaded
-depends = ["abuse-sfx"]
+depends = ["abuse-sfx", "jfaudiolib>=0_git20261207-r7"]
 pkgdesc = "Abuse, Crack dot Com's run and gun, on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND custom:public-domain AND WTFPL"
 url = "https://github.com/Xenoveritas/abuse"
@@ -15,12 +15,14 @@ source = f"{url}/archive/refs/tags/v{pkgver}.tar.gz"
 sha256 = "73d41d11a1d3681d32a2073182a4132fe4cf92bf45db344b516aa915259bee09"
 # The Skink Max layer (files/skinkmax/, on libskinkmax) in place of
 # src/sdlport's SDL 2: the 320x200 picture on the framebuffer, the
-# keyboard from the virtual terminal, the mouse and pads from their event
-# devices (the pads as upstream's SDL game controllers), the sound effects
-# through ALSA, the music (the HMI files as MIDI, upstream's hmi.cpp) on
-# the OPL3 by Apogee's AL_MIDI: jfaudiolib, the shared library duke3d's
-# also on. The data, public domain, in /usr/share/games/abuse, with
-# abuse-sfx's sfx and music; each player's settings and saves in ~/.abuse
+# keyboard from the virtual terminal, the mouse and pads from their
+# event devices (the pads as upstream's SDL game controllers), the sound
+# effects through ALSA, the music (the HMI files as MIDI, upstream's
+# hmi.cpp) on the GUS, one of the cards their tracks are for, or (opl3
+# in abuserc, or -opl3: 02) or without a GUS on the OPL3 by Apogee's
+# AL_MIDI: jfaudiolib, the shared library duke3d's also on. The data,
+# public domain, in /usr/share/games/abuse, with abuse-sfx's sfx and
+# music; each player's settings and saves in ~/.abuse
 tool_flags = {
     "CFLAGS": ["-O3", "-flto"],
     "CXXFLAGS": ["-O3", "-flto"],

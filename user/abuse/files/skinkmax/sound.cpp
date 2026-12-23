@@ -2,8 +2,9 @@
  *  Abuse on Skink Max: the sound effects and music, with jfaudiolib in
  *  place of src/sdlport/sound.cpp's SDL_mixer: the effects mixed and
  *  sent to ALSA, the music (the HMI files, turned into MIDI by hmi.cpp
- *  as upstream's are) played on the OPL3, a real one, through its
- *  AL_MIDI player.
+ *  as upstream's are) played on the GUS, one of the cards their tracks
+ *  are for, through libgusmidi, or (opl3 in abuserc, or -opl3) or
+ *  without a GUS on the OPL3, a real one, through its AL_MIDI player.
  *
  *  Copyright (c) 2001 Anthony Kruize <trandor@labyrinth.net.au>
  *  Copyright (c) 2005-2011 Sam Hocevar <sam@hocevar.net>
@@ -44,7 +45,7 @@ static int sound_enabled = 0;
  * mix on the board */
 #define VOICES 16
 
-/* The song on the OPL3: jfaudiolib plays one at a time */
+/* The song playing: jfaudiolib plays one at a time */
 static song *current_song;
 
 //
@@ -89,7 +90,9 @@ int sound_init( int argc, char **argv )
     }
     sound_enabled = SFX_INITIALIZED;
 
-    if( MUSIC_Init( ASS_OPL3, NULL ) == MUSIC_Ok )
+    // opl3 in abuserc or -opl3 (setup.cpp)
+    if( ( !flags.opl3 && MUSIC_Init( ASS_GUS, NULL ) == MUSIC_Ok ) ||
+        MUSIC_Init( ASS_OPL3, NULL ) == MUSIC_Ok )
         sound_enabled |= MUSIC_INITIALIZED;
     else
         printf( "Sound: No music - %s\n", MUSIC_ErrorString( MUSIC_ErrorCode ) );
@@ -188,7 +191,7 @@ void sound_effect::play(int volume, int pitch, int panpot)
 }
 
 
-// Play music on the OPL3
+// Play music
 
 song::song(char const * filename)
 {

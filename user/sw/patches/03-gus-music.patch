@@ -1,0 +1,94 @@
+diff --git a/src/game.c b/src/game.c
+index e3e958d..41fbce1 100644
+--- a/src/game.c
++++ b/src/game.c
+@@ -271,6 +271,10 @@ BOOL QuitFlag = FALSE;
+ BOOL InGame = FALSE;
+ 
+ int CommandSetup = FALSE;
++#ifdef SKINKMAX
++// Skink Max: -opl3, the music on the OPL3 rather than the GUS (sounds.c)
++int CommandOPL3 = FALSE;
++#endif
+ 
+ const char *GameEditionName = "Unknown edition";
+ int GameVariant = GRPFILE_GAME_REG;
+@@ -3254,6 +3258,9 @@ CLI_ARG cli_arg[] =
+ {1, "-h[filename.def]",     "Use filename.def instead of SW.DEF"    },
+ {0, "-setup",               "Displays the configuration dialogue box"},
+ {0, "-nosetup",             "Prevents display of the configuration dialogue box"},
++#ifdef SKINKMAX
++{0, "-opl3",                "Music on the OPL3, not the GUS"        },
++#endif
+ 
+ #if 0 //def NET_MODE_MASTER_SLAVE
+ {0, "-broad<cast>",         "Broadcast network method (default)"    },
+@@ -3484,6 +3491,13 @@ int app_main(int argc, char const * const argv[])
+             CommandSetup = -1;
+             }
+         else
++#ifdef SKINKMAX
++        if (!Bstrcasecmp(arg, "opl3"))
++            {
++            CommandOPL3 = TRUE;
++            }
++        else
++#endif
+         if (!Bstrcasecmp(arg, "net"))
+             {
+             netparam = ++i;
+diff --git a/src/sounds.c b/src/sounds.c
+index e1e56fa..c97f47a 100644
+--- a/src/sounds.c
++++ b/src/sounds.c
+@@ -1205,12 +1205,17 @@ void FlipStereo(void)
+     FX_SetReverseStereo(gs.FlipStereo);
+     }
+ 
++#ifdef SKINKMAX
++extern int CommandOPL3;
++#endif
++
+ void
+ SoundStartup(void)
+     {
+     int32 status;
+     void * initdata = 0;
+     int fxdevicetype;
++    int numvoices = NumVoices;
+ 
+     // if they chose None lets return
+     if (FXDevice < 0) {
+@@ -1228,7 +1233,14 @@ SoundStartup(void)
+ 
+     //gs.FxOn = TRUE;
+ 
+-        status = FX_Init(fxdevicetype, NumVoices, &NumChannels, &NumBits, &MixRate, initdata);
++#ifdef SKINKMAX
++    // Skink Max: the effects on the GUS (found by FX_Init) and the music
++    // beside them (MusicStartup), half the card's 32 voices each
++    if (fxdevicetype == ASS_AutoDetect && MusicDevice == 0 && !CommandOPL3)
++        numvoices = min(numvoices, 16);
++#endif
++
++        status = FX_Init(fxdevicetype, numvoices, &NumChannels, &NumBits, &MixRate, initdata);
+         if (status == FX_Ok)
+             {
+             FxInitialized = TRUE;
+@@ -1336,6 +1348,16 @@ void MusicStartup( void )
+         CDInitialized = TRUE;
+         }
+ 
++#ifdef SKINKMAX
++    // Skink Max: the music on the GUS by default, beside the effects, as
++    // the DOS game played it on an UltraSound, and on the card the sound
++    // system finds (the OPL3) without one; on the OPL3 with -opl3
++    if (CommandOPL3)
++        devicetype = ASS_OPL3;
++    if (devicetype == ASS_AutoDetect && MUSIC_Init( ASS_GUS, MusicParams ) == MUSIC_Ok)
++        status = MUSIC_Ok;
++    else
++#endif
+     status = MUSIC_Init( devicetype, MusicParams );
+ 
+     if ( status == MUSIC_Ok )

@@ -1,6 +1,6 @@
 pkgname = "jfaudiolib"
 pkgver = "0_git20261207"
-pkgrel = 6
+pkgrel = 7
 _commit = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
 build_style = "makefile"
 make_use_env = True
@@ -12,7 +12,7 @@ makedepends = [
     "libopl3-devel",
     "libskinkmax-devel",
 ]
-depends = ["libskinkmax>=1.1"]
+depends = ["libgusmidi>=1.0-r1", "libskinkmax>=1.1"]
 pkgdesc = "Apogee Sound System, as Jonathon Fowler's ports have it"
 license = "GPL-2.0-or-later"
 url = "https://github.com/jonof/jfaudiolib"
@@ -29,7 +29,8 @@ sha256 = "8d09653d6e91ffc66ebde14880d7d964a37c47cdaef99516d98f829d226b5583"
 # to the port the game's music parameters name, gusmidi's ("GUS") if none
 # (04); and the music on the GUS itself, through libgusmidi, beside the
 # effects when they're on the card, as the DOS games played it, by number
-# (ASS_GUS, after the OPL3), the OPL3 staying the default (05). Built by
+# (ASS_GUS, after the OPL3), the OPL3 staying the default, its parameters
+# the game's own patch map, its ULTRAMID.INI (05). Built by
 # files/Makefile, as a shared library; its headers
 # in /usr/include/jfaudiolib, found by pkg-config
 # no tests

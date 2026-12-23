@@ -21,8 +21,9 @@
  * theirs, as many as there are to 24, all 32 then being the card's, and
  * shares its memory; with the effects elsewhere it has the card, 24
  * voices of it. The song's EMIDI tracks are the UltraSound's, its
- * instruments loaded before it plays and let go of after, and its events
- * timed as the OPL3's are (miditimer.c).
+ * instruments loaded before it plays and let go of after, as the game's
+ * own patch map has them (its ULTRAMID.INI, the driver's parameters), and
+ * its events timed as the OPL3's are (miditimer.c).
  */
 
 #include <string.h>
@@ -134,7 +135,6 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
 {
     int first = 0, voices;
 
-    (void)params;
     GUSDrv_MIDI_Shutdown();
     memset(funcs, 0, sizeof(midifuncs));
 
@@ -163,6 +163,12 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
 
     ASS_Message("GUSDrv: %d voices from voice %d, %s\n", voices, first,
                 opened == 1 ? "beside the effects" : "the card its own");
+    if (params && *params) {
+        if (gusmidi_ultramid(params) == 0)
+            ASS_Message("GUSDrv: patch map %s\n", params);
+        else
+            ASS_Message("GUSDrv: can't read the patch map %s\n", params);
+    }
 
     MIDITimer_Init();
     MUSIC_EMIDIPersonality = EMIDI_Ultrasound;

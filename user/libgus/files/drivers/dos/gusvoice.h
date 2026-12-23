@@ -4,7 +4,10 @@
  * libgus.h's queued calls. gus_voice_open has the library open the card
  * with no timer and none of its own players' callbacks, and maps the
  * card's memory. Addresses are 8-bit samples, as a voice's registers
- * take them. Each call takes the library's lock.
+ * take them. Each call takes the library's lock. A program that opened
+ * the card with libgus.h's gus_open, its queue playing some voices, can
+ * drive others itself: gus_voice_map maps the memory for it, and
+ * gus_voice_alloc shares out the memory as gus_memory_alloc does.
  *
  * This library is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Library General Public License as
@@ -31,6 +34,19 @@ extern "C" {
    32); 0, or -1 if there is no card or another program has it */
 int gus_voice_open(int voices);
 void gus_voice_close(void);
+
+/* The card's memory mapped, for a program that opened the card with
+   gus_open rather than gus_voice_open; NULL if the card isn't open.
+   gus_voice_unmap before gus_close */
+uint8_t *gus_voice_map(size_t *size);
+void gus_voice_unmap(void);
+
+/* A block of the card's memory from the library's allocator, the one
+   gus_memory_alloc takes its samples' from: a 16-bit sample's (bits16)
+   within one 256 KB bank and 32-byte aligned, an 8-bit one's 16-byte
+   aligned. Its address, or -1 if there's no room */
+long gus_voice_alloc(unsigned size, int bits16);
+void gus_voice_free(long addr);
 
 /* The rate the card mixes its voices at: 44100 Hz for 14 */
 unsigned gus_voice_rate(void);

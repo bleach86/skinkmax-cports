@@ -1,0 +1,29 @@
+diff --git a/drivers/dos/dosgus.c b/drivers/dos/dosgus.c
+index 59518ca..96ebd4e 100644
+--- a/drivers/dos/dosgus.c
++++ b/drivers/dos/dosgus.c
+@@ -792,12 +792,13 @@ static unsigned int __gus_mem_get_free_16()
+ 	return size;
+ }
+ 
+-/* Allocate a segment of GUS DRAM for a sample with given bits per sample.
++/* Skink Max: not static, for gusvoice.c (gus_voice_alloc)
++ * Allocate a segment of GUS DRAM for a sample with given bits per sample.
+  * The algorithm tries to find the smallest free block that fits requested
+  * size; but if found free block is larger by some (large) delta than
+  * requested block size, the largest possible block is preffered.
+  */
+-static unsigned int __gus_mem_alloc(unsigned int size, int bits16)
++unsigned int __gus_mem_alloc(unsigned int size, int bits16)
+ {
+ 	__gus_mcb *cur = gus.mcb;
+ 	__gus_mcb *best_max = NULL, *best_min = NULL;
+@@ -928,7 +929,7 @@ static unsigned int __gus_mem_alloc(unsigned int size, int bits16)
+ 	return memaddr;
+ }
+ 
+-static void __gus_mem_free(unsigned int addr)
++void __gus_mem_free(unsigned int addr)
+ {
+ 	__gus_mcb *cur = gus.mcb;
+ 	while (cur) {

@@ -28,6 +28,12 @@
 static uint8_t *memory;
 static size_t memory_size;
 static int voices;
+/* The memory mapped by gus_voice_map, the card not ours */
+static int mapped_only;
+
+/* dosgus.c's memory manager (patches/03) */
+unsigned int __gus_mem_alloc(unsigned int size, int bits16);
+void __gus_mem_free(unsigned int addr);
 
 /* A sample address: bits 19..7 in the high register, 6..0 in the low
    one's 15..9 */
@@ -69,11 +75,57 @@ int gus_voice_open(int n)
 
 void gus_voice_close(void)
 {
-	if (!memory)
+	if (!memory || mapped_only)
 		return;
 	munmap(memory, memory_size);
 	memory = NULL;
 	gus_close(0);
+}
+
+uint8_t *gus_voice_map(size_t *size)
+{
+	void *m;
+
+	if (!memory) {
+		if (!gus.open)
+			return NULL;
+		m = mmap(NULL, gus.ram * 1024, PROT_READ | PROT_WRITE,
+		         MAP_SHARED, gus.fd, GUS_PORTS_SIZE);
+		if (m == MAP_FAILED)
+			return NULL;
+		memory = m;
+		memory_size = gus.ram * 1024;
+		mapped_only = 1;
+	}
+	if (size)
+		*size = memory_size;
+	return memory;
+}
+
+void gus_voice_unmap(void)
+{
+	if (!memory || !mapped_only)
+		return;
+	munmap(memory, memory_size);
+	memory = NULL;
+	mapped_only = 0;
+}
+
+long gus_voice_alloc(unsigned size, int bits16)
+{
+	unsigned int addr;
+
+	__gus_lock();
+	addr = __gus_mem_alloc(size, bits16);
+	__gus_unlock();
+	return addr == (unsigned int)-1 ? -1 : (long)addr;
+}
+
+void gus_voice_free(long addr)
+{
+	__gus_lock();
+	__gus_mem_free(addr);
+	__gus_unlock();
 }
 
 unsigned gus_voice_rate(void)

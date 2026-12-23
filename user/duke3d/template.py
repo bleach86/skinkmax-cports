@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20261208"
-pkgrel = 8
+pkgrel = 9
 _commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -11,7 +11,7 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["duke3d-shareware"]
+depends = ["duke3d-shareware", "jfaudiolib>=0_git20261207-r6"]
 pkgdesc = "Duke Nukem 3D (JFDuke3D) on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND custom:BUILDLIC"
 url = "https://github.com/jonof/jfduke3d"
@@ -30,10 +30,11 @@ sha256 = [
 # place of SDL: the picture on the framebuffer, the keyboard from the
 # virtual terminal, the mouse from its event device; the sound by Skink
 # Max's jfaudiolib, the effects on the GUS, each a voice of the card's,
-# the card mixing them, or through ALSA without one, the music on the OPL3
-# by Apogee's own AL_MIDI with the game's own instruments. The original
-# 1.5 demos played (02); the renderer's line loops rewritten for RV64
-# (03), built -O3 with LTO: 22.3 fps in a demo against 15.6 before. The
+# the card mixing them, or through ALSA without one, the music on the GUS
+# beside them, as on an UltraSound in DOS, or on the OPL3 by Apogee's own
+# AL_MIDI with the game's own instruments, with -opl3 or without a GUS
+# (04). The original 1.5 demos played (02); the renderer's line loops
+# rewritten for RV64 (03), built -O3 with LTO: 22.3 fps in a demo against 15.6 before. The
 # game's data where upstream has it: each player's own in ~/.jfduke3d,
 # with its configuration, saves and log, then DATADIR,
 # /usr/share/games/jfduke3d, the shareware episode's

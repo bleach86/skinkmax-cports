@@ -1,0 +1,69 @@
+diff --git a/src/game.c b/src/game.c
+index 438be7c..80179c1 100644
+--- a/src/game.c
++++ b/src/game.c
+@@ -47,6 +47,10 @@ unsigned char playerswhenstarted;
+ char qe;
+ 
+ static int32 CommandSetup = 0;
++#ifdef SKINKMAX
++// Skink Max: -opl3, the music on the OPL3 rather than the GUS (sounds.c)
++int CommandOPL3 = 0;
++#endif
+ static int32 CommandSoundToggleOff = 0;
+ static int32 CommandMusicToggleOff = 0;
+ static char const *CommandMap = NULL;
+@@ -6911,6 +6915,9 @@ void comlinehelp(void)
+         ARGCHAR "m\t\tNo monsters\n"
+         ARGCHAR "ns\t\tNo sound\n"
+         ARGCHAR "nm\t\tNo music\n"
++#ifdef SKINKMAX
++        ARGCHAR "opl3\t\tMusic on the OPL3, not the GUS\n"
++#endif
+         ARGCHAR "t#\t\tRespawn, 1 = Monsters, 2 = Items, 3 = Inventory, x = All\n"
+         ARGCHAR "c#\t\tMP mode, 1 = DukeMatch(spawn), 2 = Coop, 3 = Dukematch(no spawn)\n"
+         ARGCHAR "q#\t\tFake multiplayer (2-8 players)\n"
+@@ -6995,6 +7002,11 @@ void checkcommandline(int argc, char const * const *argv)
+                 else if (!Bstrcasecmp(c,"nosetup")) {
+                     CommandSetup = -1;
+                 }
++#ifdef SKINKMAX
++                else if (!Bstrcasecmp(c,"opl3")) {
++                    CommandOPL3 = 1;
++                }
++#endif
+                 else if (!Bstrcasecmp(c,"nam")) {
+                     strcpy(duke3dgrp, "nam.grp");
+                 }
+diff --git a/src/sounds.c b/src/sounds.c
+index 69ba1ef..2e27675 100644
+--- a/src/sounds.c
++++ b/src/sounds.c
+@@ -46,6 +46,10 @@ static int MusicLen = 0;
+ static int MusicVoice = -1;
+ static int MusicPaused = 0;
+ 
++#ifdef SKINKMAX
++extern int CommandOPL3;
++#endif
++
+ 
+ /*
+ ===================
+@@ -138,6 +142,16 @@ void MusicStartup( void )
+       musicdevicetype = MusicDevice - 1;
+    }
+    
++#ifdef SKINKMAX
++   // Skink Max: the music on the GUS by default, beside the effects, as
++   // the DOS game played it on an UltraSound, and on the card the sound
++   // system finds (the OPL3) without one; on the OPL3 with -opl3
++   if (CommandOPL3)
++      musicdevicetype = ASS_OPL3;
++   if (musicdevicetype == ASS_AutoDetect && MUSIC_Init( ASS_GUS, MusicParams ) == MUSIC_Ok)
++      status = MUSIC_Ok;
++   else
++#endif
+    status = MUSIC_Init( musicdevicetype, MusicParams );
+ 
+    if ( status == MUSIC_Ok )

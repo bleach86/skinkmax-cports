@@ -38,7 +38,7 @@ index e3e958d..41fbce1 100644
              {
              netparam = ++i;
 diff --git a/src/sounds.c b/src/sounds.c
-index e1e56fa..e4d95af 100644
+index e1e56fa..9468231 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
 @@ -1205,12 +1205,28 @@ void FlipStereo(void)
@@ -70,7 +70,7 @@ index e1e56fa..e4d95af 100644
  
      // if they chose None lets return
      if (FXDevice < 0) {
-@@ -1228,7 +1244,14 @@ SoundStartup(void)
+@@ -1228,7 +1244,15 @@ SoundStartup(void)
  
      //gs.FxOn = TRUE;
  
@@ -78,7 +78,8 @@ index e1e56fa..e4d95af 100644
 +#ifdef SKINKMAX
 +    // Skink Max: the effects on the GUS (found by FX_Init) and the music
 +    // beside them (MusicStartup), half the card's 32 voices each
-+    if (fxdevicetype == ASS_AutoDetect && MusicDevice == 0 && !CommandOPL3)
++    if (fxdevicetype == ASS_AutoDetect && !CommandOPL3 &&
++        (MusicDevice == 0 || MusicDevice == ASS_GUS + 1))
 +        numvoices = min(numvoices, 16);
 +#endif
 +
@@ -86,19 +87,19 @@ index e1e56fa..e4d95af 100644
          if (status == FX_Ok)
              {
              FxInitialized = TRUE;
-@@ -1336,6 +1359,23 @@ void MusicStartup( void )
+@@ -1336,6 +1360,23 @@ void MusicStartup( void )
          CDInitialized = TRUE;
          }
  
 +#ifdef SKINKMAX
 +    // Skink Max: the music on the GUS by default, beside the effects, as
 +    // the DOS game played it on an UltraSound, with the game's patch map,
-+    // and on the card the sound system finds (the OPL3) without one; on
-+    // the OPL3 with -opl3
++    // and on the card the sound system finds (the OPL3) without one; the
++    // config file's MusicDevice over that, -opl3 over the config file
 +    if (CommandOPL3)
 +        devicetype = ASS_OPL3;
 +    status = MUSIC_Error;
-+    if (devicetype == ASS_AutoDetect)
++    if (devicetype == ASS_AutoDetect || devicetype == ASS_GUS)
 +        {
 +        char *map = UltraMidPath();
 +

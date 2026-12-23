@@ -36,7 +36,7 @@ index 438be7c..80179c1 100644
                      strcpy(duke3dgrp, "nam.grp");
                  }
 diff --git a/src/sounds.c b/src/sounds.c
-index 69ba1ef..9177bb3 100644
+index 69ba1ef..2bb0f09 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
 @@ -46,6 +46,21 @@ static int MusicLen = 0;
@@ -68,12 +68,12 @@ index 69ba1ef..9177bb3 100644
 +#ifdef SKINKMAX
 +   // Skink Max: the music on the GUS by default, beside the effects, as
 +   // the DOS game played it on an UltraSound, with the game's patch map,
-+   // and on the card the sound system finds (the OPL3) without one; on
-+   // the OPL3 with -opl3
++   // and on the card the sound system finds (the OPL3) without one; the
++   // config file's MusicDevice over that, -opl3 over the config file
 +   if (CommandOPL3)
 +      musicdevicetype = ASS_OPL3;
 +   status = MUSIC_Error;
-+   if (musicdevicetype == ASS_AutoDetect)
++   if (musicdevicetype == ASS_AutoDetect || musicdevicetype == ASS_GUS)
 +      {
 +      char *map = UltraMidPath();
 +

@@ -93,10 +93,12 @@ void seq_master_volume(int level);
 #define GUS_SYNTH_LEVEL 60
 void gus_set_synth_level(int level);
 
-/* libgusmidi.c: an instrument in the card's memory before it's played (0,
-   or -1 if it can't be); whether one is there */
-int gusmidi_load(int instr);
-int gusmidi_loaded(int instr);
+/* libgusmidi.c: the instrument one plays as, by the game's map; an
+   instrument in the card's memory before it's played (0, or -1 if it
+   can't be); whether one is there */
+int instrument_mapped(int instr);
+int instrument_load(int instr);
+int instrument_loaded(int instr);
 
 /* patchload.c: a .pat file's samples as patch_info records, as
    instrument instr; their number, or -1. patch_free frees them */

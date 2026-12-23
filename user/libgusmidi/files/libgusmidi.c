@@ -3,7 +3,8 @@
  * instruments in the card's memory: loaded as the channels ask for them
  * (sequencer.c), into blocks from libgus's allocator, those played
  * longest ago that no voice is playing dropped to make room. As gusmidi's
- * were, its program's part made a library.
+ * were, its program's part made a library. A game's own ULTRAMID.INI
+ * plays some instruments as others.
  *
  * This library is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -57,6 +58,9 @@ static unsigned long last_used[MAX_PATCH];
 static unsigned long use_clock;
 static char missing[MAX_PATCH];
 static time_t no_room[MAX_PATCH];
+
+/* The instrument each plays as: itself, or the game's map's (ULTRAMID.INI) */
+static unsigned char patch_map[MAX_PATCH];
 
 /* A sample's memory back to libgus's allocator */
 static void release(uint32_t addr, int len)
@@ -126,12 +130,17 @@ static int read_patch(int instr, struct patch_info ***samples)
 	return n;
 }
 
-int gusmidi_loaded(int instr)
+int instrument_loaded(int instr)
 {
 	return instr >= 0 && instr < MAX_PATCH && loaded[instr];
 }
 
-int gusmidi_load(int instr)
+int instrument_mapped(int instr)
+{
+	return instr >= 0 && instr < MAX_PATCH ? patch_map[instr] : instr;
+}
+
+int instrument_load(int instr)
 {
 	struct patch_info **samples;
 	long addr[256];
@@ -405,6 +414,7 @@ int gusmidi_open(int first, int voices, uid_t user)
 {
 	size_t size;
 	uint8_t *mem;
+	int i;
 
 	if (synth_open)
 		return 0;
@@ -412,6 +422,8 @@ int gusmidi_open(int first, int voices, uid_t user)
 		return -1;
 	if (!(mem = gus_voice_map(&size)))
 		return -1;
+	for (i = 0; i < MAX_PATCH; i++)
+		patch_map[i] = i;
 	if ((silence = gus_voice_alloc(32, 0)) < 0) {
 		gus_voice_unmap();
 		return -1;
@@ -450,6 +462,37 @@ void gusmidi_close(void)
 	synth_open = 0;
 	__gus_unlock();
 	gus_voice_unmap();
+}
+
+int gusmidi_load(int instr)
+{
+	return instrument_load(instrument_mapped(instr));
+}
+
+/* Its lines a patch's number and the patches for 256K, 512K, 768K and
+   1024K, as its "Explanation of Columns" has them, 128 left blank */
+int gusmidi_ultramid(const char *path)
+{
+	FILE *f;
+	char line[256];
+	int v[5], col, n = 0;
+
+	if (!synth_open || !(f = fopen(path, "re")))
+		return -1;
+	col = gus.ram <= 256 ? 1 : gus.ram <= 512 ? 2 : gus.ram <= 768 ? 3 : 4;
+	__gus_lock();
+	while (fgets(line, sizeof(line), f))
+		if (line[0] != '#' &&
+		    sscanf(line, "%d , %d , %d , %d , %d",
+		           &v[0], &v[1], &v[2], &v[3], &v[4]) == 5 &&
+		    v[0] >= 0 && v[0] < MAX_PATCH &&
+		    v[col] >= 0 && v[col] < MAX_PATCH && v[col] != 128) {
+			patch_map[v[0]] = v[col];
+			n++;
+		}
+	__gus_unlock();
+	fclose(f);
+	return n ? 0 : -1;
 }
 
 void gusmidi_release(void)

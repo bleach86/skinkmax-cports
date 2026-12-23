@@ -58,6 +58,12 @@ void gusmidi_close(void);
 int gusmidi_load(int instr);
 void gusmidi_release(void);
 
+/* A game's own patch map, Gravis's ULTRAMID.INI, for the card's memory
+   (its 256K, 512K, 768K or 1024K column): each instrument played as the
+   one the map names, those it leaves blank (128) as themselves; 0, or -1
+   if it can't be read. Until gusmidi_close */
+int gusmidi_ultramid(const char *path);
+
 /* MIDI channel messages: channel 0 to 15, the rest 7 bits but the pitch
    bend's 14 (8192 the middle) */
 void gusmidi_note_on(int chn, int note, int velocity);

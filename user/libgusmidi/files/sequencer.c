@@ -142,16 +142,16 @@ void seq_note_on(int chn, int note, int velocity)
 	if (note > 127)
 		return;
 
-	/* The instrument into the card's memory first, without the lock;
-	   a missing program played by the first one there, as playmidi's
-	   seq_set_patch does */
-	instr = ISPERC(chn) ? 128 + note : chn_info[chn].pgm_num;
-	if (gusmidi_load(instr) != 0)
+	/* The instrument into the card's memory first, without the lock, as
+	   the game's map has it; a missing program played by the first one
+	   there, as playmidi's seq_set_patch does */
+	instr = instrument_mapped(ISPERC(chn) ? 128 + note : chn_info[chn].pgm_num);
+	if (instrument_load(instr) != 0)
 	{
 		if (ISPERC(chn))
 			return;
 		for (instr = 0; instr < 128; instr++)
-			if (gusmidi_loaded(instr))
+			if (instrument_loaded(instr))
 				break;
 		if (instr == 128)
 			return;
@@ -215,7 +215,7 @@ void seq_program(int chn, int pgm)
 
 	/* Loaded now, before its notes come */
 	if (!ISPERC(chn))
-		gusmidi_load(pgm);
+		instrument_load(instrument_mapped(pgm));
 }
 
 /* A channel's voices stopped at once */

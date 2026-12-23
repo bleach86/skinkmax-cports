@@ -1,6 +1,6 @@
 pkgname = "libgusmidi"
 pkgver = "1.0"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_use_env = True
 makedepends = ["libgus-devel", "linux-headers"]
@@ -14,8 +14,9 @@ url = "https://github.com/bleach86/skinkmax-cports"
 # (patchload.c, gmvoices.h) and MIDI emulation, Nathan Laredo's, in user
 # space on libgus, for gusmidi's ALSA sequencer port and for the games
 # that play their music on the card beside their effects (jfaudiolib);
-# TimGM6mb's patches, or a user's own in ~/ultrasnd. libgus 3.3.17-r1
-# for its memory shared out (gus_voice_alloc)
+# TimGM6mb's patches, or a user's own in ~/ultrasnd, played as a game's
+# own ULTRAMID.INI maps them, if it has one. libgus 3.3.17-r1 for its
+# memory shared out (gus_voice_alloc)
 # no tests
 options = ["!check"]
 

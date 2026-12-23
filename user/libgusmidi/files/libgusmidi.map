@@ -5,6 +5,7 @@
 		gusmidi_close;
 		gusmidi_load;
 		gusmidi_release;
+		gusmidi_ultramid;
 		gusmidi_note_on;
 		gusmidi_note_off;
 		gusmidi_key_pressure;

@@ -13,6 +13,8 @@
  *              keyboard's
  *   mouse    : libskinkmax's, its buttons and wheel as textscreen's
  *              mouse keys (TXT_MOUSE_*)
+ *   pads     : libskinkmax's gamepads, their buttons and axes as SDL's
+ *              game controller events, for a game's setup to bind them
  *
  * The functions of textscreen's txt_main.h that every copy of txt_sdl.c
  * has the same are this library's, under their own names (TXT_SetColor,
@@ -47,6 +49,13 @@ extern "C" {
 int SMT_Init(const unsigned char (*colors)[3]);
 /* The cells freed and the screen cleared, for the game's own mode */
 void SMT_Shutdown(void);
+/* The console given back, as it was, for another program to run on (a
+   game its setup starts), as SDL's window closed would leave the screen;
+   the cells kept */
+void SMT_Suspend(void);
+/* The screen again after SMT_Suspend: its mode, colours and cells. 1, or
+   0 with the reason printed (or with SMT_Shutdown's cells gone) */
+int SMT_Resume(void);
 /* The next key, as txt_sdl.c's TXT_GetChar has it for its input mode:
    doomkeys.h's keys, TXT_MOUSE_BASE (256) up for the mouse's buttons and
    wheel, TXT_UNICODE_BASE (512) up for text past ASCII; 0 for the mouse
@@ -58,6 +67,21 @@ int SMT_GetChar(void);
 void SMT_Sleep(int timeout, const int *fds, int nfds);
 /* The mode TXT_SetInputMode set (TXT_INPUT_NORMAL, _RAW or _TEXT) */
 int SMT_GetInputMode(void);
+
+/* A gamepad's button pressed (value 1) or released (0), which one of
+   libskinkmax's SM_CONTROLLER_A ...; or its axis moved, which one of
+   SM_CONTROLLER_LEFTX ..., value -32768 to 32767 (a trigger 0 up), as
+   SDL's SDL_CONTROLLERBUTTONDOWN, _BUTTONUP and _AXISMOTION */
+#define SMT_PAD_BUTTON 0
+#define SMT_PAD_AXIS 1
+/* The gamepads attached (pads that are game controllers, by libskinkmax's
+   index), each change since the last call to event, if not NULL: a pad's
+   first call only takes its state */
+void SMT_PollPads(void (*event)(int pad, int type, int which, int value,
+								void *user),
+				  void *user);
+/* The gamepads' descriptors, up to max of them, for SMT_Sleep; how many */
+int SMT_PadFds(int *fds, int max);
 
 #ifdef __cplusplus
 }

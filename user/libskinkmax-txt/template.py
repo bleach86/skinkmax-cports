@@ -1,12 +1,12 @@
 pkgname = "libskinkmax-txt"
-pkgver = "1.0"
+pkgver = "1.1"
 pkgrel = 0
 _choco = "3.1.1"
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]
 makedepends = ["libskinkmax-devel", "linux-headers"]
-depends = ["libskinkmax>=1.2"]
+depends = ["libskinkmax>=1.2-r1"]
 pkgdesc = "Textscreen's screen and input for Skink Max's ports"
 license = "GPL-2.0-or-later"
 url = "https://github.com/bleach86/skinkmax-cports"

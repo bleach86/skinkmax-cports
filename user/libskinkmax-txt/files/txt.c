@@ -2,7 +2,7 @@
  * libskinkmax-txt: textscreen's txt_sdl.c on libskinkmax (see
  * skinkmax-txt.h). Chocolate Doom 3.1.1's txt_sdl.c, its drawing, keys,
  * mouse and string functions, with libskinkmax's framebuffer, console
- * keyboard and mouse in place of SDL's window, renderer and events; its
+ * keyboard, mouse and pads in place of SDL's window, renderer and events; its
  * fonts, code page and key names are textscreen's own (fonts/normal.h,
  * fonts/codepage.h, doomkeys.h).
  *
@@ -85,6 +85,8 @@ static unsigned char *screendata;
 /* The picture, drawn here, then copied to the framebuffer */
 static uint8_t *screenbuffer;
 static int input_mode = TXT_INPUT_NORMAL;
+/* The 16 colours, for the screen set up again (SMT_Resume) */
+static uint8_t palette[16][3];
 static int have_mouse;
 /* The mouse in pixels, its cell drawn in inverse */
 static int mouse_x = SCREEN_PIXELS_W / 2, mouse_y = SCREEN_PIXELS_H / 2;
@@ -219,7 +221,8 @@ int SMT_Init(const unsigned char (*colors)[3])
 		SMT_Shutdown();
 		return 0;
 	}
-	SM_FbSetColors(0, 16, (const uint8_t *)(colors ? colors : default_colors));
+	memcpy(palette, colors ? colors : default_colors, sizeof(palette));
+	SM_FbSetColors(0, 16, &palette[0][0]);
 	queue_head = queue_tail = 0;
 	input_mode = TXT_INPUT_NORMAL;
 	return 1;
@@ -240,10 +243,14 @@ void SMT_Shutdown(void)
 
 void TXT_SetColor(int color, int r, int g, int b)
 {
-	uint8_t c[3] = {(uint8_t)r, (uint8_t)g, (uint8_t)b};
-
-	SM_FbSetColors(color, 1, c);
+	if (color < 0 || color >= 16)
+		return;
+	palette[color][0] = (uint8_t)r;
+	palette[color][1] = (uint8_t)g;
+	palette[color][2] = (uint8_t)b;
+	SM_FbSetColors(color, 1, palette[color]);
 }
+
 
 unsigned char *TXT_GetScreenData(void)
 {
@@ -378,6 +385,22 @@ void TXT_UpdateScreen(void)
 	TXT_UpdateScreenArea(0, 0, TXT_SCREEN_W, TXT_SCREEN_H);
 }
 
+void SMT_Suspend(void)
+{
+	SM_ConsoleRestore();
+}
+
+int SMT_Resume(void)
+{
+	if (!screendata)
+		return 0;
+	if (SM_FbSetMode(SCREEN_PIXELS_W, SCREEN_PIXELS_H, 8) != 0)
+		return 0;
+	SM_FbSetColors(0, 16, &palette[0][0]);
+	TXT_UpdateScreen();
+	return 1;
+}
+
 /* A key down, as txt_sdl.c's TXT_GetChar takes SDL_KEYDOWN for each
    input mode */
 static void KeyDown(int code)
@@ -480,6 +503,71 @@ int SMT_GetChar(void)
 	if (queue_head == queue_tail)
 		return -1;
 	return queue[queue_head++ % arrlen(queue)];
+}
+
+/* The gamepads, by their index: their buttons and axes at the last look,
+ * and whether they've had one */
+#define MAX_PADS 8
+
+static struct
+{
+	int seen;
+	int button[SM_CONTROLLER_BUTTONS];
+	int axis[SM_CONTROLLER_AXES];
+} pads[MAX_PADS];
+
+/* The pad, if it's a gamepad. Opened again each time (libskinkmax gives
+ * the one already open), as a game may close its own */
+static SM_Pad *Gamepad(int index)
+{
+	SM_Pad *pad = SM_PadOpen(index);
+
+	return pad != NULL && SM_PadIsController(pad) ? pad : NULL;
+}
+
+void SMT_PollPads(void (*event)(int pad, int type, int which, int value,
+								void *user),
+				  void *user)
+{
+	int i, j, now;
+
+	for (i = 0; i < SM_PadCount() && i < MAX_PADS; i++)
+	{
+		SM_Pad *pad = Gamepad(i);
+
+		if (pad == NULL)
+			continue;
+		SM_PadPoll(pad, NULL, NULL);
+		for (j = 0; j < SM_CONTROLLER_BUTTONS; j++)
+		{
+			now = SM_PadControllerButton(pad, j);
+			if (pads[i].seen && now != pads[i].button[j] && event)
+				event(i, SMT_PAD_BUTTON, j, now, user);
+			pads[i].button[j] = now;
+		}
+		for (j = 0; j < SM_CONTROLLER_AXES; j++)
+		{
+			now = SM_PadControllerAxis(pad, j);
+			if (pads[i].seen && now != pads[i].axis[j] && event)
+				event(i, SMT_PAD_AXIS, j, now, user);
+			pads[i].axis[j] = now;
+		}
+		pads[i].seen = 1;
+	}
+}
+
+int SMT_PadFds(int *fds, int max)
+{
+	int i, n = 0;
+
+	for (i = 0; i < SM_PadCount() && i < MAX_PADS && n < max; i++)
+	{
+		SM_Pad *pad = Gamepad(i);
+
+		if (pad != NULL)
+			fds[n++] = SM_PadFd(pad);
+	}
+	return n;
 }
 
 int TXT_GetModifierState(int mod)

@@ -9,6 +9,8 @@
  *   keyboard : the console the game runs on, read raw
  *   mouse    : the first event device with X and Y movement and a left
  *              button
+ *   pad      : the first gamepad, as SDL's game controller, as JFBuild's
+ *              SDL layer has it: libskinkmax's controller axes and buttons
  *   timer    : CLOCK_MONOTONIC
  *
  * Copyright (C) 2026 czduke contributors
@@ -348,14 +350,53 @@ static void mouse_poll(void)
     if (wheel) mouseb |= 1 << (wheel > 0 ? 5 : 4);
 }
 
+/* The first gamepad, read as the game's input is: its axes, the sticks
+ * and triggers, and its buttons, bit by bit, numbered as SDL's game
+ * controller's */
+static SM_Pad *pad;
+
+static void pad_poll(void)
+{
+    int i;
+
+    if (!pad) return;
+    SM_PadPoll(pad, NULL, NULL);
+    for (i = 0; i < joynumaxes; i++)
+        joyaxis[i] = SM_PadControllerAxis(pad, i);
+    joyb = 0;
+    for (i = 0; i < joynumbuttons; i++)
+        if (SM_PadControllerButton(pad, i)) joyb |= 1 << i;
+}
+
 int initinput(void)
 {
+    int i;
+
     inputdevices = 1;
     name_keys();
+    for (i = 0; i < SM_PadCount() && !pad; i++) {
+        SM_Pad *p = SM_PadOpen(i);
+
+        if (SM_PadIsController(p)) pad = p;
+        else SM_PadClose(p);
+    }
+    if (pad) {
+        buildprintf("Using controller %s\n", SM_PadName(pad));
+        inputdevices |= 4;
+        joynumaxes = SM_CONTROLLER_AXES;
+        joynumbuttons = SM_CONTROLLER_BUTTONS;
+    } else {
+        buildputs("No game controllers found\n");
+    }
     return 0;
 }
 
-void uninitinput(void) { }
+void uninitinput(void)
+{
+    SM_PadClose(pad);
+    pad = NULL;
+    inputdevices &= ~4;
+}
 
 const char *getkeyname(int num)
 {
@@ -363,7 +404,14 @@ const char *getkeyname(int num)
     return keynames[num];
 }
 
-const char *getjoyname(int what, int num) { (void)what; (void)num; return NULL; }
+const char *getjoyname(int what, int num)
+{
+    switch (what) {
+        case 0: return SM_ControllerAxisName(num);
+        case 1: return SM_ControllerButtonName(num);
+        default: return NULL;
+    }
+}
 
 int initmouse(void)
 {
@@ -403,13 +451,14 @@ int handleevents(void)
 {
     SM_PollKeyboard(key_event);
     mouse_poll();
+    pad_poll();
     sampletimer();
     return 0;
 }
 
 int initsystem(void)
 {
-    buildprintf("Skink Max system interface (framebuffer, console keyboard, evdev mouse)\n");
+    buildprintf("Skink Max system interface (framebuffer, console keyboard, evdev mouse and pad)\n");
     atexit(uninitsystem);
     return 0;
 }

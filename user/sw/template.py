@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261207"
-pkgrel = 10
+pkgrel = 11
 _commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -11,7 +11,7 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["jfaudiolib>=0_git20261207-r7", "sw-shareware"]
+depends = ["jfaudiolib>=0_git20261207-r7", "libskinkmax>=1.2", "sw-shareware"]
 pkgdesc = "Shadow Warrior (JFShadowWarrior) on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND custom:BUILDLIC"
 url = "https://github.com/jonof/jfsw"
@@ -28,7 +28,8 @@ sha256 = [
 ]
 # Duke Nukem 3D's Skink Max layer (files/skinkmax/, on libskinkmax) in
 # place of SDL: the picture on the framebuffer, the keyboard from the
-# virtual terminal, the mouse from its event device; the sound by Skink
+# virtual terminal, the mouse from its event device, the first gamepad
+# as SDL's game controller (libskinkmax's); the sound by Skink
 # Max's jfaudiolib, the effects on the GUS, each a voice of the card's,
 # the card mixing them, or through ALSA without one, the music on the
 # GUS beside them, as on an UltraSound in DOS, half the card's voices

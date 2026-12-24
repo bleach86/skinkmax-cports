@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20261208"
-pkgrel = 11
+pkgrel = 12
 _commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -11,7 +11,11 @@ make_build_args = ["-f", "skinkmax/Makefile"]
 hostmakedepends = ["pkgconf"]
 makedepends = ["jfaudiolib-devel", "libskinkmax-devel", "linux-headers"]
 # the shareware episode, so it plays as installed
-depends = ["duke3d-shareware", "jfaudiolib>=0_git20261207-r7"]
+depends = [
+    "duke3d-shareware",
+    "jfaudiolib>=0_git20261207-r7",
+    "libskinkmax>=1.2",
+]
 pkgdesc = "Duke Nukem 3D (JFDuke3D) on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND custom:BUILDLIC"
 url = "https://github.com/jonof/jfduke3d"
@@ -28,7 +32,8 @@ sha256 = [
 ]
 # The Skink Max layer (files/skinkmax/, from czduke's, on libskinkmax)
 # in place of SDL: the picture on the framebuffer, the keyboard from the
-# virtual terminal, the mouse from its event device; the sound by Skink
+# virtual terminal, the mouse from its event device, the first gamepad
+# as SDL's game controller (libskinkmax's); the sound by Skink
 # Max's jfaudiolib, the effects on the GUS, each a voice of the card's,
 # the card mixing them, or through ALSA without one, the music on the
 # GUS beside them, as on an UltraSound in DOS, with the game's

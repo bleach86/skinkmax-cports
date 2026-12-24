@@ -77,8 +77,11 @@ int SM_FbSetMode(int width, int height, int bpp)
 					strerror(errno));
 			return -1;
 		}
-		SM_AtRestore(restore);
 	}
+	/* Each time the mode is put back, as the console is (SM_ConsoleRestore
+	 * drops its hooks), for the mode set again after it */
+	if (!fb_mode_set)
+		SM_AtRestore(restore);
 
 	if (fb_mem)
 	{

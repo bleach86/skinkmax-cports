@@ -75,6 +75,9 @@ static int con_old_kbmode;
 static int con_old_vt = -1; /* the console that was showing, if switched */
 static struct termios con_old_term;
 
+/* The virtual terminal vt_detach opened, its number and why it couldn't */
+static int vt_fd = -1, vt_num = -1, vt_errno;
+
 static void (*restore_hooks[8])(void);
 static int restore_hook_count;
 
@@ -172,8 +175,14 @@ void SM_ConsoleRestore(void)
 		ioctl(con, VT_ACTIVATE, con_old_vt);
 		ioctl(con, VT_WAITACTIVE, con_old_vt);
 	}
-	close(con);
+	/* vt_detach's virtual terminal is kept, the game's own still: it
+	 * can't open another, and may show a screen again (an exit screen) */
+	if (con_old_vt > 0 && vt_num > 0)
+		vt_fd = con;
+	else
+		close(con);
 	con = -1;
+	con_old_vt = -1;
 	print_end_screen();
 }
 
@@ -197,7 +206,6 @@ static void fatal_signal(int sig)
  * A program that stays on the terminal it was started from, and is here
  * for something else of the library's, such as the timer, has
  * SM_KeepTerminal defined, by itself or by a library of its own */
-static int vt_fd = -1, vt_num = -1, vt_errno;
 static pid_t vt_child;
 
 static void vt_pass_signal(int sig)

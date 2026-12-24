@@ -193,6 +193,12 @@ jobs:
           echo "A package failed to build; what built is published" >&2
           exit 1
 
+      # the sources no template names any more (old versions, dropped
+      # packages), so the saved cache doesn't grow with every update
+      - name: Prune sources
+        if: ${{ !cancelled() }}
+        run: python3.12 cbuild prune-sources
+
       - name: Save cbuild cache
         uses: actions/cache/save@v5
         if: ${{ !cancelled() }}

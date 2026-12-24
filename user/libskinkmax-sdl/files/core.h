@@ -127,37 +127,8 @@ void smsdl_pad_update(void);
 
 /* ------------------------------------------------------------ controllers */
 
-/* SDL's controller buttons and axes, as SDL 2 and 3 number them */
-enum
-{
-	SMSDL_CONTROLLER_A,
-	SMSDL_CONTROLLER_B,
-	SMSDL_CONTROLLER_X,
-	SMSDL_CONTROLLER_Y,
-	SMSDL_CONTROLLER_BACK,
-	SMSDL_CONTROLLER_GUIDE,
-	SMSDL_CONTROLLER_START,
-	SMSDL_CONTROLLER_LEFTSTICK,
-	SMSDL_CONTROLLER_RIGHTSTICK,
-	SMSDL_CONTROLLER_LEFTSHOULDER,
-	SMSDL_CONTROLLER_RIGHTSHOULDER,
-	SMSDL_CONTROLLER_DPAD_UP,
-	SMSDL_CONTROLLER_DPAD_DOWN,
-	SMSDL_CONTROLLER_DPAD_LEFT,
-	SMSDL_CONTROLLER_DPAD_RIGHT,
-	SMSDL_CONTROLLER_BUTTONS
-};
-
-enum
-{
-	SMSDL_CONTROLLER_LEFTX,
-	SMSDL_CONTROLLER_LEFTY,
-	SMSDL_CONTROLLER_RIGHTX,
-	SMSDL_CONTROLLER_RIGHTY,
-	SMSDL_CONTROLLER_TRIGGERLEFT,
-	SMSDL_CONTROLLER_TRIGGERRIGHT,
-	SMSDL_CONTROLLER_AXES
-};
+/* Its buttons and axes are libskinkmax's SM_CONTROLLER_, numbered as SDL
+   2 and 3 number them */
 
 /* Whether pad index is a gamepad: one with Linux's gamepad buttons */
 int smsdl_controller_is(int index);

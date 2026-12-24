@@ -630,48 +630,8 @@ int smsdl_pad_events_on(void)
 
 /* ------------------------------------------------------------ controllers */
 
-/* SDL's controller buttons, by Linux's codes */
-static const uint16_t controller_buttons[SMSDL_CONTROLLER_BUTTONS] = {
-	[SMSDL_CONTROLLER_A] = BTN_SOUTH,
-	[SMSDL_CONTROLLER_B] = BTN_EAST,
-	[SMSDL_CONTROLLER_X] = BTN_WEST,
-	[SMSDL_CONTROLLER_Y] = BTN_NORTH,
-	[SMSDL_CONTROLLER_BACK] = BTN_SELECT,
-	[SMSDL_CONTROLLER_GUIDE] = BTN_MODE,
-	[SMSDL_CONTROLLER_START] = BTN_START,
-	[SMSDL_CONTROLLER_LEFTSTICK] = BTN_THUMBL,
-	[SMSDL_CONTROLLER_RIGHTSTICK] = BTN_THUMBR,
-	[SMSDL_CONTROLLER_LEFTSHOULDER] = BTN_TL,
-	[SMSDL_CONTROLLER_RIGHTSHOULDER] = BTN_TR,
-	[SMSDL_CONTROLLER_DPAD_UP] = BTN_DPAD_UP,
-	[SMSDL_CONTROLLER_DPAD_DOWN] = BTN_DPAD_DOWN,
-	[SMSDL_CONTROLLER_DPAD_LEFT] = BTN_DPAD_LEFT,
-	[SMSDL_CONTROLLER_DPAD_RIGHT] = BTN_DPAD_RIGHT,
-};
-
-/* SDL's controller axes, by Linux's codes; the triggers' digital buttons
- * too, for pads without analogue ones */
-static const uint16_t controller_axes[SMSDL_CONTROLLER_AXES] = {
-	[SMSDL_CONTROLLER_LEFTX] = ABS_X,
-	[SMSDL_CONTROLLER_LEFTY] = ABS_Y,
-	[SMSDL_CONTROLLER_RIGHTX] = ABS_RX,
-	[SMSDL_CONTROLLER_RIGHTY] = ABS_RY,
-	[SMSDL_CONTROLLER_TRIGGERLEFT] = ABS_Z,
-	[SMSDL_CONTROLLER_TRIGGERRIGHT] = ABS_RZ,
-};
-static const uint16_t trigger_buttons[2] = { BTN_TL2, BTN_TR2 };
-
-/* The d-pad's buttons from the hat's SM_HAT_ directions */
-static const struct
-{
-	int hat;
-	int button;
-} hat_dpad[4] = {
-	{ SM_HAT_UP, SMSDL_CONTROLLER_DPAD_UP },
-	{ SM_HAT_DOWN, SMSDL_CONTROLLER_DPAD_DOWN },
-	{ SM_HAT_LEFT, SMSDL_CONTROLLER_DPAD_LEFT },
-	{ SM_HAT_RIGHT, SMSDL_CONTROLLER_DPAD_RIGHT },
-};
+/* A pad as SDL's controller is libskinkmax's: its buttons, axes and
+ * their codes (SM_PadControllerAxis ...) */
 
 int smsdl_controller_is(int index)
 {
@@ -681,11 +641,11 @@ int smsdl_controller_is(int index)
 	if (index < 0 || index >= SMSDL_PADS)
 		return 0;
 	if (pad_open[index])
-		return SM_PadHasButton(pad_open[index], BTN_SOUTH);
+		return SM_PadIsController(pad_open[index]);
 	pad = SM_PadOpen(index);
 	if (!pad)
 		return 0;
-	is = SM_PadHasButton(pad, BTN_SOUTH);
+	is = SM_PadIsController(pad);
 	SM_PadClose(pad);
 	return is;
 }
@@ -720,38 +680,14 @@ static int axis_of(SM_Pad *pad, int code)
 
 int smsdl_controller_axis(SM_Pad *pad, int axis)
 {
-	int k, v;
-
-	if (!pad || axis < 0 || axis >= SMSDL_CONTROLLER_AXES)
-		return 0;
-	k = axis_of(pad, controller_axes[axis]);
-	v = k >= 0 ? SM_PadAxis(pad, k) : -32768;
-	if (axis < SMSDL_CONTROLLER_TRIGGERLEFT)
-		return k >= 0 ? v : 0;
-	/* A trigger: 0 released, 32767 pulled */
-	if (k < 0)
-		return SM_PadButtonHeld(pad,
-								trigger_buttons[axis -
-												SMSDL_CONTROLLER_TRIGGERLEFT])
-				   ? 32767
-				   : 0;
-	return (v + 32768) / 2 > 32767 ? 32767 : (v + 32768) / 2;
+	return SM_PadControllerAxis(pad, axis);
 }
 
 int smsdl_controller_button(SM_Pad *pad, int button)
 {
-	int i = smsdl_pad_index(pad), d;
-
-	if (i < 0 || button < 0 || button >= SMSDL_CONTROLLER_BUTTONS)
+	if (smsdl_pad_index(pad) < 0)
 		return 0;
-	if (SM_PadButtonHeld(pad, controller_buttons[button]))
-		return 1;
-	for (d = 0; d < 4; d++)
-	{
-		if (hat_dpad[d].button == button && SM_PadNumHats(pad) > 0)
-			return (SM_PadHat(pad, 0) & hat_dpad[d].hat) != 0;
-	}
-	return 0;
+	return SM_PadControllerButton(pad, button);
 }
 
 void smsdl_controller_events(int on)
@@ -792,45 +728,42 @@ static void controller_button_event(int which, int button, int down)
 static void controller_event(SM_Pad *pad, int which, int type, int code,
 							 int value)
 {
-	int b, a, d;
+	int b, a;
 
 	if (type == EV_ABS && (code == ABS_HAT0X || code == ABS_HAT0Y))
 	{
 		int now = SM_PadHat(pad, 0), was = pad_hat_dpad[which];
 
 		pad_hat_dpad[which] = now;
-		for (d = 0; d < 4; d++)
+		for (b = SM_CONTROLLER_DPAD_UP; b <= SM_CONTROLLER_DPAD_RIGHT; b++)
 		{
-			if ((now ^ was) & hat_dpad[d].hat)
-				controller_button_event(which, hat_dpad[d].button,
-										(now & hat_dpad[d].hat) != 0);
+			if ((now ^ was) & SM_ControllerHat(b))
+				controller_button_event(which, b,
+										(now & SM_ControllerHat(b)) != 0);
 		}
 		return;
 	}
 	if (type == EV_ABS)
 	{
-		for (a = 0; a < SMSDL_CONTROLLER_AXES; a++)
+		for (a = 0; a < SM_CONTROLLER_AXES; a++)
 		{
-			if (controller_axes[a] == code)
-				controller_axis_event(which, a,
-									  smsdl_controller_axis(pad, a));
+			if (SM_ControllerAxisCode(a) == code)
+				controller_axis_event(which, a, SM_PadControllerAxis(pad, a));
 		}
 		return;
 	}
 	if (type != EV_KEY)
 		return;
-	for (b = 0; b < SMSDL_CONTROLLER_BUTTONS; b++)
+	for (b = 0; b < SM_CONTROLLER_BUTTONS; b++)
 	{
-		if (controller_buttons[b] == code)
+		if (SM_ControllerButtonCode(b) == code)
 			controller_button_event(which, b, value != 0);
 	}
-	for (a = 0; a < 2; a++)
+	for (a = SM_CONTROLLER_TRIGGERLEFT; a <= SM_CONTROLLER_TRIGGERRIGHT; a++)
 	{
-		if (trigger_buttons[a] == code &&
-			axis_of(pad, controller_axes[SMSDL_CONTROLLER_TRIGGERLEFT + a]) <
-				0)
-			controller_axis_event(which, SMSDL_CONTROLLER_TRIGGERLEFT + a,
-								  value ? 32767 : 0);
+		if (SM_ControllerTriggerCode(a) == code &&
+			axis_of(pad, SM_ControllerAxisCode(a)) < 0)
+			controller_axis_event(which, a, value ? 32767 : 0);
 	}
 }
 

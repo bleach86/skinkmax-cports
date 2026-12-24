@@ -152,6 +152,62 @@ void SM_PadPoll(SM_Pad *pad,
 /* Every open pad's, without events */
 void SM_PollPads(void);
 
+/* ----------------------------------------------------------- controllers */
+
+/* A pad as a game controller, as SDL's has it: its buttons by their
+   places (A the bottom face button, X the left), and its axes, the
+   sticks -32768 to 32767 and the triggers 0 (released) to 32767, each
+   numbered as SDL numbers them */
+enum
+{
+	SM_CONTROLLER_A,
+	SM_CONTROLLER_B,
+	SM_CONTROLLER_X,
+	SM_CONTROLLER_Y,
+	SM_CONTROLLER_BACK,
+	SM_CONTROLLER_GUIDE,
+	SM_CONTROLLER_START,
+	SM_CONTROLLER_LEFTSTICK,
+	SM_CONTROLLER_RIGHTSTICK,
+	SM_CONTROLLER_LEFTSHOULDER,
+	SM_CONTROLLER_RIGHTSHOULDER,
+	SM_CONTROLLER_DPAD_UP,
+	SM_CONTROLLER_DPAD_DOWN,
+	SM_CONTROLLER_DPAD_LEFT,
+	SM_CONTROLLER_DPAD_RIGHT,
+	SM_CONTROLLER_BUTTONS
+};
+
+enum
+{
+	SM_CONTROLLER_LEFTX,
+	SM_CONTROLLER_LEFTY,
+	SM_CONTROLLER_RIGHTX,
+	SM_CONTROLLER_RIGHTY,
+	SM_CONTROLLER_TRIGGERLEFT,
+	SM_CONTROLLER_TRIGGERRIGHT,
+	SM_CONTROLLER_AXES
+};
+
+/* Whether it's a gamepad, with Linux's gamepad buttons, not a joystick */
+int SM_PadIsController(const SM_Pad *pad);
+/* A controller's button's code (BTN_SOUTH ...) and axis's (ABS_X ...);
+   a trigger's digital button's, for a pad without analogue ones, and the
+   hat's direction (SM_HAT_UP ...) a D-pad button is; each -1, or for the
+   hat 0, if there isn't one */
+int SM_ControllerButtonCode(int button);
+int SM_ControllerAxisCode(int axis);
+int SM_ControllerTriggerCode(int axis);
+int SM_ControllerHat(int button);
+/* SDL's names for them: "a", "dpup", "leftx", "lefttrigger" ...; NULL
+   past the last */
+const char *SM_ControllerButtonName(int button);
+const char *SM_ControllerAxisName(int axis);
+/* The pad's controller axis now, and its button, the D-pad's from its
+   first hat too */
+int SM_PadControllerAxis(const SM_Pad *pad, int axis);
+int SM_PadControllerButton(const SM_Pad *pad, int button);
+
 /* ---------------------------------------------------------------- screen */
 
 /* /dev/fb0 in a width x height mode of bpp bits (8, with the hardware's

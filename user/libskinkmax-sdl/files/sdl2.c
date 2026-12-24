@@ -608,27 +608,6 @@ int SDL_GameControllerAddMapping(const char *mappingString)
 	return 0;
 }
 
-/* SDL's names for the controller's buttons and axes, in SDL's order */
-static const char *const mapping_buttons[] = {
-	"a", "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick",
-	"leftshoulder", "rightshoulder", "dpup", "dpdown", "dpleft", "dpright"
-};
-static const char *const mapping_axes[] = { "leftx",  "lefty",
-											"rightx", "righty",
-											"lefttrigger", "righttrigger" };
-
-/* Linux's codes for them, as core.c maps them */
-static const int mapping_button_codes[] = {
-	BTN_SOUTH,	 BTN_EAST,	BTN_WEST,	BTN_NORTH,	   BTN_SELECT,
-	BTN_MODE,	 BTN_START, BTN_THUMBL, BTN_THUMBR,	   BTN_TL,
-	BTN_TR,		 BTN_DPAD_UP, BTN_DPAD_DOWN, BTN_DPAD_LEFT, BTN_DPAD_RIGHT
-};
-static const int mapping_axis_codes[] = { ABS_X, ABS_Y,	 ABS_RX,
-										  ABS_RY, ABS_Z, ABS_RZ };
-static const int mapping_trigger_codes[] = { BTN_TL2, BTN_TR2 };
-static const int mapping_hat_dirs[] = { SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT,
-										SDL_HAT_RIGHT };
-
 static int mapping_button(SM_Pad *pad, int code)
 {
 	int k;
@@ -652,34 +631,30 @@ char *SDL_GameControllerMapping(SDL_GameController *gamecontroller)
 		return NULL;
 	len = (size_t)snprintf(map, size, "00000000000000000000000000000000,%s,",
 						   SM_PadName(pad));
-	for (i = 0; i < (int)(sizeof(mapping_buttons) / sizeof(*mapping_buttons));
-		 i++)
+	/* libskinkmax's buttons and axes, as SDL names them */
+	for (i = 0; i < SM_CONTROLLER_BUTTONS; i++)
 	{
-		if ((k = mapping_button(pad, mapping_button_codes[i])) >= 0)
+		if ((k = mapping_button(pad, SM_ControllerButtonCode(i))) >= 0)
 			len += (size_t)snprintf(map + len, len < size ? size - len : 0,
-									"%s:b%d,", mapping_buttons[i], k);
-		else if (i >= SDL_CONTROLLER_BUTTON_DPAD_UP && SM_PadNumHats(pad) > 0)
-			len += (size_t)snprintf(
-				map + len, len < size ? size - len : 0, "%s:h0.%d,",
-				mapping_buttons[i],
-				mapping_hat_dirs[i - SDL_CONTROLLER_BUTTON_DPAD_UP]);
+									"%s:b%d,", SM_ControllerButtonName(i), k);
+		else if (SM_ControllerHat(i) && SM_PadNumHats(pad) > 0)
+			len += (size_t)snprintf(map + len, len < size ? size - len : 0,
+									"%s:h0.%d,", SM_ControllerButtonName(i),
+									SM_ControllerHat(i));
 	}
-	for (i = 0; i < (int)(sizeof(mapping_axes) / sizeof(*mapping_axes)); i++)
+	for (i = 0; i < SM_CONTROLLER_AXES; i++)
 	{
 		for (k = 0; k < SM_PadNumAxes(pad); k++)
 		{
-			if (SM_PadAxisCode(pad, k) == mapping_axis_codes[i])
+			if (SM_PadAxisCode(pad, k) == SM_ControllerAxisCode(i))
 				break;
 		}
 		if (k < SM_PadNumAxes(pad))
 			len += (size_t)snprintf(map + len, len < size ? size - len : 0,
-									"%s:a%d,", mapping_axes[i], k);
-		else if (i >= SDL_CONTROLLER_AXIS_TRIGGERLEFT &&
-				 (k = mapping_button(
-					  pad, mapping_trigger_codes
-							   [i - SDL_CONTROLLER_AXIS_TRIGGERLEFT])) >= 0)
+									"%s:a%d,", SM_ControllerAxisName(i), k);
+		else if ((k = mapping_button(pad, SM_ControllerTriggerCode(i))) >= 0)
 			len += (size_t)snprintf(map + len, len < size ? size - len : 0,
-									"%s:b%d,", mapping_axes[i], k);
+									"%s:b%d,", SM_ControllerAxisName(i), k);
 	}
 	if (len >= size)
 		map[size - 1] = '\0';

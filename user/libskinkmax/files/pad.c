@@ -346,3 +346,149 @@ void SM_PollPads(void)
 			SM_PadPoll(pad_open[i], NULL, NULL);
 	}
 }
+
+/* ------------------------------------------------------------ controllers */
+
+/* The controller's buttons, by Linux's codes, its gamepad documentation's
+ * places: BTN_WEST the left face button, BTN_NORTH the top */
+static const unsigned short controller_buttons[SM_CONTROLLER_BUTTONS] = {
+	[SM_CONTROLLER_A] = BTN_SOUTH,
+	[SM_CONTROLLER_B] = BTN_EAST,
+	[SM_CONTROLLER_X] = BTN_WEST,
+	[SM_CONTROLLER_Y] = BTN_NORTH,
+	[SM_CONTROLLER_BACK] = BTN_SELECT,
+	[SM_CONTROLLER_GUIDE] = BTN_MODE,
+	[SM_CONTROLLER_START] = BTN_START,
+	[SM_CONTROLLER_LEFTSTICK] = BTN_THUMBL,
+	[SM_CONTROLLER_RIGHTSTICK] = BTN_THUMBR,
+	[SM_CONTROLLER_LEFTSHOULDER] = BTN_TL,
+	[SM_CONTROLLER_RIGHTSHOULDER] = BTN_TR,
+	[SM_CONTROLLER_DPAD_UP] = BTN_DPAD_UP,
+	[SM_CONTROLLER_DPAD_DOWN] = BTN_DPAD_DOWN,
+	[SM_CONTROLLER_DPAD_LEFT] = BTN_DPAD_LEFT,
+	[SM_CONTROLLER_DPAD_RIGHT] = BTN_DPAD_RIGHT,
+};
+
+/* Its axes; the triggers' digital buttons, for pads without analogue
+ * ones; and the D-pad's buttons as the first hat's directions */
+static const unsigned short controller_axes[SM_CONTROLLER_AXES] = {
+	[SM_CONTROLLER_LEFTX] = ABS_X,
+	[SM_CONTROLLER_LEFTY] = ABS_Y,
+	[SM_CONTROLLER_RIGHTX] = ABS_RX,
+	[SM_CONTROLLER_RIGHTY] = ABS_RY,
+	[SM_CONTROLLER_TRIGGERLEFT] = ABS_Z,
+	[SM_CONTROLLER_TRIGGERRIGHT] = ABS_RZ,
+};
+static const unsigned short trigger_buttons[2] = { BTN_TL2, BTN_TR2 };
+static const int dpad_hat[4] = { SM_HAT_UP, SM_HAT_DOWN, SM_HAT_LEFT,
+								 SM_HAT_RIGHT };
+
+/* SDL's names for them */
+static const char *const button_names[SM_CONTROLLER_BUTTONS] = {
+	"a",
+	"b",
+	"x",
+	"y",
+	"back",
+	"guide",
+	"start",
+	"leftstick",
+	"rightstick",
+	"leftshoulder",
+	"rightshoulder",
+	"dpup",
+	"dpdown",
+	"dpleft",
+	"dpright",
+};
+static const char *const axis_names[SM_CONTROLLER_AXES] = {
+	"leftx", "lefty", "rightx", "righty", "lefttrigger", "righttrigger"
+};
+
+int SM_PadIsController(const SM_Pad *pad)
+{
+	return SM_PadHasButton(pad, BTN_SOUTH);
+}
+
+int SM_ControllerButtonCode(int button)
+{
+	if (button < 0 || button >= SM_CONTROLLER_BUTTONS)
+		return -1;
+	return controller_buttons[button];
+}
+
+int SM_ControllerAxisCode(int axis)
+{
+	if (axis < 0 || axis >= SM_CONTROLLER_AXES)
+		return -1;
+	return controller_axes[axis];
+}
+
+int SM_ControllerTriggerCode(int axis)
+{
+	if (axis != SM_CONTROLLER_TRIGGERLEFT && axis != SM_CONTROLLER_TRIGGERRIGHT)
+		return -1;
+	return trigger_buttons[axis - SM_CONTROLLER_TRIGGERLEFT];
+}
+
+int SM_ControllerHat(int button)
+{
+	if (button < SM_CONTROLLER_DPAD_UP || button > SM_CONTROLLER_DPAD_RIGHT)
+		return 0;
+	return dpad_hat[button - SM_CONTROLLER_DPAD_UP];
+}
+
+const char *SM_ControllerButtonName(int button)
+{
+	if (button < 0 || button >= SM_CONTROLLER_BUTTONS)
+		return NULL;
+	return button_names[button];
+}
+
+const char *SM_ControllerAxisName(int axis)
+{
+	if (axis < 0 || axis >= SM_CONTROLLER_AXES)
+		return NULL;
+	return axis_names[axis];
+}
+
+/* The pad's axis whose code that is, or -1 */
+static int axis_of(const SM_Pad *pad, int code)
+{
+	int k;
+
+	for (k = 0; k < pad->naxes; k++)
+	{
+		if (pad->axis_code[k] == code)
+			return k;
+	}
+	return -1;
+}
+
+int SM_PadControllerAxis(const SM_Pad *pad, int axis)
+{
+	int k, v;
+
+	if (!pad || axis < 0 || axis >= SM_CONTROLLER_AXES)
+		return 0;
+	k = axis_of(pad, controller_axes[axis]);
+	if (axis < SM_CONTROLLER_TRIGGERLEFT)
+		return k >= 0 ? pad->axis[k] : 0;
+	/* A trigger: 0 released, 32767 pulled */
+	if (k < 0)
+		return SM_PadButtonHeld(pad, SM_ControllerTriggerCode(axis)) ? 32767
+																	 : 0;
+	v = (pad->axis[k] + 32768) / 2;
+	return v > 32767 ? 32767 : v;
+}
+
+int SM_PadControllerButton(const SM_Pad *pad, int button)
+{
+	if (!pad || button < 0 || button >= SM_CONTROLLER_BUTTONS)
+		return 0;
+	if (SM_PadButtonHeld(pad, controller_buttons[button]))
+		return 1;
+	if (SM_ControllerHat(button) && pad->nhats > 0)
+		return (SM_PadHat(pad, 0) & SM_ControllerHat(button)) != 0;
+	return 0;
+}

@@ -38,6 +38,7 @@
 #include "doomtype.h"
 #include "i_input.h"
 #include "i_input_tty.h"
+#include "i_joystick.h"
 #include "i_system.h"
 #include "i_timer.h"
 #include "i_video.h"
@@ -131,7 +132,8 @@ void I_StartFrame(void)
 {
 }
 
-// The keyboard and mouse, read each tic (i_input_tty.c)
+// The keyboard and mouse, read each tic (i_input_tty.c), and the gamepad
+// (i_joystick_skinkmax.c)
 
 void I_StartTic(void)
 {
@@ -141,6 +143,11 @@ void I_StartTic(void)
     }
 
     I_GetEvent();
+
+    if (joywait < I_GetTime())
+    {
+        I_UpdateJoystick();
+    }
 }
 
 void I_UpdateNoBlit(void)

@@ -28,9 +28,9 @@ index 15c8daa..19d082a 100644
  #define __I_JOYSTICK__
  
 -#include "SDL_gamecontroller.h"
-+// Skink Max: no SDL, and no joystick yet (i_stubs_skinkmax.c); SDL 2's
-+// SDL_CONTROLLER_BUTTON_MAX, so the triggers keep their numbers in the
-+// configuration file
++// Skink Max: no SDL; the gamepad is libskinkmax's
++// (i_joystick_skinkmax.c), and SDL 2's SDL_CONTROLLER_BUTTON_MAX keeps
++// the triggers' numbers in the configuration file
 +#define SDL_CONTROLLER_BUTTON_MAX 21
  
  // Number of "virtual" joystick buttons defined in configuration files.

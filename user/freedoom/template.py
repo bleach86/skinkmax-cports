@@ -1,10 +1,10 @@
 pkgname = "freedoom"
 pkgver = "0.13.0"
-pkgrel = 0
+pkgrel = 1
 hostmakedepends = ["asciidoc", "python-pillow"]
-# upstream's launchers (freedoom1, freedoom2) are bash scripts; fbdoom
-# plays the game
-depends = ["bash", "fbdoom"]
+# upstream's launchers (freedoom1, freedoom2) are bash scripts; doom
+# plays the game, the first port they try
+depends = ["bash", "doom"]
 pkgdesc = "Freedoom: Phase 1 and Phase 2, free games for Doom's engine"
 license = "BSD-3-Clause"
 url = "https://freedoom.github.io"

@@ -1,11 +1,10 @@
-# Chocolate Heretic, Hexen or Strife for Skink Max (GAME=heretic, the
-# default, GAME=hexen or GAME=strife): the game with skinkmax/'s config.h,
-# and src/'s Skink Max files (i_video_fbdev.c, i_input_tty.c,
-# i_mouse_evdev.c, i_joystick_skinkmax.c and i_alsasound.c on
-# libskinkmax, i_gussound.c on libgus, i_gusmusic.c on libgusmidi,
+# Chocolate Doom, Heretic, Hexen or Strife for Skink Max (GAME=heretic,
+# the default, GAME=doom, GAME=hexen or GAME=strife): the game with
+# skinkmax/'s config.h, and src/'s Skink Max files (i_video_fbdev.c,
+# i_input_tty.c, i_mouse_evdev.c, i_joystick_skinkmax.c and i_alsasound.c
+# on libskinkmax, i_gussound.c on libgus, i_gusmusic.c on libgusmidi,
 # i_stubs_skinkmax.c, opl/opl_skinkmax.c on libopl3) in place of its SDL
-# ones. Run from the
-# tree's top:
+# ones. Run from the tree's top:
 #   make -f skinkmax/Makefile GAME=... CC="..." CFLAGS="..." LDFLAGS="..."
 
 CC      ?= cc
@@ -31,8 +30,8 @@ BASE := aes_prng d_event d_iwad d_loop d_mode deh_str gusconf i_cdmus \
 	net_io net_loop net_packet net_petname net_query net_sdl net_server \
 	net_structrw sha1 memio tables v_diskicon v_video w_checksum w_main \
 	w_wad w_file w_file_stdc w_file_posix w_merge z_zone
-# Dehacked patches: Heretic's and Strife's, not Hexen's
-DEH := $(if $(filter heretic strife,$(GAME)),deh_io deh_main deh_mapping deh_text)
+# Dehacked patches: Doom's, Heretic's and Strife's, not Hexen's
+DEH := $(if $(filter doom heretic strife,$(GAME)),deh_io deh_main deh_mapping deh_text)
 PORT := i_video_fbdev i_videohr_fbdev i_input_tty i_mouse_evdev i_gussound i_gusmusic \
 	i_joystick_skinkmax i_alsasound i_stubs_skinkmax
 OPL := opl opl_queue opl_timer opl_skinkmax

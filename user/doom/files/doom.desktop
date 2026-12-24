@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Doom (Chocolate Doom)
+GenericName=First-Person Shooter
+Comment=id Software's Doom
+Icon=doom
+TryExec=doom
+Exec=doom
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=first-person shooter;fps;doom;id;

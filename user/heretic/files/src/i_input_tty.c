@@ -15,7 +15,7 @@
 // DESCRIPTION:
 //	DOOM keyboard input via linux tty
 //
-//      Skink Max: fbdoom's (skinkmax-cports user/fbdoom), on Chocolate Doom
+//      Skink Max: fbDOOM's (github.com/maximevince/fbDOOM), on Chocolate Doom
 //      3.1.1's interface, in place of i_input.c's SDL keyboard: its
 //      events as i_input.c posts them (data2 the key as a US keyboard has
 //      it, data3 the character typed, while text input is on), its

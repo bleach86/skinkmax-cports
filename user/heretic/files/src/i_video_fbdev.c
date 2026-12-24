@@ -14,7 +14,7 @@
 //
 // DESCRIPTION:
 //      Skink Max: the picture on its framebuffer, in place of i_video.c's
-//      SDL window. fbdoom's (skinkmax-cports user/fbdoom), on Chocolate
+//      SDL window. fbDOOM's (github.com/maximevince/fbDOOM), on Chocolate
 //      Doom 3.1.1's interface.
 //
 //      The screen is the framebuffer's 8-bit mode at the games' own

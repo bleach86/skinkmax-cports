@@ -1,0 +1,40 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -331,6 +331,7 @@
+     loaders/load_mod.c
+     loaders/load_mtm.c
+     loaders/load_okt.c
++    loaders/load_psm.c
+     loaders/load_s3m.c
+     loaders/load_stm.c
+     loaders/load_stx.c
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -84,6 +84,7 @@
+ 		loaders/load_mod.c \
+ 		loaders/load_mtm.c \
+ 		loaders/load_okt.c \
++		loaders/load_psm.c \
+ 		loaders/load_s3m.c \
+ 		loaders/load_stm.c \
+ 		loaders/load_stx.c \
+--- a/include/mikmod.h
++++ b/include/mikmod.h
+@@ -655,6 +655,7 @@
+ MIKMODAPI extern struct MLOADER load_okt; /* Amiga Oktalyzer */
+ MIKMODAPI extern struct MLOADER load_stm; /* ScreamTracker 2 (by Future Crew) */
+ MIKMODAPI extern struct MLOADER load_stx; /* STMIK 0.2 (by Future Crew) */
++MIKMODAPI extern struct MLOADER load_psm; /* Epic MegaGames MASI (Skink Max's) */
+ MIKMODAPI extern struct MLOADER load_s3m; /* ScreamTracker 3 (by Future Crew) */
+ MIKMODAPI extern struct MLOADER load_ult; /* UltraTracker (by MAS) */
+ MIKMODAPI extern struct MLOADER load_umx; /* Unreal UMX container of Epic Games */
+--- a/playercode/mlreg.c
++++ b/playercode/mlreg.c
+@@ -47,6 +47,7 @@
+ 	_mm_registerloader(&load_med);
+ 	_mm_registerloader(&load_mtm);
+ 	_mm_registerloader(&load_okt);
++	_mm_registerloader(&load_psm);
+ 	_mm_registerloader(&load_s3m);
+ 	_mm_registerloader(&load_stm);
+ 	_mm_registerloader(&load_stx);

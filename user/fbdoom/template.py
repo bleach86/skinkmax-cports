@@ -1,6 +1,6 @@
 pkgname = "fbdoom"
 pkgver = "0_git20261021"
-pkgrel = 10
+pkgrel = 11
 _commit = "e52885ff8a4cba99586c33b09339a9a56a69c041"
 # Chocolate Doom's release, for the files fbDOOM lacks
 _choco = "3.1.1"
@@ -23,7 +23,7 @@ depends = [
     "doom-wad-shareware",
     "jfaudiolib>=0_git20261207-r7",
     "libgusmidi>=1.0-r2",
-    "libskinkmax>=1.1",
+    "libskinkmax>=1.2",
 ]
 pkgdesc = "Doom on Skink Max's framebuffer, its music on the OPL3 or the GUS"
 license = "GPL-2.0-or-later"
@@ -49,7 +49,8 @@ def post_extract(self):
     # on the OPL3, or with -gus or snd_musicdevice 5 on the GUS with the
     # IWAD's DMXGUS or DMXGUSC map (i_gusmusic.c, by jfaudiolib and
     # libgusmidi), the sound effects through ALSA, the picture and
-    # keyboard on the framebuffer and a virtual terminal, no SDL; the IWAD
+    # keyboard on the framebuffer and a virtual terminal, the first gamepad
+    # (libskinkmax), no SDL; the IWAD
     # looked for in ., DOOMWADDIR, DOOMWADPATH, ~/.local/share/games/doom,
     # then /usr/share/games/doom (doom-wad-shareware's)
     for f in [

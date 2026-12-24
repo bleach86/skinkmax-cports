@@ -58,8 +58,6 @@ static void *event_callback_data;
 // The first four game controllers; the core's pads stay as long as it
 // runs, so they are opened once, as TXT_Init opens SDL's
 static SM_Pad *TXT_ControllerHandles[MAX_CONTROLLERS];
-// Their buttons held at the last look, for the presses
-static int held[MAX_CONTROLLERS][SM_CONTROLLER_BUTTONS];
 static int ControllerIndex;
 static int joy[MAX_CONTROLLERS][11];
 static int joyinputlock[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -110,10 +108,11 @@ static void CalJoy(void)
         }
 
         TXT_ControllerHandles[ControllerIndex] = pad;
-        for (int b = 0; b < SM_CONTROLLER_BUTTONS; b++)
-            held[ControllerIndex][b] = SM_PadControllerButton(pad, b);
         ControllerIndex++;
     }
+
+    // The buttons held now aren't presses
+    SMT_PollPads(NULL, NULL);
 }
 
 static void CloJoy(void)
@@ -233,33 +232,25 @@ static void EvJoyAxis(void)
     }
 }
 
+// A button pressed, to the event callback, which may eat it
+static void PadEvent(int pad, int type, int which, int value, void *eaten)
+{
+    (void)pad;
+
+    if (type == SMT_PAD_BUTTON && value && event_callback != NULL &&
+        event_callback(which, event_callback_data))
+    {
+        *(int *)eaten = 1;
+    }
+}
+
 // The pads' events, as TXT_GetChar takes SDL's: each button pressed to
-// the event callback, which may eat it, then the buttons and stick held
+// the event callback, then, if it ate none, the buttons and stick held
 static void PollPads(void)
 {
     int eaten = 0;
 
-    for (int i = 0; i < MAX_CONTROLLERS; i++)
-    {
-        SM_Pad *pad = TXT_ControllerHandles[i];
-
-        if (pad == NULL)
-            continue;
-
-        SM_PadPoll(pad, NULL, NULL);
-
-        for (int b = 0; b < SM_CONTROLLER_BUTTONS; b++)
-        {
-            int now = SM_PadControllerButton(pad, b);
-
-            if (now && !held[i][b] && event_callback != NULL &&
-                event_callback(b, event_callback_data))
-            {
-                eaten = 1;
-            }
-            held[i][b] = now;
-        }
-    }
+    SMT_PollPads(PadEvent, &eaten);
 
     if (!eaten)
     {
@@ -416,14 +407,8 @@ signed int TXT_GetChar(void)
 
 void TXT_Sleep(int timeout)
 {
-    int fds[MAX_CONTROLLERS];
-    int n = 0;
-
-    for (int i = 0; i < MAX_CONTROLLERS; i++)
-    {
-        if (TXT_ControllerHandles[i] != NULL)
-            fds[n++] = SM_PadFd(TXT_ControllerHandles[i]);
-    }
+    int fds[8];
+    int n = SMT_PadFds(fds, 8);
 
     // A pad held: Raptor's txt_sdl.c doesn't wait, so that it repeats;
     // here, until the repeat is due

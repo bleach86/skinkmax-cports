@@ -1,6 +1,6 @@
 pkgname = "raptor"
 pkgver = "0.8.2"
-pkgrel = 9
+pkgrel = 10
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -13,7 +13,12 @@ makedepends = [
     "linux-headers",
 ]
 # the shareware episode, so it plays as installed
-depends = ["libgusmidi>=1.0-r2", "libskinkmax>=1.2", "raptor-shareware"]
+depends = [
+    "libgusmidi>=1.0-r2",
+    "libskinkmax-txt>=1.1",
+    "libskinkmax>=1.2",
+    "raptor-shareware",
+]
 pkgdesc = "Raptor: Call of the Shadows, on Skink Max's framebuffer"
 license = "GPL-2.0-only"
 url = "https://github.com/skynettx/raptor"

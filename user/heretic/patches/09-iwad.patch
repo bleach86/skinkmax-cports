@@ -1,0 +1,84 @@
+diff --git a/src/d_iwad.c b/src/d_iwad.c
+index 5b6db20..dfba878 100644
+--- a/src/d_iwad.c
++++ b/src/d_iwad.c
+@@ -867,9 +867,14 @@ char *D_TryFindWADByName(const char *filename)
+ // should be executed (notably loading PWADs).
+ //
+ 
++// Skink Max: the IWAD to play without -iwad, the config file's (iwad,
++// as the setup picks it); empty, the first one found
++
++char *iwad_file = "";
++
+ char *D_FindIWAD(int mask, GameMission_t *mission)
+ {
+-    char *result;
++    char *result = NULL;
+     const char *iwadfile;
+     int iwadparm;
+     int i;
+@@ -899,10 +904,17 @@ char *D_FindIWAD(int mask, GameMission_t *mission)
+         
+         *mission = IdentifyIWADByName(result, mask);
+     }
++    else if (iwad_file[0] != '\0'
++          && (result = D_FindWADByName(iwad_file)) != NULL
++          && (*mission = IdentifyIWADByName(result, mask)) != none)
++    {
++        // Skink Max: the config file's, there and this game's
++    }
+     else
+     {
+         // Search through the list and look for an IWAD
+ 
++        free(result);
+         result = NULL;
+ 
+         BuildIWADDirList();
+diff --git a/src/d_iwad.h b/src/d_iwad.h
+index 7a49e98..cd2efb4 100644
+--- a/src/d_iwad.h
++++ b/src/d_iwad.h
+@@ -39,6 +39,8 @@ typedef struct
+     const char *description;
+ } iwad_t;
+ 
++extern char *iwad_file;
++
+ boolean D_IsIWADName(const char *name);
+ char *D_FindWADByName(const char *filename);
+ char *D_TryFindWADByName(const char *filename);
+diff --git a/src/doom/d_main.c b/src/doom/d_main.c
+index fff3a97..734fded 100644
+--- a/src/doom/d_main.c
++++ b/src/doom/d_main.c
+@@ -365,6 +365,9 @@ void D_BindVariables(void)
+     M_BindIntVariable("show_endoom",            &show_endoom);
+     M_BindIntVariable("show_diskicon",          &show_diskicon);
+ 
++    // Skink Max: the IWAD doom-setup picked (d_iwad.c)
++    M_BindStringVariable("iwad",                &iwad_file);
++
+     // Multiplayer chat macros
+ 
+     for (i=0; i<10; ++i)
+diff --git a/src/m_config.c b/src/m_config.c
+index b3c7a92..bec2507 100644
+--- a/src/m_config.c
++++ b/src/m_config.c
+@@ -701,6 +701,14 @@ static default_collection_t doom_defaults =
+ 
+ static default_t extra_defaults_list[] =
+ {
++    //!
++    // Skink Max: the IWAD to play when -iwad doesn't give one, as the
++    // setup picks it. If this is an empty string, the first IWAD found is
++    // played.
++    //
++
++    CONFIG_VARIABLE_STRING(iwad),
++
+     //!
+     // Name of the SDL video driver to use.  If this is an empty string,
+     // the default video driver is used.

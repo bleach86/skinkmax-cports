@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Doom Setup (Chocolate Doom)
+Comment=Setup tool for Doom
+Icon=doom-setup
+TryExec=doom-setup
+Exec=doom-setup
+Terminal=false
+Categories=Settings;
+Keywords=first;person;shooter;doom;vanilla;

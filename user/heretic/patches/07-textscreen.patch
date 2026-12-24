@@ -1,0 +1,59 @@
+diff --git a/textscreen/txt_sdl.h b/textscreen/txt_sdl.h
+index 5799055..f4e6889 100644
+--- a/textscreen/txt_sdl.h
++++ b/textscreen/txt_sdl.h
+@@ -18,17 +18,41 @@
+ #ifndef TXT_SDL_H
+ #define TXT_SDL_H
+ 
+-// The textscreen API itself doesn't need SDL; however, SDL needs its
+-// headers included where main() is defined.
++// Skink Max: no SDL, textscreen on libskinkmax-txt (txt_skinkmax.c), so
++// no SDL window, and for events the gamepads' (libskinkmax-txt's
++// SMT_PollPads), as SDL's game controller events; what SDL.h brought in
++// that textscreen's headers use (txt_main.h's size_t and va_list)
+ 
+-#include "SDL.h"
++#include <stdarg.h>
++#include <stddef.h>
++
++// A gamepad's button pressed or released, or its axis moved: SDL's
++// SDL_CONTROLLERBUTTONDOWN and _BUTTONUP (type TXT_PAD_BUTTON, value 1
++// or 0) and SDL_CONTROLLERAXISMOTION (TXT_PAD_AXIS, value -32768 to
++// 32767); which is the button or axis, numbered as SDL numbers them, and
++// pad the gamepad's index
++
++typedef enum
++{
++    TXT_PAD_BUTTON,
++    TXT_PAD_AXIS,
++} txt_pad_event_type_t;
++
++typedef struct
++{
++    txt_pad_event_type_t type;
++    int pad;
++    int which;
++    int value;
++} txt_pad_event_t;
+ 
+ // Event callback function type: a function of this type can be used
+ // to intercept events in the textscreen event processing loop.  
+ // Returning 1 will cause the event to be eaten; the textscreen code
+ // will not see it.
+ 
+-typedef int (*TxtSDLEventCallbackFunc)(SDL_Event *event, void *user_data);
++typedef int (*TxtSDLEventCallbackFunc)(txt_pad_event_t *event,
++                                       void *user_data);
+ 
+ // Set a callback function to call in the SDL event loop.  Useful for
+ // intercepting events.  Pass callback=NULL to clear an existing
+@@ -38,8 +62,5 @@ typedef int (*TxtSDLEventCallbackFunc)(SDL_Event *event, void *user_data);
+ void TXT_SDL_SetEventCallback(TxtSDLEventCallbackFunc callback, void *user_data);
+ 
+ 
+-extern SDL_Window *TXT_SDLWindow;
+-
+-
+ #endif /* #ifndef TXT_SDL_H */
+ 

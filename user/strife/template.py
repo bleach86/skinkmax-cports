@@ -1,6 +1,6 @@
 pkgname = "strife"
 pkgver = "3.1.1"
-pkgrel = 9
+pkgrel = 10
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Strife alone, as heretic
@@ -12,8 +12,13 @@ makedepends = [
     "libgusmidi-devel",
     "libopl3-devel",
     "libskinkmax-devel",
+    "libskinkmax-txt-devel",
 ]
-depends = ["libgusmidi>=1.0-r2", "libskinkmax>=1.2"]
+depends = [
+    "libgusmidi>=1.0-r2",
+    "libskinkmax-txt>=1.1",
+    "libskinkmax>=1.2-r1",
+]
 pkgdesc = "Strife on Skink Max's framebuffer, its sound on the GUS and OPL3"
 license = "GPL-2.0-or-later"
 url = "https://www.chocolate-doom.org"

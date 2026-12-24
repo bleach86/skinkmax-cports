@@ -1,0 +1,2873 @@
+diff --git a/src/setup/display.c b/src/setup/display.c
+index 0f89a09..8441e4f 100644
+--- a/src/setup/display.c
++++ b/src/setup/display.c
+@@ -31,37 +31,6 @@
+ #define WINDOW_HELP_URL "https://www.chocolate-doom.org/setup-display"
+ 
+ 
+-typedef struct
+-{
+-    int w, h;
+-} window_size_t;
+-
+-// List of aspect ratio-uncorrected window sizes:
+-static window_size_t window_sizes_unscaled[] =
+-{
+-    { 320,  200 },
+-    { 640,  400 },
+-    { 960,  600 },
+-    { 1280, 800 },
+-    { 1600, 1000 },
+-    { 0, 0},
+-};
+-
+-// List of aspect ratio-corrected window sizes:
+-static window_size_t window_sizes_scaled[] =
+-{
+-    { 320,  240 },
+-    { 512,  400 },
+-    { 640,  480 },
+-    { 800,  600 },
+-    { 960,  720 },
+-    { 1024, 800 },
+-    { 1280, 960 },
+-    { 1600, 1200 },
+-    { 1920, 1440 },
+-    { 0, 0},
+-};
+-
+ static char *video_driver = "";
+ static char *window_position = "";
+ static int video_display = 0;
+@@ -116,87 +85,21 @@ void SetDisplayDriver(void)
+     }
+ }
+ 
+-static void WindowSizeSelected(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(size))
+-{
+-    TXT_CAST_ARG(window_size_t, size);
+-
+-    window_width = size->w;
+-    window_height = size->h;
+-}
+-
+-static txt_radiobutton_t *SizeSelectButton(window_size_t *size)
+-{
+-    char buf[15];
+-    txt_radiobutton_t *result;
+-
+-    M_snprintf(buf, sizeof(buf), "%ix%i", size->w, size->h);
+-    result = TXT_NewRadioButton(buf, &window_width, size->w);
+-    TXT_SignalConnect(result, "selected", WindowSizeSelected, size);
+-
+-    return result;
+-}
+-
+-static void GenerateSizesTable(TXT_UNCAST_ARG(widget),
+-                               TXT_UNCAST_ARG(sizes_table))
+-{
+-    TXT_CAST_ARG(txt_table_t, sizes_table);
+-    window_size_t *sizes;
+-    boolean have_size;
+-    int i;
+-
+-    // Pick which window sizes list to use
+-    if (aspect_ratio_correct == 1)
+-    {
+-        sizes = window_sizes_scaled;
+-    }
+-    else
+-    {
+-        sizes = window_sizes_unscaled;
+-    }
+-
+-    // Build the table
+-    TXT_ClearTable(sizes_table);
+-    TXT_SetColumnWidths(sizes_table, 14, 14, 14);
+-
+-    TXT_AddWidget(sizes_table, TXT_NewSeparator("Window size"));
+-
+-    have_size = false;
+-
+-    for (i = 0; sizes[i].w != 0; ++i)
+-    {
+-        TXT_AddWidget(sizes_table, SizeSelectButton(&sizes[i]));
+-        have_size = have_size || window_width == sizes[i].w;
+-    }
++// Skink Max: the game's screen is the framebuffer's, its mode fixed and
++// the core showing it at its aspect ratio (i_video_fbdev.c), so no
++// window, full screen or scaling; the startup and exit screens remain
+ 
+-    // Windows can be any arbitrary size. We key off the width of the
+-    // window in pixels. If the current size is not in the list of
+-    // standard (integer multiply) sizes, create a special button to
+-    // mean "the current window size".
+-    if (!have_size)
+-    {
+-        static window_size_t current_size;
+-        current_size.w = window_width;
+-        current_size.h = window_height;
+-        TXT_AddWidget(sizes_table, SizeSelectButton(&current_size));
+-    }
+-}
+-
+-static void AdvancedDisplayConfig(TXT_UNCAST_ARG(widget),
+-                                  TXT_UNCAST_ARG(sizes_table))
++void ConfigDisplay(TXT_UNCAST_ARG(widget), void *user_data)
+ {
+-    TXT_CAST_ARG(txt_table_t, sizes_table);
+     txt_window_t *window;
+-    txt_checkbox_t *ar_checkbox;
+-
+-    window = TXT_NewWindow("Advanced display options");
+ 
++    // Open the window
++    window = TXT_NewWindow("Display Configuration");
+     TXT_SetWindowHelpURL(window, WINDOW_HELP_URL);
+ 
+     TXT_SetColumnWidths(window, 40);
+ 
+     TXT_AddWidgets(window,
+-        ar_checkbox = TXT_NewCheckBox("Force correct aspect ratio",
+-                                      &aspect_ratio_correct),
+         TXT_If(gamemission == heretic || gamemission == hexen
+             || gamemission == strife,
+             TXT_NewCheckBox("Graphical startup", &graphical_startup)),
+@@ -204,51 +107,7 @@ static void AdvancedDisplayConfig(TXT_UNCAST_ARG(widget),
+             || gamemission == strife,
+             TXT_NewCheckBox("Show ENDOOM screen on exit",
+                             &show_endoom)),
+-#ifdef HAVE_LIBPNG
+-        TXT_NewCheckBox("Save screenshots in PNG format",
+-                        &png_screenshots),
+-#endif
+-        TXT_NewCheckBox("Smooth pixel scaling", &smooth_pixel_scaling),
+-        NULL);
+-
+-    TXT_SignalConnect(ar_checkbox, "changed", GenerateSizesTable, sizes_table);
+-}
+-
+-void ConfigDisplay(TXT_UNCAST_ARG(widget), void *user_data)
+-{
+-    txt_window_t *window;
+-    txt_table_t *sizes_table;
+-    txt_window_action_t *advanced_button;
+-
+-    // Open the window
+-    window = TXT_NewWindow("Display Configuration");
+-    TXT_SetWindowHelpURL(window, WINDOW_HELP_URL);
+-
+-    // Build window:
+-    TXT_AddWidgets(window,
+-        TXT_NewCheckBox("Full screen", &fullscreen),
+-        TXT_NewConditional(&fullscreen, 0,
+-            sizes_table = TXT_NewTable(3)),
+         NULL);
+-
+-    TXT_SetColumnWidths(window, 42);
+-
+-    // The window is set at a fixed vertical position.  This keeps
+-    // the top of the window stationary when switching between
+-    // fullscreen and windowed mode (which causes the window's
+-    // height to change).
+-    TXT_SetWindowPosition(window, TXT_HORIZ_CENTER, TXT_VERT_TOP,
+-                                  TXT_SCREEN_W / 2, 6);
+-
+-    GenerateSizesTable(NULL, sizes_table);
+-
+-    // Button to open "advanced" window.
+-    // Need to pass a pointer to the window sizes table, as some of the options
+-    // in there trigger a rebuild of it.
+-    advanced_button = TXT_NewWindowAction('a', "Advanced");
+-    TXT_SetWindowAction(window, TXT_HORIZ_CENTER, advanced_button);
+-    TXT_SignalConnect(advanced_button, "pressed",
+-                      AdvancedDisplayConfig, sizes_table);
+ }
+ 
+ void BindDisplayVariables(void)
+diff --git a/src/setup/execute.c b/src/setup/execute.c
+index 2dc0ba8..4b2ee53 100644
+--- a/src/setup/execute.c
++++ b/src/setup/execute.c
+@@ -36,6 +36,8 @@
+ 
+ #endif
+ 
++#include <skinkmax-txt.h>
++
+ #include "textscreen.h"
+ 
+ #include "config.h"
+@@ -321,6 +323,12 @@ static int ExecuteCommand(const char *program, const char *arg)
+     int result;
+     const char *argv[3];
+ 
++    // Skink Max: the console the game's while it runs, as SDL's window
++    // leaves the screen to the game's own, and the setup's after
++    // (libskinkmax-txt)
++
++    SMT_Suspend();
++
+     childpid = fork();
+ 
+     if (childpid == 0) 
+@@ -342,6 +350,8 @@ static int ExecuteCommand(const char *program, const char *arg)
+ 
+         waitpid(childpid, &result, 0);
+ 
++        SMT_Resume();
++
+         if (WIFEXITED(result) && WEXITSTATUS(result) != 0x80) 
+         {
+             return WEXITSTATUS(result);
+diff --git a/src/setup/joystick.c b/src/setup/joystick.c
+index 2edf124..1a1c8b7 100644
+--- a/src/setup/joystick.c
++++ b/src/setup/joystick.c
+@@ -16,7 +16,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#include <libskinkmax.h>
++
+ #include "doomtype.h"
++#include "i_gamepadconfig_skinkmax.h"
+ #include "i_joystick.h"
+ #include "m_config.h"
+ #include "m_controls.h"
+@@ -28,25 +31,14 @@
+ #include "mode.h"
+ #include "txt_joyaxis.h"
+ #include "txt_joybinput.h"
++#include "txt_sdl.h"
+ 
+ #define WINDOW_HELP_URL "https://www.chocolate-doom.org/setup-gamepad"
+ 
+-typedef struct
+-{
+-    const char *name;  // Config file name
+-    int value;
+-} joystick_config_t;
+-
+-typedef struct
+-{
+-    const char *name;
+-    int axes, buttons, hats;
+-    const joystick_config_t *configs;
+-} known_joystick_t;
+-
+-// SDL joystick successfully initialized?
+-
+-static int joystick_initted = 0;
++// Skink Max: the gamepads only, as libskinkmax's pads as SDL's game
++// controllers, the game's (i_joystick_skinkmax.c) reading no other; no
++// joystick calibration and no known joysticks' configurations, and the
++// gamepad configurations shared with the game (i_gamepadconfig_skinkmax.c)
+ 
+ // Joystick enable/disable
+ 
+@@ -57,12 +49,6 @@ static int usejoystick = 0;
+ char *joystick_guid = "";
+ int joystick_index = -1;
+ 
+-// Calibration button. This is the button the user pressed at the
+-// start of the calibration sequence. They *must* press this button
+-// for each subsequent sequence.
+-
+-static int calibrate_button = -1;
+-
+ // Which joystick axis to use for horizontal movement, and whether to
+ // invert the direction:
+ 
+@@ -104,523 +90,12 @@ int joystick_physical_buttons[NUM_VIRTUAL_BUTTONS] = {
+ };
+ 
+ static txt_button_t *joystick_button;
+-static txt_joystick_axis_t *x_axis_widget;
+-static txt_joystick_axis_t *y_axis_widget;
+ 
+ //
+ // Calibration
+ //
+ 
+ static txt_window_t *calibration_window;
+-static SDL_Joystick **all_joysticks = NULL;
+-static int all_joysticks_len = 0;
+-
+-// Known controllers.
+-// There are lots of game controllers on the market. Try to configure
+-// them in a consistent way:
+-//
+-// * Use the D-pad rather than an analog stick. left/right turns the
+-//   player, up/down moves forward/backward - ie. a "traditional"
+-//   layout like Vanilla Doom rather than something more elaborate.
+-// * No strafe axis.
+-// * Fire and run keys together, on the main right-side buttons,
+-//   ideally arranged so both can be controlled/covered simultaneously
+-//   with the thumb.
+-// * Jump/use keys in the same cluster if possible.
+-// * Strafe left/right configured to map to shoulder buttons if they
+-//   are present. No "strafe on" key unless shoulder buttons not present.
+-// * If a second set of shoulder buttons are also present, these map
+-//   to prev weapon/next weapon.
+-// * Menu button mapped to start button.
+-//
+-// With the common right-side button arrangement that looks like this,
+-// which is similar to the Vanilla default configuration when using
+-// a Gravis Gamepad:
+-//
+-//    B        A = Fire
+-//  A   D      B = Jump
+-//    C        C = Speed
+-//             D = Use
+-
+-// Always loaded before others, to get a known starting configuration.
+-static const joystick_config_t empty_defaults[] =
+-{
+-    {"joystick_x_axis",            -1},
+-    {"joystick_x_invert",          0},
+-    {"joystick_y_axis",            -1},
+-    {"joystick_y_invert",          0},
+-    {"joystick_strafe_axis",       -1},
+-    {"joystick_strafe_invert",     0},
+-    {"joystick_look_axis",         -1},
+-    {"joystick_look_invert",       0},
+-    {"joyb_fire",                  -1},
+-    {"joyb_use",                   -1},
+-    {"joyb_strafe",                -1},
+-    {"joyb_speed",                 -1},
+-    {"joyb_strafeleft",            -1},
+-    {"joyb_straferight",           -1},
+-    {"joyb_prevweapon",            -1},
+-    {"joyb_nextweapon",            -1},
+-    {"joyb_jump",                  -1},
+-    {"joyb_menu_activate",         -1},
+-    {"joyb_toggle_automap",        -1},
+-    {"joyb_useartifact",           -1},
+-    {"joyb_invleft",               -1},
+-    {"joyb_invright",              -1},
+-    {"joyb_flyup",                 -1},
+-    {"joyb_flydown",               -1},
+-    {"joyb_flycenter",             -1},
+-    {"joystick_physical_button0",  0},
+-    {"joystick_physical_button1",  1},
+-    {"joystick_physical_button2",  2},
+-    {"joystick_physical_button3",  3},
+-    {"joystick_physical_button4",  4},
+-    {"joystick_physical_button5",  5},
+-    {"joystick_physical_button6",  6},
+-    {"joystick_physical_button7",  7},
+-    {"joystick_physical_button8",  8},
+-    {"joystick_physical_button9",  9},
+-    {"joystick_physical_button10",  10},
+-    {"joystick_physical_button11",  11},
+-    {"joystick_physical_button12",  12},
+-    {"joystick_physical_button13",  13},
+-    {"joystick_physical_button14",  14},
+-    {"joystick_physical_button15",  15},
+-    {"joystick_physical_button16",  16},
+-    {NULL, 0},
+-};
+-
+-static const joystick_config_t ps3_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_BUTTON_AXIS(7, 5)},
+-    {"joystick_y_axis",        CREATE_BUTTON_AXIS(4, 6)},
+-    {"joyb_fire",              15},  // Square
+-    {"joyb_speed",             14},  // X
+-    {"joyb_use",               13},  // Circle
+-    {"joyb_jump",              12},  // Triangle
+-    {"joyb_strafeleft",        8},   // Bottom shoulder buttons
+-    {"joyb_straferight",       9},
+-    {"joyb_prevweapon",        10},  // Top shoulder buttons
+-    {"joyb_nextweapon",        11},
+-    {"joyb_menu_activate",     3},   // Start
+-    {NULL, 0},
+-};
+-
+-// Playstation 4 Dual Shock 4 (DS4)
+-static const joystick_config_t ps4_ds4_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    {"joyb_fire",              0},  // Square
+-    {"joyb_speed",             1},  // X
+-    {"joyb_use",               2},  // Circle
+-    {"joyb_jump",              3},  // Triangle
+-    {"joyb_strafeleft",        6},  // Bottom shoulder buttons
+-    {"joyb_straferight",       7},
+-    {"joyb_prevweapon",        4},  // Top shoulder buttons
+-    {"joyb_nextweapon",        5},
+-    {"joyb_menu_activate",     12}, // Playstation logo button
+-};
+-
+-static const joystick_config_t airflo_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    {"joyb_fire",              2},  // "3"
+-    {"joyb_speed",             0},  // "1"
+-    {"joyb_jump",              3},  // "4"
+-    {"joyb_use",               1},  // "2"
+-    {"joyb_strafeleft",        6},  // Bottom shoulder buttons
+-    {"joyb_straferight",       7},
+-    {"joyb_prevweapon",        4},  // Top shoulder buttons
+-    {"joyb_nextweapon",        5},
+-    {"joyb_menu_activate",     9},  // "10", where "Start" usually is.
+-    {NULL, 0},
+-};
+-
+-// Wii controller is weird, so we have to take some liberties.
+-// Also it's not a HID device, so it won't appear the same everywhere.
+-// Assume there is no nunchuk or classic controller attached.
+-
+-// When using WJoy on OS X.
+-static const joystick_config_t wii_controller_wjoy[] =
+-{
+-    {"joystick_x_axis",        CREATE_BUTTON_AXIS(2, 3)},
+-    {"joystick_y_axis",        CREATE_BUTTON_AXIS(1, 0)},
+-    {"joyb_fire",              9},  // Button 1
+-    {"joyb_speed",             10}, // Button 2
+-    {"joyb_use",               5},  // Button B (trigger)
+-    {"joyb_prevweapon",        7},  // -
+-    {"joyb_nextweapon",        6},  // +
+-    {"joyb_menu_activate",     9},  // Button A
+-    {NULL, 0},
+-};
+-
+-// Xbox 360 controller. Thanks to Brad Harding for the details.
+-static const joystick_config_t xbox360_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    {"joystick_strafe_axis",   2},  // Trigger buttons form an axis(???)
+-    {"joyb_fire",              2},  // X
+-    {"joyb_speed",             0},  // A
+-    {"joyb_jump",              3},  // Y
+-    {"joyb_use",               1},  // B
+-    {"joyb_prevweapon",        4},  // LB
+-    {"joyb_nextweapon",        5},  // RB
+-    {"joyb_menu_activate",     9},  // Start
+-    {NULL, 0},
+-};
+-
+-// Xbox 360 controller under Linux.
+-static const joystick_config_t xbox360_controller_linux[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    // Ideally we'd like the trigger buttons to be strafe left/right
+-    // But Linux presents each trigger button as its own axis, which
+-    // we can't really work with. So we have to settle for a
+-    // suboptimal setup.
+-    {"joyb_fire",              2},  // X
+-    {"joyb_speed",             0},  // A
+-    {"joyb_jump",              3},  // Y
+-    {"joyb_use",               1},  // B
+-    {"joyb_strafeleft",        4},  // LB
+-    {"joyb_straferight",       5},  // RB
+-    {"joyb_menu_activate",     7},  // Start
+-    {"joyb_prevweapon",        6},  // Back
+-    {NULL, 0},
+-};
+-
+-// Logitech Dual Action (F310, F710). Thanks to Brad Harding for details.
+-static const joystick_config_t logitech_f310_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    {"joyb_fire",              0},  // X
+-    {"joyb_speed",             1},  // A
+-    {"joyb_jump",              3},  // Y
+-    {"joyb_use",               2},  // B
+-    {"joyb_strafeleft",        6},  // LT
+-    {"joyb_straferight",       7},  // RT
+-    {"joyb_prevweapon",        4},  // LB
+-    {"joyb_nextweapon",        5},  // RB
+-    {"joyb_menu_activate",     11}, // Start
+-    {NULL, 0},
+-};
+-
+-// Multilaser JS030 gamepad, similar to a PS2 controller.
+-static const joystick_config_t multilaser_js030_controller[] =
+-{
+-    {"joystick_x_axis",        0},   // Left stick / D-pad
+-    {"joystick_y_axis",        1},
+-    {"joyb_fire",              3},   // Square
+-    {"joyb_speed",             2},   // X
+-    {"joyb_use",               1},   // Circle
+-    {"joyb_jump",              0},   // Triangle
+-    {"joyb_strafeleft",        6},   // Bottom shoulder buttons
+-    {"joyb_straferight",       7},
+-    {"joyb_prevweapon",        4},   // Top shoulder buttons
+-    {"joyb_nextweapon",        5},
+-    {"joyb_menu_activate",     9},   // Start
+-    {NULL, 0},
+-};
+-
+-// Buffalo Classic USB Gamepad (thanks Fabian Greffrath).
+-static const joystick_config_t buffalo_classic_controller[] =
+-{
+-    {"joystick_x_axis",        0},
+-    {"joystick_y_axis",        1},
+-    {"joyb_use",               0},    // A
+-    {"joyb_speed",             1},    // B
+-    {"joyb_jump",              2},    // X
+-    {"joyb_fire",              3},    // Y
+-    {"joyb_strafeleft",        4},    // Left shoulder
+-    {"joyb_straferight",       5},    // Right shoulder
+-    {"joyb_prevweapon",        6},    // Select
+-    {"joyb_menu_activate",     7},    // Start
+-    {NULL, 0},
+-};
+-
+-// Config for if the user is actually using an old PC joystick or gamepad,
+-// probably via a USB-Gameport adapter.
+-static const joystick_config_t pc_gameport_controller[] =
+-{
+-    {"joystick_x_axis",        0},
+-    {"joystick_y_axis",        1},
+-    // Button configuration is the default as used for Vanilla Doom,
+-    // Heretic and Hexen. When playing with a Gravis Gamepad, this
+-    // layout should also be vaguely similar to the standard layout
+-    // described above.
+-    {"joyb_fire",              0},
+-    {"joyb_strafe",            1},
+-    {"joyb_use",               3},
+-    {"joyb_speed",             2},
+-    {NULL, 0},
+-};
+-
+-// http://www.8bitdo.com/nes30pro/ and http://www.8bitdo.com/fc30pro/
+-static const joystick_config_t nes30_pro_controller[] =
+-{
+-    {"joystick_x_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_HORIZONTAL)},
+-    {"joystick_y_axis",        CREATE_HAT_AXIS(0, HAT_AXIS_VERTICAL)},
+-    {"joyb_fire",              4},  // Y
+-    {"joyb_speed",             1},  // B
+-    {"joyb_jump",              3},  // X
+-    {"joyb_use",               0},  // A
+-    {"joyb_strafeleft",        6},  // L1
+-    {"joyb_straferight",       7}, // R1
+-    {"joyb_prevweapon",        8},  // L2
+-    {"joyb_nextweapon",        9},  // R2
+-    {"joyb_menu_activate",     11}, // Start
+-    {"joyb_toggle_automap",    10}, // Select
+-    {NULL, 0},
+-};
+-
+-// http://www.8bitdo.com/sfc30/ or http://www.8bitdo.com/snes30/
+-// and http://www.nes30.com/ and http://www.fc30.com/
+-static const joystick_config_t sfc30_controller[] =
+-{
+-    {"joystick_x_axis",        0},
+-    {"joystick_y_axis",        1},
+-    {"joyb_fire",              4}, // Y
+-    {"joyb_speed",             1}, // B
+-    {"joyb_jump",              3}, // X
+-    {"joyb_use",               0}, // A
+-    {"joyb_strafeleft",        6}, // L
+-    {"joyb_straferight",       7}, // R
+-    {"joyb_menu_activate",    11}, // Start
+-    {"joyb_toggle_automap",   10}, // Select
+-    {NULL, 0},
+-};
+-
+-static const known_joystick_t known_joysticks[] =
+-{
+-    {
+-        "PLAYSTATION(R)3 Controller",
+-        4, 19, 0,
+-        ps3_controller,
+-    },
+-
+-    {
+-        "AIRFLO             ",
+-        4, 13, 1,
+-        airflo_controller,
+-    },
+-
+-    {
+-        "Wiimote (*",  // WJoy includes the Wiimote MAC address.
+-        6, 26, 0,
+-        wii_controller_wjoy,
+-    },
+-
+-    {
+-        "Controller (XBOX 360 For Windows)",
+-        5, 10, 1,
+-        xbox360_controller,
+-    },
+-
+-    {
+-        "Controller (XBOX One For Windows)",
+-        5, 10, 1,
+-        xbox360_controller,
+-    },
+-
+-    // Xbox 360 controller as it appears on Linux.
+-    {
+-        "Microsoft X-Box 360 pad",
+-        6, 11, 1,
+-        xbox360_controller_linux,
+-    },
+-
+-    // Xbox One controller as it appears on Linux.
+-    {
+-        "Microsoft X-Box One pad",
+-        6, 11, 1,
+-        xbox360_controller_linux,
+-    },
+-
+-    {
+-        "Logitech Dual Action",
+-        4, 12, 1,
+-        logitech_f310_controller,
+-    },
+-
+-    {
+-        "USB Vibration Joystick",
+-        4, 12, 1,
+-        multilaser_js030_controller,
+-    },
+-
+-    {
+-        "USB,2-axis 8-button gamepad  ",
+-        2, 8, 0,
+-        buffalo_classic_controller,
+-    },
+-
+-    // PS4 controller just appears as the generic-sounding "Wireless
+-    // Controller". Hopefully the number of buttons/axes/hats should be
+-    // enough to distinguish it from other gamepads.
+-    {
+-        "Wireless Controller",
+-        6, 14, 1,
+-        ps4_ds4_controller,
+-    },
+-
+-    // This is the configuration for the USB-Gameport adapter listed on
+-    // this page as the "Mayflash USB to Gameport Adapter" (though the
+-    // device is labeled as "Super Joy Box 7"):
+-    // https://sites.google.com/site/joystickrehab/itemcatal
+-    // TODO: Add extra configurations here for other USB-Gameport adapters,
+-    // which should just be the same configuration.
+-    {
+-        "WiseGroup.,Ltd Gameport to USB Controller",
+-        4, 8, 1,
+-        pc_gameport_controller,
+-    },
+-
+-    // How the Super Joy Box 7 appears on Mac OS X.
+-    {
+-        "Gameport to USB Controller",
+-        2, 8, 1,
+-        pc_gameport_controller,
+-    },
+-
+-    // 8Bitdo NES30 Pro, http://www.8bitdo.com/nes30pro/
+-    {
+-        "8Bitdo NES30 Pro",
+-        4, 16, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // the above, NES variant, via USB on Linux/Raspbian (odd values)
+-    {
+-        "8Bitdo NES30 Pro*",
+-        6, 15, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // the above, NES variant, connected over bluetooth
+-    {
+-        "8Bitdo NES30 Pro",
+-        6, 16, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // 8bitdo NES30 Pro, in joystick mode (R1+Power), swaps the D-Pad
+-    // and analog stick inputs.  Only applicable over Bluetooth. On USB,
+-    // this mode registers the device as an Xbox 360 pad.
+-    {
+-        "8Bitdo NES30 Pro Joystick",
+-        6, 16, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // variant of the above, via USB on Mac
+-    // Note: untested, but theorized to exist based on us comparing
+-    // a NES30 Pro tested on Linux with a FC30 Pro tested with Mac & Linux
+-    {
+-        "8Bitdo NES30 Pro",
+-        4, 15, 1,
+-        nes30_pro_controller,
+-    },
+-
+-
+-    // 8Bitdo FC30 Pro, http://8bitdo.cn/fc30pro/
+-    // connected over bluetooth
+-    {
+-        "8Bitdo FC30 Pro",
+-        4, 16, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // variant of the above, via USB on Linux/Raspbian
+-    {
+-        "8Bitdo FC30 Pro*",
+-        6, 15, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // variant of the above, Linux/bluetooth
+-    {
+-        "8Bitdo FC30 Pro",
+-	6, 16, 1,
+-	nes30_pro_controller,
+-    },
+-
+-    // variant of the above, via USB on Mac
+-    {
+-        "8Bitdo FC30 Pro",
+-        4, 15, 1,
+-        nes30_pro_controller,
+-    },
+-
+-    // 8Bitdo SFC30 SNES replica controller
+-    // in default mode and in controller mode (Start+R)
+-    // the latter suffixes "Joystick" to the name
+-    // http://www.8bitdo.com/sfc30/
+-    {
+-        "8Bitdo SFC30 GamePad*",
+-        4, 16, 1,
+-        sfc30_controller,
+-    },
+-
+-    // As above, but as detected on RHEL Linux (odd extra axes)
+-    {
+-        "8Bitdo SFC30 GamePad*",
+-        6, 16, 1,
+-        sfc30_controller,
+-    },
+-
+-    // SNES30 colour variation of the above
+-    // http://www.8bitdo.com/snes30/
+-    {
+-        "8Bitdo SNES30 GamePad*",
+-        4, 16, 1,
+-        sfc30_controller,
+-    },
+-
+-    // 8Bitdo SFC30 SNES replica controller in USB controller mode
+-    // tested with firmware V2.68 (Beta); latest stable V2.65 doesn't work on
+-    // OS X in USB controller mode
+-    // Names seen so far:
+-    //     'SFC30 Joystick' (OS X)
+-    //     'SFC30              SFC30 Joystick' (Fedora 24; RHEL7)
+-    // XXX: there is probably a SNES30 variant of this too
+-    {
+-        "SFC30 *",
+-        4, 12, 1,
+-        sfc30_controller,
+-    },
+-
+-    // NES30 (not pro), tested in default and "hold R whilst turning on"
+-    // mode, with whatever firmware it came with out of the box. Latter
+-    // mode puts " Joystick" suffix on the name string
+-    {
+-        "8Bitdo NES30 GamePad*",
+-        4, 16, 1,
+-        sfc30_controller, // identical to SFC30
+-    },
+-    // FC30 variant of the above
+-    {
+-        "8Bitdo FC30 GamePad*",
+-        4, 16, 1,
+-        sfc30_controller, // identical to SFC30
+-    },
+-
+-    // NES30 in USB mode
+-    {
+-        "NES30*",
+-        4, 12, 1,
+-        sfc30_controller, // identical to SFC30
+-    },
+-    // FC30 variant of the above
+-    {
+-        "FC30*",
+-        4, 12, 1,
+-        sfc30_controller, // identical to SFC30
+-    },
+-};
+ 
+ // Use SDL_GameController interface
+ int use_gamepad = 0;
+@@ -628,231 +103,37 @@ int use_gamepad = 0;
+ // SDL_GameControllerType of gamepad
+ int gamepad_type = 0;
+ 
+-// Based on Unity Doom mapping
+-static const joystick_config_t modern_gamepad[] =
+-{
+-    {"joystick_x_axis", SDL_CONTROLLER_AXIS_RIGHTX},
+-    {"joystick_y_axis", SDL_CONTROLLER_AXIS_LEFTY},
+-    {"joystick_strafe_axis", SDL_CONTROLLER_AXIS_LEFTX},
+-    {"joystick_look_axis", SDL_CONTROLLER_AXIS_RIGHTY},
+-    {"joyb_fire", GAMEPAD_BUTTON_TRIGGERRIGHT},
+-    {"joyb_speed", GAMEPAD_BUTTON_TRIGGERLEFT},
+-    {"joyb_use", SDL_CONTROLLER_BUTTON_B},
+-    {"joyb_jump", SDL_CONTROLLER_BUTTON_A},
+-    {"joyb_prevweapon", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
+-    {"joyb_nextweapon", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER},
+-    {"joyb_menu_activate", SDL_CONTROLLER_BUTTON_START},
+-    {"joyb_toggle_automap", SDL_CONTROLLER_BUTTON_Y},
+-    {"joyb_useartifact", SDL_CONTROLLER_BUTTON_X},
+-    {"joyb_invleft", SDL_CONTROLLER_BUTTON_DPAD_LEFT},
+-    {"joyb_invright", SDL_CONTROLLER_BUTTON_DPAD_RIGHT},
+-    {"joyb_flyup", SDL_CONTROLLER_BUTTON_DPAD_UP},
+-    {"joyb_flydown", SDL_CONTROLLER_BUTTON_DPAD_DOWN},
+-    {"joyb_flycenter", SDL_CONTROLLER_BUTTON_LEFTSTICK},
+-    {NULL, 0},
+-};
+-
+-// Based on the SNES Doom mapping
+-static const joystick_config_t classic_gamepad[] =
+-{
+-    {"joystick_x_axis", SDL_CONTROLLER_AXIS_LEFTX},
+-    {"joystick_y_axis", SDL_CONTROLLER_AXIS_LEFTY},
+-    {"joyb_fire", SDL_CONTROLLER_BUTTON_X},                    // SNES Y
+-    {"joyb_speed", SDL_CONTROLLER_BUTTON_A},                   // SNES B
+-    {"joyb_use", SDL_CONTROLLER_BUTTON_B},                     // SNES A
+-    {"joyb_strafeleft", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},   // SNES L
+-    {"joyb_straferight", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, // SNES R
+-    {"joyb_nextweapon", SDL_CONTROLLER_BUTTON_Y},              // SNES X
+-    {"joyb_menu_activate", SDL_CONTROLLER_BUTTON_START},       // SNES Start
+-    {"joyb_toggle_automap", SDL_CONTROLLER_BUTTON_BACK},       // SNES Select
+-    {NULL, 0},
+-};
+-
+-// SNES Doom mapping with extra shoulder buttons
+-static const joystick_config_t classic_gamepad_plus[] =
+-{
+-    {"joystick_x_axis", SDL_CONTROLLER_AXIS_LEFTX},
+-    {"joystick_y_axis", SDL_CONTROLLER_AXIS_LEFTY},
+-    {"joyb_fire", SDL_CONTROLLER_BUTTON_X},                    // SNES Y
+-    {"joyb_speed", SDL_CONTROLLER_BUTTON_A},                   // SNES B
+-    {"joyb_use", SDL_CONTROLLER_BUTTON_B},                     // SNES A
+-    {"joyb_strafeleft", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},   // L1
+-    {"joyb_straferight", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, // R1
+-    {"joyb_prevweapon", GAMEPAD_BUTTON_TRIGGERLEFT},           // L2
+-    {"joyb_nextweapon", GAMEPAD_BUTTON_TRIGGERRIGHT},          // R2
+-    {"joyb_menu_activate", SDL_CONTROLLER_BUTTON_START},       // SNES Start
+-    {"joyb_toggle_automap", SDL_CONTROLLER_BUTTON_BACK},       // SNES Select
+-    {NULL, 0},
+-};
+-
+-static const known_joystick_t *GetJoystickType(int index)
+-{
+-    SDL_Joystick *joystick;
+-    const char *name;
+-    int axes, buttons, hats;
+-    int i;
+-
+-    joystick = all_joysticks[index];
+-    name = SDL_JoystickName(joystick);
+-    axes = SDL_JoystickNumAxes(joystick);
+-    buttons = SDL_JoystickNumButtons(joystick);
+-    hats = SDL_JoystickNumHats(joystick);
+-
+-    for (i = 0; i < arrlen(known_joysticks); ++i)
+-    {
+-        // Check for a name match. If the name ends in '*', this means
+-        // ignore the rest.
+-        if (M_StringEndsWith(known_joysticks[i].name, "*"))
+-        {
+-            if (strncmp(known_joysticks[i].name, name,
+-                        strlen(known_joysticks[i].name) - 1) != 0)
+-            {
+-                continue;
+-            }
+-        }
+-        else
+-        {
+-            if (strcmp(known_joysticks[i].name, name) != 0)
+-            {
+-                continue;
+-            }
+-        }
+-
+-        if (known_joysticks[i].axes == axes
+-         && known_joysticks[i].buttons == buttons
+-         && known_joysticks[i].hats == hats)
+-        {
+-            return &known_joysticks[i];
+-        }
+-    }
+-
+-    printf("Unknown joystick '%s' with %i axes, %i buttons, %i hats\n",
+-           name, axes, buttons, hats);
+-    printf("Please consider sending in details about your gamepad!\n");
+-
+-    return NULL;
+-}
++// The pad, if it's a gamepad
+ 
+-// Query if the joystick at the given index is a known joystick type.
+-static boolean IsKnownJoystick(int index)
++static SM_Pad *OpenGamepad(int index)
+ {
+-    return GetJoystickType(index) != NULL;
+-}
+-
+-// Load a configuration set.
+-static void LoadConfigurationSet(const joystick_config_t *configs)
+-{
+-    const joystick_config_t *config;
+-    char buf[10];
+-    int button;
+-    int i;
++    SM_Pad *pad = SM_PadOpen(index);
+ 
+-    button = 0;
+-
+-    for (i = 0; configs[i].name != NULL; ++i)
+-    {
+-        config = &configs[i];
+-
+-        // Don't overwrite autorun if it is set.
+-        if (!strcmp(config->name, "joyb_speed") &&
+-            joybspeed >= MAX_VIRTUAL_BUTTONS)
+-        {
+-            continue;
+-        }
+-
+-        // For buttons, set the virtual button mapping as well.
+-        if (M_StringStartsWith(config->name, "joyb_") && config->value >= 0)
+-        {
+-            joystick_physical_buttons[button] = config->value;
+-            M_snprintf(buf, sizeof(buf), "%i", button);
+-            M_SetVariable(config->name, buf);
+-            ++button;
+-        }
+-        else
+-        {
+-            M_snprintf(buf, sizeof(buf), "%i", config->value);
+-            M_SetVariable(config->name, buf);
+-        }
+-    }
+-}
+-
+-// Load configuration for joystick_index based on known types.
+-static void LoadKnownConfiguration(void)
+-{
+-    const known_joystick_t *jstype;
+-
+-    jstype = GetJoystickType(joystick_index);
+-    if (jstype == NULL)
+-    {
+-        return;
+-    }
+-
+-    LoadConfigurationSet(empty_defaults);
+-    LoadConfigurationSet(jstype->configs);
++    return pad != NULL && SM_PadIsController(pad) ? pad : NULL;
+ }
+ 
+-static void InitJoystick(void)
++static int FindFirstGamepad(void)
+ {
+-    if (!joystick_initted)
+-    {
+-        joystick_initted = SDL_InitSubSystem(SDL_INIT_JOYSTICK) >= 0;
+-    }
+-}
+-
+-static void UnInitJoystick(void)
+-{
+-    if (joystick_initted)
+-    {
+-        SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
+-        joystick_initted = 0;
+-    }
+-}
+-
+-// We identify joysticks using GUID where possible, but joystick_index
+-// is used to distinguish between different devices. As the index can
+-// change, UpdateJoystickIndex() checks to see if it is still valid and
+-// updates it as appropriate.
+-static void UpdateJoystickIndex(void)
+-{
+-    SDL_JoystickGUID guid, dev_guid;
+     int i;
+ 
+-    guid = SDL_JoystickGetGUIDFromString(joystick_guid);
+-
+-    // Is joystick_index already correct?
+-    if (joystick_index >= 0 && joystick_index < SDL_NumJoysticks())
+-    {
+-        dev_guid = SDL_JoystickGetDeviceGUID(joystick_index);
+-        if (!memcmp(&guid, &dev_guid, sizeof(SDL_JoystickGUID)))
+-        {
+-            return;
+-        }
+-    }
+-
+-    // If index is not correct, look for the first device with the
+-    // expected GUID. It may have moved to a different index.
+-    for (i = 0; i < SDL_NumJoysticks(); ++i)
++    for (i = 0; i < SM_PadCount(); ++i)
+     {
+-        dev_guid = SDL_JoystickGetDeviceGUID(i);
+-        if (!memcmp(&guid, &dev_guid, sizeof(SDL_JoystickGUID)))
++        if (OpenGamepad(i) != NULL)
+         {
+-            joystick_index = i;
+-            return;
++            return i;
+         }
+     }
+ 
+-    // Not found; it's possible the device is disconnected. Do not
+-    // reset joystick_guid or joystick_index in case they are
+-    // reconnected later.
++    return -1;
+ }
+ 
+ // Set the label showing the name of the currently selected joystick
+ static void SetJoystickButtonLabel(void)
+ {
+-    SDL_JoystickGUID guid, dev_guid;
+     const char *name;
++    SM_Pad *pad;
+ 
+-    if (!usejoystick || !strcmp(joystick_guid, ""))
++    if (!usejoystick || joystick_index < 0)
+     {
+         name = "None set";
+     }
+@@ -860,193 +141,37 @@ static void SetJoystickButtonLabel(void)
+     {
+         name = "Not found (device disconnected?)";
+ 
+-        // Use the device name if the GUID and index match.
+-        if (joystick_index >= 0 && joystick_index < SDL_NumJoysticks())
++        // Use the device name if the gamepad is there.
++        pad = OpenGamepad(joystick_index);
++        if (pad != NULL)
+         {
+-            guid = SDL_JoystickGetGUIDFromString(joystick_guid);
+-            dev_guid = SDL_JoystickGetDeviceGUID(joystick_index);
+-            if (!memcmp(&guid, &dev_guid, sizeof(SDL_JoystickGUID)))
+-            {
+-                name = SDL_JoystickNameForIndex(joystick_index);
+-            }
++            name = SM_PadName(pad);
+         }
+     }
+ 
+     TXT_SetButtonLabel(joystick_button, (char *) name);
+ }
+ 
+-// Try to open all joysticks visible to SDL.
+-
+-static int OpenAllJoysticks(void)
+-{
+-    int i;
+-    int result;
+-
+-    InitJoystick();
+-
+-    // SDL_JoystickOpen() all joysticks.
+-
+-    all_joysticks_len = SDL_NumJoysticks();
+-    all_joysticks = calloc(all_joysticks_len, sizeof(SDL_Joystick *));
+-
+-    result = 0;
+-
+-    for (i = 0; i < all_joysticks_len; ++i)
+-    {
+-        all_joysticks[i] = SDL_JoystickOpen(i);
+-
+-        // If any joystick is successfully opened, return true.
+-
+-        if (all_joysticks[i] != NULL)
+-        {
+-            result = 1;
+-        }
+-    }
+-
+-    // Success? Turn on joystick events.
+-
+-    if (result)
+-    {
+-        SDL_JoystickEventState(SDL_ENABLE);
+-    }
+-    else
+-    {
+-        free(all_joysticks);
+-        all_joysticks = NULL;
+-    }
+-
+-    return result;
+-}
+-
+-// Close all the joysticks opened with OpenAllJoysticks()
+-
+-static void CloseAllJoysticks(void)
+-{
+-    int i;
+-
+-    for (i = 0; i < all_joysticks_len; ++i)
+-    {
+-        if (all_joysticks[i] != NULL)
+-        {
+-            SDL_JoystickClose(all_joysticks[i]);
+-        }
+-    }
+-
+-    SDL_JoystickEventState(SDL_DISABLE);
+-
+-    free(all_joysticks);
+-    all_joysticks = NULL;
+-
+-    UnInitJoystick();
+-}
+-
+-static void CalibrateXAxis(void)
+-{
+-    TXT_ConfigureJoystickAxis(x_axis_widget, calibrate_button, NULL);
+-}
+-
+-// Given the SDL_JoystickID instance ID from a button event, set the
+-// joystick_guid and joystick_index config variables.
+-static boolean SetJoystickGUID(SDL_JoystickID joy_id)
+-{
+-    SDL_JoystickGUID guid;
+-    int i;
+-
+-    for (i = 0; i < all_joysticks_len; ++i)
+-    {
+-        if (SDL_JoystickInstanceID(all_joysticks[i]) == joy_id)
+-        {
+-            guid = SDL_JoystickGetGUID(all_joysticks[i]);
+-            joystick_guid = malloc(GUID_STRING_BUF_SIZE);
+-            SDL_JoystickGetGUIDString(guid, joystick_guid,
+-                                      GUID_STRING_BUF_SIZE);
+-            joystick_index = i;
+-
+-            return true;
+-        }
+-    }
+-
+-    return false;
+-}
++// The gamepad's configuration for it, the setup's own when it was picked
+ 
+ static void GetGamepadDefaultConfig(void)
+ {
+-    boolean have_four_shoulder, have_dual_sticks;
+-    char *mapping;
+-    SDL_JoystickGUID guid;
+-
+-    guid = SDL_JoystickGetGUID(all_joysticks[joystick_index]);
+-    mapping = SDL_GameControllerMappingForGUID(guid);
+-    have_four_shoulder =
+-        strstr(mapping, "leftshoulder") && strstr(mapping, "rightshoulder") &&
+-        strstr(mapping, "lefttrigger") && strstr(mapping, "righttrigger");
+-    have_dual_sticks = strstr(mapping, "leftx") && strstr(mapping, "rightx");
+-    SDL_free(mapping);
+-
+-    LoadConfigurationSet(empty_defaults);
+-
+-    if (have_four_shoulder && have_dual_sticks)
+-    {
+-        LoadConfigurationSet(modern_gamepad);
+-    }
+-    else if (have_four_shoulder)
+-    {
+-        LoadConfigurationSet(classic_gamepad_plus);
+-    }
+-    else
+-    {
+-        LoadConfigurationSet(classic_gamepad);
+-    }
++    usejoystick = 1;
++    use_gamepad = 1;
++    gamepad_type = 0;
++    I_LoadGamepadDefaults(OpenGamepad(joystick_index));
+ }
+ 
+-static int CalibrationEventCallback(SDL_Event *event, void *user_data)
++static int CalibrationEventCallback(txt_pad_event_t *event, void *user_data)
+ {
+-    if (event->type != SDL_JOYBUTTONDOWN)
+-    {
+-        return 0;
+-    }
+-
+-    if (!SetJoystickGUID(event->jbutton.which))
++    if (event->type != TXT_PAD_BUTTON || !event->value)
+     {
+         return 0;
+     }
+ 
+-    if (SDL_IsGameController(joystick_index))
+-    {
+-        usejoystick = 1;
+-        use_gamepad = 1;
+-        gamepad_type = SDL_GameControllerTypeForIndex(joystick_index);
+-        LoadConfigurationSet(empty_defaults);
+-        GetGamepadDefaultConfig();
+-        TXT_CloseWindow(calibration_window);
+-        return 1;
+-    }
+-
+-    // At this point, we have a button press.
+-    // In the first "center" stage, we're just trying to work out which
+-    // joystick is being configured and which button the user is pressing.
+-    usejoystick = 1;
+-    use_gamepad = 0;
+-    gamepad_type = SDL_CONTROLLER_TYPE_UNKNOWN;
+-    calibrate_button = event->jbutton.button;
+-
+-    // If the joystick is a known one, auto-load default
+-    // config for it. Otherwise, proceed with calibration.
+-    if (IsKnownJoystick(joystick_index))
+-    {
+-        LoadKnownConfiguration();
+-        TXT_CloseWindow(calibration_window);
+-    }
+-    else
+-    {
+-        TXT_CloseWindow(calibration_window);
+-
+-        // Calibrate joystick axes: Y axis first, then X axis once
+-        // completed.
+-        TXT_ConfigureJoystickAxis(y_axis_widget, calibrate_button,
+-                                  CalibrateXAxis);
+-    }
+-
++    joystick_index = event->pad;
++    GetGamepadDefaultConfig();
++    TXT_CloseWindow(calibration_window);
+     return 1;
+ }
+ 
+@@ -1075,7 +200,6 @@ static void CalibrateWindowClosed(TXT_UNCAST_ARG(widget),
+     TXT_CAST_ARG(txt_window_t, joystick_window);
+     TXT_SDL_SetEventCallback(NULL, NULL);
+     SetJoystickButtonLabel();
+-    CloseAllJoysticks();
+ 
+     // Refresh Joystick window to update button and axis widgets.
+     TXT_SignalConnect(joystick_window, "closed", RefreshJoystickWindow, NULL);
+@@ -1087,10 +211,9 @@ static void CalibrateJoystick(TXT_UNCAST_ARG(widget),
+ {
+     TXT_CAST_ARG(txt_window_t, joystick_window);
+ 
+-    // Try to open all available joysticks.  If none are opened successfully,
+-    // bomb out with an error.
++    // Look for a gamepad.  If none is found, bomb out with an error.
+ 
+-    if (!OpenAllJoysticks())
++    if (FindFirstGamepad() < 0)
+     {
+         NoJoystick();
+         return;
+@@ -1141,19 +264,19 @@ static void SwapLRSticks(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(unused))
+     // Single pad/stick controllers don't get a joystick_strafe_axis value
+     if (joystick_strafe_axis >= 0)
+     {
+-        if (joystick_x_axis == SDL_CONTROLLER_AXIS_LEFTX)
++        if (joystick_x_axis == SM_CONTROLLER_LEFTX)
+         {
+-            joystick_x_axis = SDL_CONTROLLER_AXIS_RIGHTX;
+-            joystick_y_axis = SDL_CONTROLLER_AXIS_LEFTY;
+-            joystick_strafe_axis = SDL_CONTROLLER_AXIS_LEFTX;
+-            joystick_look_axis = SDL_CONTROLLER_AXIS_RIGHTY;
++            joystick_x_axis = SM_CONTROLLER_RIGHTX;
++            joystick_y_axis = SM_CONTROLLER_LEFTY;
++            joystick_strafe_axis = SM_CONTROLLER_LEFTX;
++            joystick_look_axis = SM_CONTROLLER_RIGHTY;
+         }
+         else
+         {
+-            joystick_x_axis = SDL_CONTROLLER_AXIS_LEFTX;
+-            joystick_y_axis = SDL_CONTROLLER_AXIS_RIGHTY;
+-            joystick_strafe_axis = SDL_CONTROLLER_AXIS_RIGHTX;
+-            joystick_look_axis = SDL_CONTROLLER_AXIS_LEFTY;
++            joystick_x_axis = SM_CONTROLLER_LEFTX;
++            joystick_y_axis = SM_CONTROLLER_RIGHTY;
++            joystick_strafe_axis = SM_CONTROLLER_RIGHTX;
++            joystick_look_axis = SM_CONTROLLER_LEFTY;
+         }
+     }
+ }
+@@ -1212,6 +335,14 @@ void ConfigJoystick(TXT_UNCAST_ARG(widget), void *user_data)
+ {
+     txt_window_t *window;
+ 
++    // Skink Max: none picked yet, the first gamepad, as the game takes it
++    // (i_joystick_skinkmax.c's I_InitJoystick)
++
++    if (joystick_index < 0 && (joystick_index = FindFirstGamepad()) >= 0)
++    {
++        GetGamepadDefaultConfig();
++    }
++
+     window = TXT_NewWindow("Gamepad/Joystick configuration");
+     TXT_SetTableColumns(window, 6);
+     TXT_SetColumnWidths(window, 18, 10, 1, 18, 10, 0);
+@@ -1224,7 +355,7 @@ void ConfigJoystick(TXT_UNCAST_ARG(widget), void *user_data)
+ 
+                    TXT_NewSeparator("Axes"),
+                    TXT_NewLabel("Forward/backward"),
+-                   y_axis_widget = TXT_NewJoystickAxis(&joystick_y_axis,
++                   TXT_NewJoystickAxis(&joystick_y_axis,
+                                                        &joystick_y_invert,
+                                                        &joystick_y_dead_zone,
+                                                        JOYSTICK_AXIS_VERTICAL),
+@@ -1234,8 +365,7 @@ void ConfigJoystick(TXT_UNCAST_ARG(widget), void *user_data)
+                    TXT_TABLE_EMPTY,
+ 
+                    TXT_NewLabel("Turn left/right"),
+-                   x_axis_widget =
+-                        TXT_NewJoystickAxis(&joystick_x_axis,
++                   TXT_NewJoystickAxis(&joystick_x_axis,
+                                             &joystick_x_invert,
+                                             &joystick_x_dead_zone,
+                                             JOYSTICK_AXIS_HORIZONTAL),
+@@ -1320,10 +450,7 @@ void ConfigJoystick(TXT_UNCAST_ARG(widget), void *user_data)
+     TXT_SignalConnect(joystick_button, "pressed", CalibrateJoystick, window);
+     TXT_SetWindowAction(window, TXT_HORIZ_CENTER, TestConfigAction());
+ 
+-    InitJoystick();
+-    UpdateJoystickIndex();
+     SetJoystickButtonLabel();
+-    UnInitJoystick();
+ }
+ 
+ void BindJoystickVariables(void)
+diff --git a/src/setup/mainmenu.c b/src/setup/mainmenu.c
+index 94b765f..845d714 100644
+--- a/src/setup/mainmenu.c
++++ b/src/setup/mainmenu.c
+@@ -27,11 +27,11 @@
+ #include "m_misc.h"
+ #include "z_zone.h"
+ 
+-#include "setup_icon.c"
+ #include "mode.h"
+ 
+ #include "compatibility.h"
+ #include "display.h"
++#include "iwad_skinkmax.h"
+ #include "joystick.h"
+ #include "keyboard.h"
+ #include "mouse.h"
+@@ -205,6 +205,9 @@ static txt_button_t *GetLaunchButton(void)
+     return TXT_NewButton2(label, LaunchDoom, NULL);
+ }
+ 
++// Skink Max: no network game (the game has no SDL2_net), so no network
++// game buttons or multiplayer configuration; no window, so no icon
++
+ void MainMenu(void)
+ {
+     txt_window_t *window;
+@@ -215,6 +218,13 @@ void MainMenu(void)
+ 
+     TXT_SetWindowHelpURL(window, WINDOW_HELP_URL);
+ 
++    // Skink Max: the IWAD the game plays (iwad_skinkmax.c)
++
++    if (gamemission == doom)
++    {
++        TXT_AddWidgets(window, GameIWADSelector(), TXT_NewStrut(0, 1), NULL);
++    }
++
+     TXT_AddWidgets(window,
+         TXT_NewButton2("Configure Display",
+                        (TxtWidgetSignalFunc) ConfigDisplay, NULL),
+@@ -229,13 +239,6 @@ void MainMenu(void)
+         TXT_NewButton2("Compatibility",
+                        (TxtWidgetSignalFunc) CompatibilitySettings, NULL),
+         GetLaunchButton(),
+-        TXT_NewStrut(0, 1),
+-        TXT_NewButton2("Start a Network Game",
+-                       (TxtWidgetSignalFunc) StartMultiGame, NULL),
+-        TXT_NewButton2("Join a Network Game",
+-                       (TxtWidgetSignalFunc) JoinMultiGame, NULL),
+-        TXT_NewButton2("Multiplayer Configuration",
+-                       (TxtWidgetSignalFunc) MultiplayerConfig, NULL),
+         NULL);
+ 
+     quit_action = TXT_NewWindowAction(KEY_ESCAPE, "Quit");
+@@ -268,23 +271,6 @@ static void InitConfig(void)
+     M_SetMusicPackDir();
+ }
+ 
+-//
+-// Application icon
+-//
+-
+-static void SetIcon(void)
+-{
+-    SDL_Surface *surface;
+-
+-    surface = SDL_CreateRGBSurfaceFrom((void *) setup_icon_data, setup_icon_w,
+-                                       setup_icon_h, 32, setup_icon_w * 4,
+-                                       0xffu << 24, 0xffu << 16,
+-                                       0xffu << 8, 0xffu << 0);
+-
+-    SDL_SetWindowIcon(TXT_SDLWindow, surface);
+-    SDL_FreeSurface(surface);
+-}
+-
+ static void SetWindowTitle(void)
+ {
+     char *title;
+@@ -315,7 +301,6 @@ static void InitTextscreen(void)
+     // <https://doomwiki.org/wiki/Romero_Blue>
+     TXT_SetColor(TXT_COLOR_BLUE, 0x04, 0x14, 0x40);
+ 
+-    SetIcon();
+     SetWindowTitle();
+ }
+ 
+diff --git a/src/setup/mode.c b/src/setup/mode.c
+index 0f60409..01fefbe 100644
+--- a/src/setup/mode.c
++++ b/src/setup/mode.c
+@@ -31,6 +31,7 @@
+ 
+ #include "compatibility.h"
+ #include "display.h"
++#include "iwad_skinkmax.h"
+ #include "joystick.h"
+ #include "keyboard.h"
+ #include "mouse.h"
+@@ -57,6 +58,8 @@ typedef struct
+ 
+ #define DEFAULT_MISSION (&mission_configs[0])
+ 
++// Skink Max: each game's command is its name (doom, heretic ...)
++
+ static mission_config_t mission_configs[] =
+ {
+     {
+@@ -66,7 +69,7 @@ static mission_config_t mission_configs[] =
+         "doom",
+         "default.cfg",
+         PROGRAM_PREFIX "doom.cfg",
+-        PROGRAM_PREFIX "doom"
++        "doom"
+     },
+     {
+         "Heretic",
+@@ -75,7 +78,7 @@ static mission_config_t mission_configs[] =
+         "heretic",
+         "heretic.cfg",
+         PROGRAM_PREFIX "heretic.cfg",
+-        PROGRAM_PREFIX "heretic"
++        "heretic"
+     },
+     {
+         "Hexen",
+@@ -84,7 +87,7 @@ static mission_config_t mission_configs[] =
+         "hexen",
+         "hexen.cfg",
+         PROGRAM_PREFIX "hexen.cfg",
+-        PROGRAM_PREFIX "hexen"
++        "hexen"
+     },
+     {
+         "Strife",
+@@ -93,7 +96,7 @@ static mission_config_t mission_configs[] =
+         "strife",
+         "strife.cfg",
+         PROGRAM_PREFIX "strife.cfg",
+-        PROGRAM_PREFIX "strife"
++        "strife"
+     }
+ };
+ 
+@@ -196,6 +199,7 @@ void InitBindings(void)
+     BindSoundVariables();
+     BindMiscVariables();
+     BindMultiplayerVariables();
++    BindIWADVariable();
+ }
+ 
+ // Set the name of the executable program to run the game:
+diff --git a/src/setup/sound.c b/src/setup/sound.c
+index 982ce00..1ac1ffd 100644
+--- a/src/setup/sound.c
++++ b/src/setup/sound.c
+@@ -40,20 +40,10 @@
+ 
+ #define WINDOW_HELP_URL "https://www.chocolate-doom.org/setup-sound"
+ 
+-typedef enum
+-{
+-    OPLMODE_OPL2,
+-    OPLMODE_OPL3,
+-    NUM_OPLMODES,
+-} oplmode_t;
+-
+-static const char *opltype_strings[] =
+-{
+-    "OPL2",
+-    "OPL3"
+-};
+-
+-static const char *cfg_extension[] = { "cfg", NULL };
++// Skink Max: what the game plays (i_sound.c): the digital effects, and
++// the music on the core's GUS, the default, or its OPL3, in OPL3 mode
++// unless snd_dmxoption says otherwise (i_oplmusic.c), so no chip type; no
++// PC speaker, MIDI, FluidSynth, GUS patch files or music packs
+ 
+ #ifdef HAVE_FLUIDSYNTH
+ static const char *sf_extension[] = { "sf2", "sf3", NULL };
+@@ -62,7 +52,7 @@ static const char *sf_extension[] = { "sf2", "sf3", NULL };
+ // Config file variables:
+ 
+ int snd_sfxdevice = SNDDEVICE_SB;
+-int snd_musicdevice = SNDDEVICE_SB;
++int snd_musicdevice = SNDDEVICE_GUS;
+ int snd_samplerate = 44100;
+ int opl_io_port = 0x388;
+ int snd_cachesize = 64 * 1024 * 1024;
+@@ -119,51 +109,6 @@ static int snd_sbirq = 0;
+ static int snd_sbdma = 0;
+ static int snd_mport = 0;
+ 
+-static int snd_oplmode;
+-
+-static void UpdateSndDevices(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(data))
+-{
+-    switch (snd_oplmode)
+-    {
+-        default:
+-        case OPLMODE_OPL2:
+-            snd_dmxoption = "";
+-            break;
+-
+-        case OPLMODE_OPL3:
+-            snd_dmxoption = "-opl3";
+-            break;
+-    }
+-}
+-
+-static txt_dropdown_list_t *OPLTypeSelector(void)
+-{
+-    txt_dropdown_list_t *result;
+-
+-    if (snd_dmxoption != NULL && strstr(snd_dmxoption, "-opl3") != NULL)
+-    {
+-        snd_oplmode = OPLMODE_OPL3;
+-    }
+-    else
+-    {
+-        snd_oplmode = OPLMODE_OPL2;
+-    }
+-
+-    result = TXT_NewDropdownList(&snd_oplmode, opltype_strings, 2);
+-
+-    TXT_SignalConnect(result, "changed", UpdateSndDevices, NULL);
+-
+-    return result;
+-}
+-
+-static void OpenMusicPackDir(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(unused))
+-{
+-    if (!OpenFolder(music_pack_path))
+-    {
+-        TXT_MessageBox("Error", "Failed to open music pack directory.");
+-    }
+-}
+-
+ #ifdef _WIN32
+ static void UpdateMidiDevice(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(data))
+ {
+@@ -221,7 +166,6 @@ static txt_dropdown_list_t *MidiDeviceSelector(void)
+ void ConfigSound(TXT_UNCAST_ARG(widget), void *user_data)
+ {
+     txt_window_t *window;
+-    txt_window_action_t *music_action;
+ 
+     // Build the window
+ 
+@@ -232,16 +176,9 @@ void ConfigSound(TXT_UNCAST_ARG(widget), void *user_data)
+     TXT_SetWindowPosition(window, TXT_HORIZ_CENTER, TXT_VERT_TOP,
+                                   TXT_SCREEN_W / 2, 3);
+ 
+-    music_action = TXT_NewWindowAction('m', "Music Packs");
+-    TXT_SetWindowAction(window, TXT_HORIZ_CENTER, music_action);
+-    TXT_SignalConnect(music_action, "pressed", OpenMusicPackDir, NULL);
+-
+     TXT_AddWidgets(window,
+         TXT_NewSeparator("Sound effects"),
+         TXT_NewRadioButton("Disabled", &snd_sfxdevice, SNDDEVICE_NONE),
+-        TXT_If(gamemission == doom || gamemission == strife,
+-            TXT_NewRadioButton("PC speaker effects", &snd_sfxdevice,
+-                               SNDDEVICE_PCSPEAKER)),
+         TXT_NewRadioButton("Digital sound effects",
+                            &snd_sfxdevice,
+                            SNDDEVICE_SB),
+@@ -264,54 +201,7 @@ void ConfigSound(TXT_UNCAST_ARG(widget), void *user_data)
+ 
+         TXT_NewRadioButton("OPL (Adlib/Soundblaster)", &snd_musicdevice,
+                            SNDDEVICE_SB),
+-        TXT_NewConditional(&snd_musicdevice, SNDDEVICE_SB,
+-            TXT_NewHorizBox(
+-                TXT_NewStrut(4, 0),
+-                TXT_NewLabel("Chip type: "),
+-                OPLTypeSelector(),
+-                NULL)),
+-
+-        TXT_NewRadioButton("GUS (emulated)", &snd_musicdevice, SNDDEVICE_GUS),
+-        TXT_NewConditional(&snd_musicdevice, SNDDEVICE_GUS,
+-            TXT_MakeTable(2,
+-                TXT_NewStrut(4, 0),
+-                TXT_NewLabel("Path to patch files: "),
+-                TXT_NewStrut(4, 0),
+-                TXT_NewFileSelector(&gus_patch_path, 34,
+-                                    "Select directory containing GUS patches",
+-                                    TXT_DIRECTORY),
+-                NULL)),
+-
+-        TXT_NewRadioButton("Native MIDI", &snd_musicdevice, SNDDEVICE_GENMIDI),
+-#ifdef _WIN32
+-        TXT_NewConditional(&snd_musicdevice, SNDDEVICE_GENMIDI,
+-            TXT_NewHorizBox(
+-                TXT_NewStrut(4, 0),
+-                TXT_NewLabel("Device: "),
+-                MidiDeviceSelector(),
+-                NULL)),
+-#endif
+-        TXT_NewConditional(&snd_musicdevice, SNDDEVICE_GENMIDI,
+-            TXT_MakeTable(2,
+-                TXT_NewStrut(4, 0),
+-                TXT_NewLabel("Timidity configuration file: "),
+-                TXT_NewStrut(4, 0),
+-                TXT_NewFileSelector(&timidity_cfg_path, 34,
+-                                    "Select Timidity config file",
+-                                    cfg_extension),
+-                NULL)),
+-#ifdef HAVE_FLUIDSYNTH
+-        TXT_NewRadioButton("FluidSynth", &snd_musicdevice, SNDDEVICE_FSYNTH),
+-        TXT_NewConditional(&snd_musicdevice, SNDDEVICE_FSYNTH,
+-            TXT_MakeTable(2,
+-                TXT_NewStrut(4, 0),
+-                TXT_NewLabel("Soundfont file: "),
+-                TXT_NewStrut(4, 0),
+-                TXT_NewFileSelector(&fsynth_sf_path, 34,
+-                                    "Select FluidSynth soundfont file",
+-                                    sf_extension),
+-                NULL)),
+-#endif
++        TXT_NewRadioButton("GUS", &snd_musicdevice, SNDDEVICE_GUS),
+         NULL);
+ }
+ 
+diff --git a/src/setup/txt_joyaxis.c b/src/setup/txt_joyaxis.c
+index 620c0bf..0ec3f22 100644
+--- a/src/setup/txt_joyaxis.c
++++ b/src/setup/txt_joyaxis.c
+@@ -16,7 +16,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "SDL.h"
++#include <libskinkmax.h>
+ 
+ #include "joystick.h"
+ #include "i_joystick.h"
+@@ -32,386 +32,8 @@
+ 
+ #define JOYSTICK_AXIS_WIDTH 20
+ 
+-static const char *CalibrationLabel(txt_joystick_axis_t *joystick_axis)
+-{
+-    switch (joystick_axis->config_stage)
+-    {
+-        case CONFIG_CENTER:
+-            return "Center the D-pad or joystick,\n"
+-                   "and press a button.";
+-
+-        case CONFIG_STAGE1:
+-            if (joystick_axis->dir == JOYSTICK_AXIS_VERTICAL)
+-            {
+-                return "Push the D-pad or joystick up,\n"
+-                       "and press the button.";
+-            }
+-            else
+-            {
+-                return "Push the D-pad or joystick to the\n"
+-                       "left, and press the button.";
+-            }
+-
+-        case CONFIG_STAGE2:
+-            if (joystick_axis->dir == JOYSTICK_AXIS_VERTICAL)
+-            {
+-                return "Push the D-pad or joystick down,\n"
+-                       "and press the button.";
+-            }
+-            else
+-            {
+-                return "Push the D-pad or joystick to the\n"
+-                       "right, and press the button.";
+-            }
+-    }
+-
+-    return NULL;
+-}
+-
+-static void SetCalibrationLabel(txt_joystick_axis_t *joystick_axis)
+-{
+-    TXT_SetLabel(joystick_axis->config_label, CalibrationLabel(joystick_axis));
+-}
+-
+-// Search all axes on joystick being configured; find a button that is
+-// pressed (other than the calibrate button). Returns the button number.
+-
+-static int FindPressedAxisButton(txt_joystick_axis_t *joystick_axis)
+-{
+-    int i;
+-
+-    for (i = 0; i < SDL_JoystickNumButtons(joystick_axis->joystick); ++i)
+-    {
+-        if (i == joystick_axis->config_button)
+-        {
+-            continue;
+-        }
+-
+-        if (SDL_JoystickGetButton(joystick_axis->joystick, i))
+-        {
+-            return i;
+-        }
+-    }
+-
+-    return -1;
+-}
+-
+-// Look for a hat that isn't centered. Returns the encoded hat axis.
+-
+-static int FindUncenteredHat(SDL_Joystick *joystick, int *axis_invert)
+-{
+-    int i, hatval;
+-
+-    for (i = 0; i < SDL_JoystickNumHats(joystick); ++i)
+-    {
+-        hatval = SDL_JoystickGetHat(joystick, i);
+-
+-        switch (hatval)
+-        {
+-            case SDL_HAT_LEFT:
+-            case SDL_HAT_RIGHT:
+-                *axis_invert = hatval != SDL_HAT_LEFT;
+-                return CREATE_HAT_AXIS(i, HAT_AXIS_HORIZONTAL);
+-
+-            case SDL_HAT_UP:
+-            case SDL_HAT_DOWN:
+-                *axis_invert = hatval != SDL_HAT_UP;
+-                return CREATE_HAT_AXIS(i, HAT_AXIS_VERTICAL);
+-
+-            // If the hat is centered, or is not pointing in a
+-            // definite direction, then ignore it. We don't accept
+-            // the hat being pointed to the upper-left for example,
+-            // because it's ambiguous.
+-            case SDL_HAT_CENTERED:
+-            default:
+-                break;
+-        }
+-    }
+-
+-    // None found.
+-    return -1;
+-}
+-
+-static boolean CalibrateAxis(txt_joystick_axis_t *joystick_axis)
+-{
+-    int best_axis;
+-    int best_value;
+-    int best_invert;
+-    Sint16 axis_value;
+-    int i;
+-
+-    // Check all axes to find which axis has the largest value.  We test
+-    // for one axis at a time, so eg. when we prompt to push the joystick 
+-    // left, whichever axis has the largest value is the left axis.
+-
+-    best_axis = 0;
+-    best_value = 0;
+-    best_invert = 0;
+-
+-    for (i = 0; i < SDL_JoystickNumAxes(joystick_axis->joystick); ++i)
+-    {
+-        axis_value = SDL_JoystickGetAxis(joystick_axis->joystick, i);
+-
+-        if (joystick_axis->bad_axis[i])
+-        {
+-            continue;
+-        }
+-
+-        if (abs(axis_value) > best_value)
+-        {
+-            best_value = abs(axis_value);
+-            best_invert = axis_value > 0;
+-            best_axis = i;
+-        }
+-    }
+-
+-    // Did we find one axis that had a significant value?
+-
+-    if (best_value > 32768 / 4)
+-    {
+-        // Save the best values we have found
+-
+-        *joystick_axis->axis = best_axis;
+-        *joystick_axis->invert = best_invert;
+-        return true;
+-    }
+-
+-    // Otherwise, maybe this is a "button axis", like the PS3 SIXAXIS
+-    // controller that exposes the D-pad as four individual buttons.
+-    // Search for a button.
+-
+-    i = FindPressedAxisButton(joystick_axis);
+-
+-    if (i >= 0)
+-    {
+-        *joystick_axis->axis = CREATE_BUTTON_AXIS(i, 0);
+-        *joystick_axis->invert = 0;
+-        return true;
+-    }
+-
+-    // Maybe it's a D-pad that is presented as a hat. This sounds weird
+-    // but gamepads like this really do exist; an example is the
+-    // Nyko AIRFLO Ex.
+-
+-    i = FindUncenteredHat(joystick_axis->joystick, joystick_axis->invert);
+-
+-    if (i >= 0)
+-    {
+-        *joystick_axis->axis = i;
+-        return true;
+-    }
+-
+-    // User pressed the button without pushing the joystick anywhere.
+-    return false;
+-}
+-
+-static boolean SetButtonAxisPositive(txt_joystick_axis_t *joystick_axis)
+-{
+-    int button;
+-
+-    button = FindPressedAxisButton(joystick_axis);
+-
+-    if (button >= 0)
+-    {
+-        *joystick_axis->axis |= CREATE_BUTTON_AXIS(0, button);
+-        return true;
+-    }
+-
+-    return false;
+-}
+-
+-static void IdentifyBadAxes(txt_joystick_axis_t *joystick_axis)
+-{
+-    int i, val;
+-
+-    free(joystick_axis->bad_axis);
+-
+-    joystick_axis->bad_axis
+-        = calloc(SDL_JoystickNumAxes(joystick_axis->joystick),
+-                                     sizeof(boolean));
+-
+-    // Look for uncentered axes.
+-
+-    for (i = 0; i < SDL_JoystickNumAxes(joystick_axis->joystick); ++i)
+-    {
+-        val = SDL_JoystickGetAxis(joystick_axis->joystick, i);
+-
+-        joystick_axis->bad_axis[i] = abs(val) > (32768 / 5);
+-
+-        if (joystick_axis->bad_axis[i])
+-        {
+-            printf("Ignoring uncentered joystick axis #%i: %i\n", i, val);
+-        }
+-    }
+-}
+-
+-static int NextCalibrateStage(txt_joystick_axis_t *joystick_axis)
+-{
+-    switch (joystick_axis->config_stage)
+-    {
+-        case CONFIG_CENTER:
+-            return CONFIG_STAGE1;
+-
+-        // After pushing to the left, there are two possibilities:
+-        // either it is a button axis, in which case we need to find
+-        // the other button, or we can just move on to the next axis.
+-        case CONFIG_STAGE1:
+-            if (IS_BUTTON_AXIS(*joystick_axis->axis))
+-            {
+-                return CONFIG_STAGE2;
+-            }
+-            else
+-            {
+-                return CONFIG_CENTER;
+-            }
+-
+-        case CONFIG_STAGE2:
+-            return CONFIG_CENTER;
+-    }
+-
+-    return -1;
+-}
+-
+-static int EventCallback(SDL_Event *event, TXT_UNCAST_ARG(joystick_axis))
+-{
+-    TXT_CAST_ARG(txt_joystick_axis_t, joystick_axis);
+-    boolean advance;
+-
+-    if (event->type != SDL_JOYBUTTONDOWN)
+-    {
+-        return 0;
+-    }
+-
+-    // At this point, we have a button press.
+-    // In the first "center" stage, we're just trying to work out which
+-    // joystick is being configured and which button the user is pressing.
+-    if (joystick_axis->config_stage == CONFIG_CENTER)
+-    {
+-        joystick_axis->config_button = event->jbutton.button;
+-        IdentifyBadAxes(joystick_axis);
+-
+-        // Advance to next stage.
+-        joystick_axis->config_stage = CONFIG_STAGE1;
+-        SetCalibrationLabel(joystick_axis);
+-
+-        return 1;
+-    }
+-
+-    // In subsequent stages, the user is asked to push in a specific
+-    // direction and press the button. They must push the same button
+-    // as they did before; this is necessary to support button axes.
+-    if (event->jbutton.which == SDL_JoystickInstanceID(joystick_axis->joystick)
+-     && event->jbutton.button == joystick_axis->config_button)
+-    {
+-        switch (joystick_axis->config_stage)
+-        {
+-            default:
+-            case CONFIG_STAGE1:
+-                advance = CalibrateAxis(joystick_axis);
+-                break;
+-
+-            case CONFIG_STAGE2:
+-                advance = SetButtonAxisPositive(joystick_axis);
+-                break;
+-        }
+-
+-        // Advance to the next calibration stage?
+-
+-        if (advance)
+-        {
+-            joystick_axis->config_stage = NextCalibrateStage(joystick_axis);
+-            SetCalibrationLabel(joystick_axis);
+-
+-            // Finished?
+-            if (joystick_axis->config_stage == CONFIG_CENTER)
+-            {
+-                TXT_CloseWindow(joystick_axis->config_window);
+-
+-                if (joystick_axis->callback != NULL)
+-                {
+-                    joystick_axis->callback();
+-                }
+-            }
+-
+-            return 1;
+-        }
+-    }
+-
+-    return 0;
+-}
+-
+-static void CalibrateWindowClosed(TXT_UNCAST_ARG(widget),
+-                                  TXT_UNCAST_ARG(joystick_axis))
+-{
+-    TXT_CAST_ARG(txt_joystick_axis_t, joystick_axis);
+-
+-    free(joystick_axis->bad_axis);
+-    joystick_axis->bad_axis = NULL;
+-
+-    SDL_JoystickClose(joystick_axis->joystick);
+-    SDL_JoystickEventState(SDL_DISABLE);
+-    SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
+-    TXT_SDL_SetEventCallback(NULL, NULL);
+-}
+-
+-void TXT_ConfigureJoystickAxis(txt_joystick_axis_t *joystick_axis,
+-                               int using_button,
+-                               txt_joystick_axis_callback_t callback)
+-{
+-    // Open the joystick first.
+-    if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) < 0)
+-    {
+-        return;
+-    }
+-
+-    joystick_axis->joystick = SDL_JoystickOpen(joystick_index);
+-    if (joystick_axis->joystick == NULL)
+-    {
+-        TXT_MessageBox(NULL, "Please configure a controller first!");
+-        return;
+-    }
+-
+-    SDL_JoystickEventState(SDL_ENABLE);
+-
+-    // Build the prompt window.
+-
+-    joystick_axis->config_window
+-        = TXT_NewWindow("Gamepad/Joystick calibration");
+-    TXT_AddWidgets(joystick_axis->config_window,
+-                   TXT_NewStrut(0, 1),
+-                   joystick_axis->config_label = TXT_NewLabel(""),
+-                   TXT_NewStrut(0, 1),
+-                   NULL);
+-
+-    TXT_SetWindowAction(joystick_axis->config_window, TXT_HORIZ_LEFT, NULL);
+-    TXT_SetWindowAction(joystick_axis->config_window, TXT_HORIZ_CENTER,
+-                        TXT_NewWindowAbortAction(joystick_axis->config_window));
+-    TXT_SetWindowAction(joystick_axis->config_window, TXT_HORIZ_RIGHT, NULL);
+-    TXT_SetWidgetAlign(joystick_axis->config_window, TXT_HORIZ_CENTER);
+-
+-    if (using_button >= 0)
+-    {
+-        joystick_axis->config_stage = CONFIG_STAGE1;
+-        joystick_axis->config_button = using_button;
+-        IdentifyBadAxes(joystick_axis);
+-    }
+-    else
+-    {
+-        joystick_axis->config_stage = CONFIG_CENTER;
+-    }
+-
+-    SetCalibrationLabel(joystick_axis);
+-
+-    // Close the joystick and shut down joystick subsystem when the window
+-    // is closed.
+-    TXT_SignalConnect(joystick_axis->config_window, "closed",
+-                      CalibrateWindowClosed, joystick_axis);
+-
+-    TXT_SDL_SetEventCallback(EventCallback, joystick_axis);
+-
+-    // When successfully calibrated, invoke this callback:
+-    joystick_axis->callback = callback;
+-}
++// Skink Max: the gamepads only (joystick.c), libskinkmax's pads as SDL's
++// game controllers, so no joystick calibration
+ 
+ void TXT_ConfigureGamepadAxis(txt_joystick_axis_t *joystick_axis,
+                               int using_button,
+@@ -447,71 +69,27 @@ static void TXT_JoystickAxisSizeCalc(TXT_UNCAST_ARG(joystick_axis))
+     joystick_axis->widget.h = 1;
+ }
+ 
+-static void TXT_JoystickAxisDrawer(TXT_UNCAST_ARG(joystick_axis))
+-{
+-    TXT_CAST_ARG(txt_joystick_axis_t, joystick_axis);
+-    char buf[JOYSTICK_AXIS_WIDTH + 1];
+-    int i;
+-
+-    if (*joystick_axis->axis < 0)
+-    {
+-        M_StringCopy(buf, "(none)", sizeof(buf));
+-    }
+-    else if (IS_BUTTON_AXIS(*joystick_axis->axis))
+-    {
+-        int neg, pos;
+-
+-        neg = BUTTON_AXIS_NEG(*joystick_axis->axis);
+-        pos = BUTTON_AXIS_POS(*joystick_axis->axis);
+-        M_snprintf(buf, sizeof(buf), "BUTTONS #%i+#%i", neg, pos);
+-    }
+-    else if (IS_HAT_AXIS(*joystick_axis->axis))
+-    {
+-        int hat, dir;
+-
+-        hat = HAT_AXIS_HAT(*joystick_axis->axis);
+-        dir = HAT_AXIS_DIRECTION(*joystick_axis->axis);
+-
+-        M_snprintf(buf, sizeof(buf), "HAT #%i (%s)", hat,
+-                   dir == HAT_AXIS_HORIZONTAL ? "horizontal" : "vertical");
+-    }
+-    else
+-    {
+-        M_snprintf(buf, sizeof(buf), "AXIS #%i", *joystick_axis->axis);
+-    }
+-
+-    TXT_SetWidgetBG(joystick_axis);
+-    TXT_FGColor(TXT_COLOR_BRIGHT_WHITE);
+-
+-    TXT_DrawString(buf);
+-
+-    for (i = TXT_UTF8_Strlen(buf); i < joystick_axis->widget.w; ++i)
+-    {
+-        TXT_DrawString(" ");
+-    }
+-}
+-
+ static void GetAxisDescription(int axis, char *buf, size_t buf_len)
+ {
+     switch (axis)
+     {
+-        case SDL_CONTROLLER_AXIS_INVALID:
++        case -1:
+             M_StringCopy(buf, "(none)", sizeof(buf));
+             break;
+ 
+-        case SDL_CONTROLLER_AXIS_LEFTX:
++        case SM_CONTROLLER_LEFTX:
+             M_StringCopy(buf, "Left X", sizeof(buf));
+             break;
+ 
+-        case SDL_CONTROLLER_AXIS_LEFTY:
++        case SM_CONTROLLER_LEFTY:
+             M_StringCopy(buf, "Left Y", sizeof(buf));
+             break;
+ 
+-        case SDL_CONTROLLER_AXIS_RIGHTX:
++        case SM_CONTROLLER_RIGHTX:
+             M_StringCopy(buf, "Right X", sizeof(buf));
+             break;
+ 
+-        case SDL_CONTROLLER_AXIS_RIGHTY:
++        case SM_CONTROLLER_RIGHTY:
+             M_StringCopy(buf, "Right Y", sizeof(buf));
+             break;
+ 
+@@ -544,24 +122,6 @@ static void TXT_JoystickAxisDestructor(TXT_UNCAST_ARG(joystick_axis))
+ {
+ }
+ 
+-static int TXT_JoystickAxisKeyPress(TXT_UNCAST_ARG(joystick_axis), int key)
+-{
+-    TXT_CAST_ARG(txt_joystick_axis_t, joystick_axis);
+-
+-    if (key == KEY_ENTER)
+-    {
+-        TXT_ConfigureJoystickAxis(joystick_axis, -1, NULL);
+-        return 1;
+-    }
+-
+-    if (key == KEY_BACKSPACE || key == KEY_DEL)
+-    {
+-        *joystick_axis->axis = -1;
+-    }
+-
+-    return 0;
+-}
+-
+ static int TXT_GamepadAxisKeyPress(TXT_UNCAST_ARG(joystick_axis), int key)
+ {
+     TXT_CAST_ARG(txt_joystick_axis_t, joystick_axis);
+@@ -580,19 +140,6 @@ static int TXT_GamepadAxisKeyPress(TXT_UNCAST_ARG(joystick_axis), int key)
+     return 0;
+ }
+ 
+-static void TXT_JoystickAxisMousePress(TXT_UNCAST_ARG(widget),
+-                                       int x, int y, int b)
+-{
+-    TXT_CAST_ARG(txt_joystick_axis_t, widget);
+-
+-    // Clicking is like pressing enter
+-
+-    if (b == TXT_MOUSE_LEFT)
+-    {
+-        TXT_JoystickAxisKeyPress(widget, KEY_ENTER);
+-    }
+-}
+-
+ static void TXT_GamepadAxisMousePress(TXT_UNCAST_ARG(widget), int x, int y,
+                                       int b)
+ {
+@@ -606,17 +153,6 @@ static void TXT_GamepadAxisMousePress(TXT_UNCAST_ARG(widget), int x, int y,
+     }
+ }
+ 
+-txt_widget_class_t txt_joystick_axis_class =
+-{
+-    TXT_AlwaysSelectable,
+-    TXT_JoystickAxisSizeCalc,
+-    TXT_JoystickAxisDrawer,
+-    TXT_JoystickAxisKeyPress,
+-    TXT_JoystickAxisDestructor,
+-    TXT_JoystickAxisMousePress,
+-    NULL,
+-};
+-
+ txt_widget_class_t txt_gamepad_axis_class =
+ {
+     TXT_AlwaysSelectable,
+@@ -635,14 +171,7 @@ txt_joystick_axis_t *TXT_NewJoystickAxis(int *axis, int *invert, int *dead_zone,
+ 
+     joystick_axis = malloc(sizeof(txt_joystick_axis_t));
+ 
+-    if (use_gamepad)
+-    {
+-        TXT_InitWidget(joystick_axis, &txt_gamepad_axis_class);
+-    }
+-    else
+-    {
+-        TXT_InitWidget(joystick_axis, &txt_joystick_axis_class);
+-    }
++    TXT_InitWidget(joystick_axis, &txt_gamepad_axis_class);
+     joystick_axis->axis = axis;
+     joystick_axis->invert = invert;
+     joystick_axis->dead_zone = dead_zone;
+diff --git a/src/setup/txt_joyaxis.h b/src/setup/txt_joyaxis.h
+index f0527c5..2acbbff 100644
+--- a/src/setup/txt_joyaxis.h
++++ b/src/setup/txt_joyaxis.h
+@@ -36,8 +36,6 @@ typedef void (*txt_joystick_axis_callback_t)(void);
+ #include "txt_widget.h"
+ #include "txt_window.h"
+ 
+-#include "SDL.h"
+-
+ //
+ // A joystick axis.
+ //
+@@ -54,9 +52,6 @@ struct txt_joystick_axis_s
+     txt_window_t *config_window;
+     txt_label_t *config_label;
+ 
+-    // SDL joystick handle for reading joystick state.
+-    SDL_Joystick *joystick;
+-
+     // "Bad" joystick axes. Sometimes an axis can be stuck or "bad". An
+     // example I found is that if you unplug the nunchuck extension from
+     // a Wii remote, the axes from the nunchuck can be stuck at one of
+@@ -78,12 +73,8 @@ struct txt_joystick_axis_s
+ txt_joystick_axis_t *TXT_NewJoystickAxis(int *axis, int *invert, int *dead_zone,
+                                          txt_joystick_axis_direction_t dir);
+ 
+-// Configure a joystick axis widget.
+-//   axis: The axis widget to configure.
+-//   using_button: If non-negative, use this joystick button as the button
+-//       to expect from the user. Otherwise, ask.
+-void TXT_ConfigureJoystickAxis(txt_joystick_axis_t *axis, int using_button,
+-                               txt_joystick_axis_callback_t callback);
++// Skink Max: no joystick calibration (txt_joyaxis.c), its
++// TXT_ConfigureJoystickAxis gone
+ 
+ #endif /* #ifndef TXT_JOY_AXIS_H */
+ 
+diff --git a/src/setup/txt_joybinput.c b/src/setup/txt_joybinput.c
+index a4362e3..d4d4f71 100644
+--- a/src/setup/txt_joybinput.c
++++ b/src/setup/txt_joybinput.c
+@@ -16,8 +16,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "SDL_joystick.h"
+-#include "SDL_gamecontroller.h"
++#include <libskinkmax.h>
+ 
+ #include "doomkeys.h"
+ #include "joystick.h"
+@@ -36,6 +35,10 @@
+ 
+ #define JOYSTICK_INPUT_WIDTH 10
+ 
++// Skink Max: the gamepads only (joystick.c), libskinkmax's pads as SDL's
++// game controllers, whose type isn't known, so their buttons are numbered
++// as SDL's of an unknown type are
++
+ 
+ // Joystick button variables.
+ // The ordering of this array is important. We will always try to map
+@@ -66,199 +69,6 @@ static int *all_joystick_buttons[NUM_VIRTUAL_BUTTONS] =
+     &joybflycenter,
+ };
+ 
+-// For indirection so that we're not dependent on item ordering in the
+-// SDL_GameControllerButton enum.
+-static const int gamepad_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-   SDL_CONTROLLER_BUTTON_A,
+-   SDL_CONTROLLER_BUTTON_B,
+-   SDL_CONTROLLER_BUTTON_X,
+-   SDL_CONTROLLER_BUTTON_Y,
+-   SDL_CONTROLLER_BUTTON_BACK,
+-   SDL_CONTROLLER_BUTTON_GUIDE,
+-   SDL_CONTROLLER_BUTTON_START,
+-   SDL_CONTROLLER_BUTTON_LEFTSTICK,
+-   SDL_CONTROLLER_BUTTON_RIGHTSTICK,
+-   SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+-   SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+-   SDL_CONTROLLER_BUTTON_DPAD_UP,
+-   SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+-   SDL_CONTROLLER_BUTTON_DPAD_LEFT,
+-   SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+-   SDL_CONTROLLER_BUTTON_MISC1,
+-   SDL_CONTROLLER_BUTTON_PADDLE1,
+-   SDL_CONTROLLER_BUTTON_PADDLE2,
+-   SDL_CONTROLLER_BUTTON_PADDLE3,
+-   SDL_CONTROLLER_BUTTON_PADDLE4,
+-   SDL_CONTROLLER_BUTTON_TOUCHPAD,
+-   GAMEPAD_BUTTON_TRIGGERLEFT,
+-   GAMEPAD_BUTTON_TRIGGERRIGHT,
+-};
+-
+-// Items in the following button lists are ordered according to gamepad_buttons
+-// above.
+-static const char *xbox360_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "A",
+-    "B",
+-    "X",
+-    "Y",
+-    "BACK",
+-    "GUIDE",
+-    "START",
+-    "LSB",
+-    "RSB",
+-    "LB",
+-    "RB",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "LT",
+-    "RT",
+-};
+-
+-static const char *xboxone_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "A",
+-    "B",
+-    "X",
+-    "Y",
+-    "VIEW",
+-    "XBOX",
+-    "MENU",
+-    "LSB",
+-    "RSB",
+-    "LB",
+-    "RB",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "PROFILE",
+-    "P1",
+-    "P2",
+-    "P3",
+-    "P4",
+-    "",
+-    "LT",
+-    "RT",
+-};
+-
+-static const char *ps3_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "X",
+-    "CIRCLE",
+-    "SQUARE",
+-    "TRIANGLE",
+-    "SELECT",
+-    "PS",
+-    "START",
+-    "L3",
+-    "R3",
+-    "L1",
+-    "R1",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "L2",
+-    "R2",
+-};
+-
+-static const char *ps4_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "X",
+-    "CIRCLE",
+-    "SQUARE",
+-    "TRIANGLE",
+-    "SHARE",
+-    "PS",
+-    "OPTIONS",
+-    "L3",
+-    "R3",
+-    "L1",
+-    "R1",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "TOUCH",
+-    "L2",
+-    "R2",
+-};
+-
+-static const char *ps5_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "X",
+-    "CIRCLE",
+-    "SQUARE",
+-    "TRIANGLE",
+-    "SHARE",
+-    "PS",
+-    "OPTIONS",
+-    "L3",
+-    "R3",
+-    "L1",
+-    "R1",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "MUTE",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "TOUCH",
+-    "L2",
+-    "R2",
+-};
+-
+-static const char *switchpro_buttons[GAMEPAD_BUTTON_MAX] =
+-{
+-    "B",
+-    "A",
+-    "Y",
+-    "X",
+-    "MINUS",
+-    "HOME",
+-    "PLUS",
+-    "LSB",
+-    "RSB",
+-    "L",
+-    "R",
+-    "DPAD U",
+-    "DPAD D",
+-    "DPAD L",
+-    "DPAD R",
+-    "CAPTURE",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "",
+-    "ZL",
+-    "ZR",
+-};
+-
+ static int PhysicalForVirtualButton(int vbutton)
+ {
+     if (vbutton < NUM_VIRTUAL_BUTTONS)
+@@ -343,48 +153,20 @@ static void ClearVariablesUsingButton(int physbutton)
+ 
+ // Called in response to SDL events when the prompt window is open:
+ 
+-static int EventCallback(SDL_Event *event, TXT_UNCAST_ARG(joystick_input))
++static int EventCallbackGamepad(txt_pad_event_t *event,
++                                TXT_UNCAST_ARG(joystick_input))
+ {
+     TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+ 
+     // Got the joystick button press?
+ 
+-    if (event->type == SDL_JOYBUTTONDOWN)
++    if (event->pad != joystick_index)
+     {
+-        int vbutton, physbutton;
+-
+-        // Before changing anything, remap button configuration into
+-        // canonical form, to avoid conflicts.
+-        CanonicalizeButtons();
+-
+-        vbutton = VirtualButtonForVariable(joystick_input->variable);
+-        physbutton = event->jbutton.button;
+-
+-        if (joystick_input->check_conflicts)
+-        {
+-            ClearVariablesUsingButton(physbutton);
+-        }
+-
+-        // Set mapping.
+-        *joystick_input->variable = vbutton;
+-        joystick_physical_buttons[vbutton] = physbutton;
+-
+-        TXT_CloseWindow(joystick_input->prompt_window);
+-        return 1;
++        return 0;
+     }
+ 
+-    return 0;
+-}
+-
+-static int EventCallbackGamepad(SDL_Event *event,
+-                                TXT_UNCAST_ARG(joystick_input))
+-{
+-    TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+-
+-    // Got the joystick button press?
+-
+-    if (event->type == SDL_CONTROLLERBUTTONDOWN ||
+-        event->type == SDL_CONTROLLERAXISMOTION)
++    if ((event->type == TXT_PAD_BUTTON && event->value) ||
++        event->type == TXT_PAD_AXIS)
+     {
+         int vbutton, physbutton, axis;
+ 
+@@ -393,14 +175,14 @@ static int EventCallbackGamepad(SDL_Event *event,
+         CanonicalizeButtons();
+ 
+         vbutton = VirtualButtonForVariable(joystick_input->variable);
+-        axis = event->caxis.axis;
++        axis = event->which;
+ 
+-        if (event->type == SDL_CONTROLLERAXISMOTION &&
+-            (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+-             axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
+-            event->caxis.value > TRIGGER_THRESHOLD)
++        if (event->type == TXT_PAD_AXIS &&
++            (axis == SM_CONTROLLER_TRIGGERLEFT ||
++             axis == SM_CONTROLLER_TRIGGERRIGHT) &&
++            event->value > TRIGGER_THRESHOLD)
+         {
+-            if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT)
++            if (axis == SM_CONTROLLER_TRIGGERLEFT)
+             {
+                 physbutton = GAMEPAD_BUTTON_TRIGGERLEFT;
+             }
+@@ -409,9 +191,9 @@ static int EventCallbackGamepad(SDL_Event *event,
+                 physbutton = GAMEPAD_BUTTON_TRIGGERRIGHT;
+             }
+         }
+-        else if (event->type == SDL_CONTROLLERBUTTONDOWN)
++        else if (event->type == TXT_PAD_BUTTON)
+         {
+-            physbutton = event->cbutton.button;
++            physbutton = event->which;
+         }
+         else
+         {
+@@ -437,26 +219,10 @@ static int EventCallbackGamepad(SDL_Event *event,
+ // When the prompt window is closed, disable the event callback function;
+ // we are no longer interested in receiving notification of events.
+ 
+-static void PromptWindowClosed(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(joystick))
+-{
+-    TXT_CAST_ARG(SDL_Joystick, joystick);
+-
+-    SDL_JoystickClose(joystick);
+-    TXT_SDL_SetEventCallback(NULL, NULL);
+-    SDL_JoystickEventState(SDL_DISABLE);
+-    SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
+-}
+-
+ static void PromptWindowClosedGamepad(TXT_UNCAST_ARG(widget),
+-                                      TXT_UNCAST_ARG(joystick))
++                                      TXT_UNCAST_ARG(unused))
+ {
+-    TXT_CAST_ARG(SDL_GameController, joystick);
+-
+-    SDL_GameControllerClose(joystick);
+     TXT_SDL_SetEventCallback(NULL, NULL);
+-    SDL_JoystickEventState(SDL_DISABLE);
+-    SDL_GameControllerEventState(SDL_DISABLE);
+-    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+ }
+ 
+ static void OpenErrorWindow(void)
+@@ -464,60 +230,20 @@ static void OpenErrorWindow(void)
+     TXT_MessageBox(NULL, "Please configure a controller first!");
+ }
+ 
+-static void OpenPromptWindow(txt_joystick_input_t *joystick_input)
+-{
+-    txt_window_t *window;
+-    SDL_Joystick *joystick;
+-
+-    // Silently update when the shift button is held down.
+-
+-    joystick_input->check_conflicts = !TXT_GetModifierState(TXT_MOD_SHIFT);
+-
+-    if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) < 0)
+-    {
+-        return;
+-    }
+-
+-    // Check the current joystick is valid
+-
+-    joystick = SDL_JoystickOpen(joystick_index);
+-
+-    if (joystick == NULL)
+-    {
+-        OpenErrorWindow();
+-        return;
+-    }
+-
+-    // Open the prompt window
+-
+-    window = TXT_MessageBox(NULL, "Press the new button on the controller...");
+-
+-    TXT_SDL_SetEventCallback(EventCallback, joystick_input);
+-    TXT_SignalConnect(window, "closed", PromptWindowClosed, joystick);
+-    joystick_input->prompt_window = window;
+-
+-    SDL_JoystickEventState(SDL_ENABLE);
+-}
+-
+ static void OpenPromptWindowGamepad(txt_joystick_input_t *joystick_input)
+ {
+     txt_window_t *window;
+-    SDL_GameController *gamepad;
++    SM_Pad *gamepad;
+ 
+     // Silently update when the shift button is held down.
+ 
+     joystick_input->check_conflicts = !TXT_GetModifierState(TXT_MOD_SHIFT);
+ 
+-    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
+-    {
+-        return;
+-    }
+-
+     // Check the current joystick is valid
+ 
+-    gamepad = SDL_GameControllerOpen(joystick_index);
++    gamepad = SM_PadOpen(joystick_index);
+ 
+-    if (gamepad == NULL)
++    if (gamepad == NULL || !SM_PadIsController(gamepad))
+     {
+         OpenErrorWindow();
+         return;
+@@ -528,12 +254,8 @@ static void OpenPromptWindowGamepad(txt_joystick_input_t *joystick_input)
+     window = TXT_MessageBox(NULL, "Press the new button on the controller...");
+ 
+     TXT_SDL_SetEventCallback(EventCallbackGamepad, joystick_input);
+-    TXT_SignalConnect(window, "closed", PromptWindowClosedGamepad, gamepad);
++    TXT_SignalConnect(window, "closed", PromptWindowClosedGamepad, NULL);
+     joystick_input->prompt_window = window;
+-
+-    // GameController events do not fire if Joystick events are disabled.
+-    SDL_JoystickEventState(SDL_ENABLE);
+-    SDL_GameControllerEventState(SDL_ENABLE);
+ }
+ 
+ static void TXT_JoystickInputSizeCalc(TXT_UNCAST_ARG(joystick_input))
+@@ -546,100 +268,12 @@ static void TXT_JoystickInputSizeCalc(TXT_UNCAST_ARG(joystick_input))
+     joystick_input->widget.h = 1;
+ }
+ 
+-static void GetJoystickButtonDescription(int vbutton, char *buf,
+-                                         size_t buf_len)
++static void GetGamepadButtonDescription(int vbutton, char *buf, size_t buf_len)
+ {
+     M_snprintf(buf, buf_len, "BUTTON #%i",
+                PhysicalForVirtualButton(vbutton) + 1);
+ }
+ 
+-static void TXT_JoystickInputDrawer(TXT_UNCAST_ARG(joystick_input))
+-{
+-    TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+-    char buf[20];
+-    int i;
+-
+-    if (*joystick_input->variable < 0)
+-    {
+-        M_StringCopy(buf, "(none)", sizeof(buf));
+-    }
+-    else
+-    {
+-        GetJoystickButtonDescription(*joystick_input->variable,
+-                                     buf, sizeof(buf));
+-    }
+-
+-    TXT_SetWidgetBG(joystick_input);
+-    TXT_FGColor(TXT_COLOR_BRIGHT_WHITE);
+-
+-    TXT_DrawString(buf);
+-
+-    for (i = TXT_UTF8_Strlen(buf); i < JOYSTICK_INPUT_WIDTH; ++i)
+-    {
+-        TXT_DrawString(" ");
+-    }
+-}
+-
+-static int GetGamepadButtonIndex(int button)
+-{
+-    int i;
+-
+-    for (i = 0; i < arrlen(gamepad_buttons); ++i)
+-    {
+-        if (button == gamepad_buttons[i])
+-        {
+-            return i;
+-        }
+-    }
+-
+-    return -1;
+-}
+-
+-static void GetGamepadButtonDescription(int vbutton, char *buf, size_t buf_len)
+-{
+-    int index;
+-
+-    index = GetGamepadButtonIndex(PhysicalForVirtualButton(vbutton));
+-
+-    if (index < 0)
+-    {
+-        M_StringCopy(buf, "(unknown)", buf_len);
+-        return;
+-    }
+-
+-    switch (gamepad_type)
+-    {
+-        case SDL_CONTROLLER_TYPE_XBOX360:
+-            M_snprintf(buf, buf_len, "%s", xbox360_buttons[index]);
+-            break;
+-
+-        case SDL_CONTROLLER_TYPE_XBOXONE:
+-            M_snprintf(buf, buf_len, "%s", xboxone_buttons[index]);
+-            break;
+-
+-        case SDL_CONTROLLER_TYPE_PS3:
+-            M_snprintf(buf, buf_len, "%s", ps3_buttons[index]);
+-            break;
+-
+-        case SDL_CONTROLLER_TYPE_PS4:
+-            M_snprintf(buf, buf_len, "%s", ps4_buttons[index]);
+-            break;
+-
+-        case SDL_CONTROLLER_TYPE_PS5:
+-            M_snprintf(buf, buf_len, "%s", ps5_buttons[index]);
+-            break;
+-
+-        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+-            M_snprintf(buf, buf_len, "%s", switchpro_buttons[index]);
+-            break;
+-
+-        default:
+-            M_snprintf(buf, buf_len, "BUTTON #%i",
+-                       PhysicalForVirtualButton(vbutton) + 1);
+-            break;
+-    }
+-}
+-
+ static void TXT_GamepadInputDrawer(TXT_UNCAST_ARG(joystick_input))
+ {
+     TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+@@ -671,26 +305,6 @@ static void TXT_JoystickInputDestructor(TXT_UNCAST_ARG(joystick_input))
+ {
+ }
+ 
+-static int TXT_JoystickInputKeyPress(TXT_UNCAST_ARG(joystick_input), int key)
+-{
+-    TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+-
+-    if (key == KEY_ENTER)
+-    {
+-        // Open a window to prompt for the new joystick press
+-        OpenPromptWindow(joystick_input);
+-
+-        return 1;
+-    }
+-
+-    if (key == KEY_BACKSPACE || key == KEY_DEL)
+-    {
+-        *joystick_input->variable = -1;
+-    }
+-
+-    return 0;
+-}
+-
+ static int TXT_GamepadInputKeyPress(TXT_UNCAST_ARG(joystick_input), int key)
+ {
+     TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+@@ -711,19 +325,6 @@ static int TXT_GamepadInputKeyPress(TXT_UNCAST_ARG(joystick_input), int key)
+     return 0;
+ }
+ 
+-static void TXT_JoystickInputMousePress(TXT_UNCAST_ARG(widget),
+-                                        int x, int y, int b)
+-{
+-    TXT_CAST_ARG(txt_joystick_input_t, widget);
+-
+-    // Clicking is like pressing enter
+-
+-    if (b == TXT_MOUSE_LEFT)
+-    {
+-        TXT_JoystickInputKeyPress(widget, KEY_ENTER);
+-    }
+-}
+-
+ static void TXT_GamepadInputMousePress(TXT_UNCAST_ARG(widget), int x, int y,
+                                        int b)
+ {
+@@ -737,17 +338,6 @@ static void TXT_GamepadInputMousePress(TXT_UNCAST_ARG(widget), int x, int y,
+     }
+ }
+ 
+-txt_widget_class_t txt_joystick_input_class =
+-{
+-    TXT_AlwaysSelectable,
+-    TXT_JoystickInputSizeCalc,
+-    TXT_JoystickInputDrawer,
+-    TXT_JoystickInputKeyPress,
+-    TXT_JoystickInputDestructor,
+-    TXT_JoystickInputMousePress,
+-    NULL,
+-};
+-
+ txt_widget_class_t txt_gamepad_input_class =
+ {
+     TXT_AlwaysSelectable,
+@@ -765,14 +355,7 @@ txt_joystick_input_t *TXT_NewJoystickInput(int *variable)
+ 
+     joystick_input = malloc(sizeof(txt_joystick_input_t));
+ 
+-    if (use_gamepad)
+-    {
+-        TXT_InitWidget(joystick_input, &txt_gamepad_input_class);
+-    }
+-    else
+-    {
+-        TXT_InitWidget(joystick_input, &txt_joystick_input_class);
+-    }
++    TXT_InitWidget(joystick_input, &txt_gamepad_input_class);
+     joystick_input->variable = variable;
+ 
+     return joystick_input;

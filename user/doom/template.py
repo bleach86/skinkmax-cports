@@ -1,6 +1,6 @@
 pkgname = "doom"
 pkgver = "3.1.1"
-pkgrel = 0
+pkgrel = 1
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Doom alone, as heretic
@@ -12,9 +12,15 @@ makedepends = [
     "libgusmidi-devel",
     "libopl3-devel",
     "libskinkmax-devel",
+    "libskinkmax-txt-devel",
 ]
 # the shareware episode, so it plays as installed
-depends = ["doom-wad-shareware", "libgusmidi>=1.0-r2", "libskinkmax>=1.2"]
+depends = [
+    "doom-wad-shareware",
+    "libgusmidi>=1.0-r2",
+    "libskinkmax-txt>=1.1",
+    "libskinkmax>=1.2-r1",
+]
 pkgdesc = "Doom on Skink Max's framebuffer, its sound on the GUS and OPL3"
 license = "GPL-2.0-or-later"
 url = "https://www.chocolate-doom.org"
@@ -44,6 +50,8 @@ def pre_build(self):
 
 def install(self):
     self.install_bin("build-skinkmax/doom/doom")
+    # chocolate-setup, Doom's: its sound, controls and the IWAD to play
+    self.install_bin("build-skinkmax/doom/doom-setup")
     # Chocolate Doom's menu entry and icon, as doom
     self.install_file(
         self.files_path / "doom.desktop", "usr/share/applications"
@@ -51,4 +59,12 @@ def install(self):
     self.install_file(
         "data/doom.png",
         "usr/share/icons/hicolor/128x128/apps",
+    )
+    self.install_file(
+        self.files_path / "doom-setup.desktop", "usr/share/applications"
+    )
+    self.install_file(
+        "data/setup.png",
+        "usr/share/icons/hicolor/128x128/apps",
+        name="doom-setup.png",
     )

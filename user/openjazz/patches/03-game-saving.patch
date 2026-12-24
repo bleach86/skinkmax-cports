@@ -1,0 +1,804 @@
+From f2aed10f444180734e12b374807bbae16f5185d3 Mon Sep 17 00:00:00 2001
+From: Carsten Teibes <dev@f4ke.de>
+Date: Wed, 20 May 2026 12:35:12 +0200
+Subject: [PATCH] feat: Implement game saving This is compatible with the
+ original engine, but some fields are not used yet, since their purpose is
+ still unknown. Currently this hardcodes the player name, in the future the
+ filemenu should offer text editing.
+
+---
+ src/io/file.cpp            |  52 +++---
+ src/io/file.h              |  11 +-
+ src/jj1/level/jj1level.cpp |   6 +
+ src/jj1/level/jj1level.h   |   1 +
+ src/jj1/save/jj1save.cpp   | 332 ++++++++++++++++++++++++++++---------
+ src/jj1/save/jj1save.h     |  34 +++-
+ src/level/level.cpp        |  27 ++-
+ src/level/level.h          |   1 +
+ src/menu/filemenu.cpp      |  13 +-
+ src/menu/gamemenu.cpp      |  14 +-
+ 10 files changed, 357 insertions(+), 134 deletions(-)
+
+diff --git a/src/io/file.cpp b/src/io/file.cpp
+index 2e563394..aaa98cdd 100644
+--- a/src/io/file.cpp
++++ b/src/io/file.cpp
+@@ -256,7 +256,7 @@ unsigned char File::loadChar () {
+ }
+ 
+ 
+-void File::storeChar (unsigned char val) {
++void File::storeChar (const unsigned char val) {
+ 
+ 	fputc(val, file);
+ 
+@@ -304,7 +304,7 @@ unsigned short int File::loadShort (unsigned short int max) {
+ }
+ 
+ 
+-void File::storeShort (unsigned short int val) {
++void File::storeShort (const unsigned short int val) {
+ 
+ 	fputc(val & 255, file);
+ 	fputc(val >> 8, file);
+@@ -331,7 +331,7 @@ signed int File::loadInt () {
+ }
+ 
+ 
+-void File::storeInt (signed int val) {
++void File::storeInt (const signed int val) {
+ 
+ 	unsigned int uval;
+ 
+@@ -345,7 +345,32 @@ void File::storeInt (signed int val) {
+ }
+ 
+ 
+-void File::storeData (void* data, int length) {
++/**
++ * Load a string with given length from the file.
++ *
++ * @return The new string
++ */
++char * File::loadString (int length) {
++	char *string = new char[length + 1];
++	int res = fread(string, 1, length, file);
++
++	if (res != length)
++		LOG_ERROR("Could not read whole string (%d of %d bytes read)", res, length);
++
++	string[length] = '\0';
++
++	return string;
++}
++
++
++void File::storeString (const char *string) {
++	int length = strlen(string);
++
++	storeData(string, length);
++}
++
++
++void File::storeData (const void* data, int length) {
+ 
+ 	if(!forWriting) {
+ 		LOG_ERROR("File %s not opened for writing!", filePath);
+@@ -539,25 +564,6 @@ char * File::loadFileName () {
+ }
+ 
+ 
+-
+-/**
+- * Load a string with given length from the file.
+- *
+- * @return The new string
+- */
+-char * File::loadString (int length) {
+-	char *string = new char[length + 1];
+-	int res = fread(string, 1, length, file);
+-
+-	if (res != length)
+-		LOG_ERROR("Could not read whole string (%d of %d bytes read)", res, length);
+-
+-	string[length] = '\0';
+-
+-	return string;
+-}
+-
+-
+ /**
+  * Load RLE compressed graphical data from the file.
+  *
+diff --git a/src/io/file.h b/src/io/file.h
+index 837460af..815ad419 100644
+--- a/src/io/file.h
++++ b/src/io/file.h
+@@ -65,20 +65,21 @@ class File {
+ 		void               seek        (int offset, bool reset = false);
+ 		int                tell        ();
+ 		unsigned char      loadChar    ();
+-		void               storeChar   (unsigned char val);
++		void               storeChar   (const unsigned char val);
+ 		unsigned short int loadShort   ();
+ 		unsigned short int loadShort   (unsigned short int max);
+-		void               storeShort  (unsigned short int val);
++		void               storeShort  (const unsigned short int val);
+ 		signed int         loadInt     ();
+-		void               storeInt    (signed int val);
+-		void               storeData   (void* data, int length);
++		void               storeInt    (const signed int val);
++		char*              loadString  (int length);
++		void               storeString (const char *string);
++		void               storeData   (const void* data, int length);
+ 		unsigned char*     loadBlock   (int length);
+ 		unsigned char*     loadRLE     (int length, bool checkSize = true);
+ 		void               skipRLE     ();
+ 		unsigned char*     loadLZ      (int compressedLength, int length);
+ 		char*              loadTerminatedString (int maxSize = 0);
+ 		char*              loadFileName();
+-		char*              loadString  (int length);
+ 		SDL_Surface*       loadSurface (int width, int height, bool checkSize = true);
+ 		unsigned char*     loadPixels  (int length);
+ 		unsigned char*     loadPixels  (int length, int key);
+diff --git a/src/jj1/level/jj1level.cpp b/src/jj1/level/jj1level.cpp
+index 79e37aca..bc5bfcd2 100644
+--- a/src/jj1/level/jj1level.cpp
++++ b/src/jj1/level/jj1level.cpp
+@@ -39,6 +39,7 @@
+ #include "jj1level.h"
+ #include "jj1levelplayer.h"
+ #include "jj1/jj1episodeutils.h"
++#include "jj1/save/jj1save.h"
+ 
+ #include "game/game.h"
+ #include "game/gamemode.h"
+@@ -926,3 +927,8 @@ int JJ1Level::play () {
+ 	return E_NONE;
+ 
+ }
++
++bool JJ1Level::handleSave (int slot) {
++	auto save = std::make_unique<JJ1Save>(setup.characterName, worldNum, levelNum, getDifficulty());
++	return save->save(slot);
++}
+diff --git a/src/jj1/level/jj1level.h b/src/jj1/level/jj1level.h
+index d9d1fa62..74a35a80 100644
+--- a/src/jj1/level/jj1level.h
++++ b/src/jj1/level/jj1level.h
+@@ -251,6 +251,7 @@ class JJ1Level : public Level {
+ 		int  load (char* fileName, bool checkpoint);
+ 		int  step ();
+ 		void draw ();
++		bool handleSave (int slot) override;
+ 
+ 	public:
+ 		JJ1EventPath path[PATHS]; ///< Pre-defined event movement paths
+diff --git a/src/jj1/save/jj1save.cpp b/src/jj1/save/jj1save.cpp
+index 098248a1..653f7810 100644
+--- a/src/jj1/save/jj1save.cpp
++++ b/src/jj1/save/jj1save.cpp
+@@ -6,7 +6,7 @@
+  * Part of the OpenJazz project
+  *
+  * @par Licence:
+- * Copyright (c) 2015-2024 Carsten Teibes
++ * Copyright (c) 2015-2026 Carsten Teibes
+  *
+  * OpenJazz is distributed under the terms of
+  * the GNU General Public License, version 2.0
+@@ -22,135 +22,311 @@
+ 
+ /* This algorithm has been found out by CYBERDEViL by analysing the Assembly in
+  * DoxBox-X. For more information see: https://codeberg.org/CYBERDEV/JJSave/
++ * It has been further verified by disassembling the executable in GHIDRA
+  */
+ 
+ namespace {
+-	constexpr int multiplicatorField = 256; // 0x100
++	constexpr int multiplicatorGarbage = 2000;
++	constexpr int multiplicatorData = 0x100; // 256
++
++	constexpr int creatorLength = 5;
++	constexpr const char *endMessage = "figured diz partly out! -OpenJazz";
++
++	struct KeyGenerator {
++		KeyGenerator() : key(0), state(0) {}
++		KeyGenerator(unsigned int initialSeed) {
++			seed(initialSeed);
++		}
++		KeyGenerator(time_t &timepoint) {
++			seedFromTime(timepoint);
++		}
++
++		// seed
++		void seed(unsigned int value) {
++			key = value >> 16; // upper bits
++			state = value; // lower bits
++		}
++		void seedFromTime(time_t &timepoint) {
++			struct tm* tm_info = localtime(&timepoint);
++			int ts_h = tm_info->tm_hour;
++			int ts_m = tm_info->tm_min;
++			int ts_s = tm_info->tm_sec;
++
++			key = (ts_s << 8) | 0; // we ignore hundredths of a second
++			state = (ts_h << 8) | ts_m;
++		}
++
++		// get
++		unsigned short value() {
++			keyIterate();
++
++			unsigned short val = key;
++			//LOG_TRACE("value: 0x%04X", val);
++
++			return val;
++		}
++		unsigned short valueWithSalt(unsigned int salt) {
++			keyIterate();
++
++			unsigned short val = (key * salt) >> 16; // use upper bits
++			//LOG_TRACE("valueWithSalt(%d): 0x%04X", salt, val);
++
++			return val;
++		}
++
++		// state
++		unsigned int getKey() {
++			return (key << 16) | state;
++		}
++		void keyIterate() {
++			// multiplicator
++			constexpr int magic = 0x8405; // 33797
++
++			//unsigned short oldKey = key;
++			//unsigned short oldState = state;
++
++			// calculate keys
++			unsigned int buffer = state * magic;
++			unsigned short val1 = (buffer >> 16) + state * 2056 + key * 5;
++			unsigned short val2 = (val1 >> 8) + ((key & 0xFF) + (key << 5)) * 4;
++
++			// set new values
++			key = (val2 << 8) | (val1 & 0xFF);
++			state = buffer + 1; // use lower bits
++
++			//LOG_TRACE("KeyIterate key: 0x%04X -> 0x%04X | state: 0x%04X -> 0x%04X",
++			//	oldKey, key, oldState, state);
++		}
++
++		unsigned short key, state;
++	};
+ }
+ 
+-static void keyIterate(unsigned short &key1, unsigned short &key2) {
+-	// multiplicators
+-	constexpr int m1 = 33797; // 0x8405
+-	constexpr int m2 = 2056; // 0x808
+-	constexpr int m3 = 5;
+-	constexpr int m4 = 4;
+-
+-	//LOG_TRACE("FROM key1, key2: 0x%04X, 0x%04X\n", key1, key2);
+-
+-	// save value
+-	unsigned short oldKey2 = key2;
+-
+-	// calculate keys
+-	unsigned int keyBuffer = key1 * m1;
+-	key2 = keyBuffer + 1; // use lower bits
+-	unsigned short part1 = keyBuffer >> 16; // use upper bits
+-	unsigned short part2 = key1 * m2;
+-	unsigned short part3 = oldKey2 * m3;
+-	unsigned short val1 = part1 + part2 + part3;
+-	part1 = val1 >> 8; // use upper bit
+-	part2 = (unsigned char)oldKey2 + (oldKey2 << m3);
+-	unsigned short val2 = part1 + part2 * m4;
+-	key1 = val2 * multiplicatorField | (unsigned char)val1; // add lower bit
+-
+-	//LOG_TRACE("TO key1, key2: 0x%04X, 0x%04X\n", key1, key2);
++JJ1Save::JJ1Save() :
++	valid(false), name(nullptr) {
+ }
+ 
+-static unsigned short dataOffset(unsigned short key, bool skipGarbage = false) {
+-	// multiplicators
+-	constexpr int mData = 2000; // 0x7D0
++JJ1Save::JJ1Save(const char* saveName, int planet, int level, difficultyType difficulty) :
++	valid(true), planet(planet), level(level), difficulty(difficulty) {
+ 
+-	unsigned short offset;
++	name = new char[17];
++	strncpy(name, saveName, 17);
++	name[16] = '\0';
+ 
+-	if(skipGarbage) {
+-		// return offset to data
+-		offset = (key * mData) >> 16;
+-	} else {
+-		// return next data field
+-		offset = (key * multiplicatorField) >> 16;
+-	}
+-	//LOG_TRACE("SKIP offset: 0x%04X\n", offset);
++	for(int i = 0; i < 5; i++)
++		unknown[i] = 0;
++}
+ 
+-	return offset;
++JJ1Save::~JJ1Save () {
++	delete[] name;
+ }
+ 
+-JJ1Save::JJ1Save (const char* fileName) :
+-	valid(false) {
++bool JJ1Save::load (int slot) {
++	valid = false;
+ 
+ 	FilePtr file;
+-	LOG_TRACE("Save: %s", fileName);
++
++	if(name)
++		delete[] name;
++
++	char *fileName = makeFileName(slot);
+ 
+ 	try {
+-		file = std::make_unique<File>(fileName, PATH_TYPE_GAME);
++		// FIXME: only allow game and config
++		file = std::make_unique<File>(fileName, PATH_TYPE_ANY);
+ 	} catch (int e) {
+ 		name = createString("empty");
+-		return;
++		delete[] fileName;
++
++		return false;
+ 	}
+ 
+-	// First load player's name
++	LOG_TRACE("Loading savefile: %s", fileName);
++	delete[] fileName;
+ 
++	// First load player's name
+ 	name = file->loadString(16);
+ 	lowercaseString(name);
+ 
+ 	// Use termination marker as magic
+-
+ 	if (file->loadChar() != 0x1A) {
+-		LOG_WARN("Wrong save magic.");
++		LOG_WARN("Wrong savefile magic.");
+ 		delete[] name;
+ 		name = createString("invalid");
+-		return;
++		return false;
+ 	}
+ 
+-	// Read creation time for initial key generation
+-
+-	int m = file->loadChar();
+-	int h = file->loadChar();
+-	int t = file->loadChar();
+-	int s = file->loadChar();
+-	LOG_MAX("Save creation time: %02d:%02d:%02d:%02d.", h, m, s, t);
++	// Read creation time for initial key
++	unsigned int key = file->loadInt();
+ 
+-	unsigned short key1 = m | (h << 8);
+-	unsigned short key2 = t | (s << 8);
++	int h = (key >> 8) & 0xFF;
++	int m = key & 0xFF;
++	int s = key >> 24;
++	int t = (key >> 16) & 0xFF;
++	LOG_MAX("Savefile creation time: %02d:%02d:%02d.%02d", h, m, s, t);
+ 
+-	// Calculate offset from keys
+-	keyIterate(key1, key2);
++	KeyGenerator gen(key);
+ 
+ 	// Seek to data offset
+-	file->seek(dataOffset(key1, true));
++	file->seek(gen.valueWithSalt(multiplicatorGarbage));
+ 
+ 	// Read keys for data entries
+-	key1 = file->loadShort();
+-	key2 = file->loadShort();
++	key = file->loadInt();
++	gen.seed(key);
+ 
+ 	// Read XOR'ed values
+ 	auto readValue = [&]() -> unsigned short {
+-		keyIterate(key1, key2);
+-		unsigned short bit = dataOffset(key1);
++		unsigned short bit = gen.valueWithSalt(multiplicatorData);
+ 		unsigned short val = file->loadShort();
+ 
+-		// Switch keys
+-		auto tmp = key2;
+-		key2 = key1;
+-		key1 = tmp;
+-
+ 		return val ^ bit;
+ 	};
+ 
+ 	level = readValue();
+ 	planet = readValue();
+ 	difficulty = static_cast<difficultyType>(readValue());
++	LOG_TRACE("Loaded planet = %d, level = %d, difficulty = %d", planet, level, +difficulty);
++
++	// TODO: Find out about the 5 unknown fields
++	unknown[0] = readValue();
++	unknown[1] = readValue();
++	unknown[2] = readValue();
++	worldDisplay = readValue();
++	unknown[3] = readValue();
++	unknown[4] = readValue();
++
++	// FIXME: calculation is not 100%
++	int num1, num2;
++	if(worldDisplay < 99) {
++		num1 = worldDisplay + 1;
++		num2 = 1;
++	} else {
++		worldDisplay++;
++		num1 = worldDisplay / 10;
++		num2 = worldDisplay % 10;
++	}
++	LOG_MAX("Savefile World Display: %d-%d", num1, num2);
++	LOG_MAX("Unknown savefile fields: %d %d %d %d %d", unknown[0], unknown[1], unknown[2], unknown[3], unknown[4]);
+ 
+-	LOG_TRACE("Saved planet = %d, level = %d, difficulty = %d", planet, level, +difficulty);
+-
+-	// TODO: Find out about the next 6 unknown fields
+-	for(int i = 0; i < 6; i++)
+-		unknown[i] = readValue();
++	// Seek to end of message
++	file->seek(file->getSize() - creatorLength - 1, true);
++	char *creator = file->loadString(creatorLength);
++	bool isJJ1 = strncmp(creator, "arjan", creatorLength) == 0;
++	bool isOJ = strncmp(creator, "nJazz", creatorLength) == 0;
++	delete[] creator;
+ 
+-	LOG_MAX("Unknown save fields: %d %d %d %d %d %d", unknown[0], unknown[1], unknown[2], unknown[3], unknown[4], unknown[5]);
++	LOG_TRACE("Savefile created by %s", isJJ1 ? "original engine" :
++		isOJ ? "OpenJazz" : "unknown/J1E");
+ 
+ 	valid = true;
++	return true;
+ }
+ 
++std::unique_ptr<JJ1Save> JJ1Save::fromSlot(int slot) {
++	auto save = std::make_unique<JJ1Save>();
++	save->load(slot);
++	return save;
++}
+ 
+-JJ1Save::~JJ1Save () {
+-	delete[] name;
++bool JJ1Save::save(int slot) {
++	if(!valid) {
++		LOG_ERROR("Invalid save data.");
++
++		return false;
++	}
++
++	FilePtr file;
++	char *fileName = makeFileName(slot);
++	LOG_TRACE("Saving savefile: %s", fileName);
++
++	try {
++		file = std::make_unique<File>(fileName, PATH_TYPE_CONFIG, true);
++	} catch (int e) {
++		LOG_ERROR("Could not open save file '%s' for writing", fileName);
++		delete[] fileName;
++
++		return false;
++	}
++	delete[] fileName;
++
++	// Write uppercase save name
++	char *saveName = createString(name);
++	uppercaseString(saveName);
++	file->storeString(saveName);
++	// Pad with spaces
++	for (int i = strlen(saveName); i < 16; i++) {
++		file->storeChar(' ');
++	}
++	delete[] saveName;
++
++	// Magic terminator
++	file->storeChar(0x1A);
++
++	// Timestamp from current time
++	time_t now = time(nullptr);
++	KeyGenerator gen(now);
++	file->storeInt(gen.getKey());
++
++	// Write garbage bytes up to data offset
++	int garbageCount = gen.valueWithSalt(multiplicatorGarbage);
++	for (int i = 0; i < garbageCount; i++) {
++#if WRITE_GARBAGE
++		file->storeChar(gen.valueWithSalt(multiplicatorData));
++#else
++		gen.keyIterate();
++		file->storeChar(0);
++#endif
++	}
++
++	// Write data section keys
++	file->storeInt(gen.getKey());
++
++	// Write XOR'ed values
++	auto writeValue = [&](unsigned short value) {
++		unsigned short bit = gen.valueWithSalt(multiplicatorData);
++
++		file->storeShort(value ^ bit);
++	};
++
++	// write known fields
++	writeValue(level);
++	writeValue(planet);
++	writeValue(+difficulty);
++	LOG_TRACE("Saved planet = %d, level = %d, difficulty = %d", planet, level, +difficulty);
++
++	// write unknown fields
++	writeValue(unknown[0]);
++	writeValue(unknown[1]);
++	writeValue(unknown[2]);
++
++	// write display number "23-2" (unused by OJ)
++	writeValue(232);
++
++	// write unknown fields
++	writeValue(unknown[3]);
++	writeValue(unknown[4]);
++
++#ifdef WRITE_GARBAGE
++	// Write garbage bytes up to message
++	garbageCount = gen.valueWithSalt(1000);
++	for (int i = 0; i < garbageCount; i++)
++		file->storeChar(gen.valueWithSalt(multiplicatorData));
++#else
++	// just separate the message
++	file->storeChar(0);
++#endif
++
++	// write message
++	file->storeString(endMessage);
++
++	// write end marker
++	file->storeChar(0);
++
++	return true;
++}
++
++char *JJ1Save::makeFileName(int slot) {
++	char* fileName = createString("SAVE.0");
++	fileName[5] += slot;
++	return fileName;
+ }
+diff --git a/src/jj1/save/jj1save.h b/src/jj1/save/jj1save.h
+index bd506813..d89d727b 100644
+--- a/src/jj1/save/jj1save.h
++++ b/src/jj1/save/jj1save.h
+@@ -6,7 +6,7 @@
+  * Part of the OpenJazz project
+  *
+  * @par Licence:
+- * Copyright (c) 2015-2024 Carsten Teibes
++ * Copyright (c) 2015-2026 Carsten Teibes
+  *
+  * OpenJazz is distributed under the terms of
+  * the GNU General Public License, version 2.0
+@@ -20,23 +20,47 @@
+ #include "io/file.h"
+ #include "types.h"
+ 
++// Class
++
+ class JJ1Save {
+ 
++	public:
++		JJ1Save(); // default (invalid until file loaded)
++		JJ1Save(const char* saveName, int planet, int level, difficultyType difficulty);
++		~JJ1Save();
++
++		bool load(int slot);
++		static std::unique_ptr<JJ1Save> fromSlot(int slot); // factory
++		bool save(int slot);
++
++		bool isValid() const;
++		const char* getName() const;
++		int getPlanet() const;
++		int getLevel() const;
++		difficultyType getDifficulty() const;
++
+ 	private:
+ 		JJ1Save(const JJ1Save&); // non construction-copyable
+ 		JJ1Save& operator=(const JJ1Save&); // non copyable
+ 
+-	public:
+-		explicit JJ1Save (const char* fileName);
+-		~JJ1Save ();
++		char *makeFileName(int slot);
+ 
+ 		bool valid;
+ 		char* name;
+ 		int planet;
+ 		int level;
+ 		difficultyType difficulty;
+-		int unknown[6];
++		int worldDisplay;
++		int unknown[5];
+ 
+ };
+ 
++// Inline Functions
++
++inline bool JJ1Save::isValid() const { return valid; }
++inline const char* JJ1Save::getName() const { return name; }
++inline int JJ1Save::getPlanet() const { return planet; }
++inline int JJ1Save::getLevel() const { return level; }
++inline difficultyType JJ1Save::getDifficulty() const { return difficulty; }
++
+ #endif
+diff --git a/src/level/level.cpp b/src/level/level.cpp
+index 1b029bf9..447f7f74 100644
+--- a/src/level/level.cpp
++++ b/src/level/level.cpp
+@@ -270,9 +270,9 @@ void Level::drawOverlay (unsigned char bg, bool menu, int option,
+ 
+ 		for (count = 0; count < 5; count++) {
+ 
+-			// Gray out Save (unimplemented) FIXME: needs to be disabled generally in multiplayer
++			// Gray out Load and Save in multiplayer
+ 
+-			if (count == 1) {
++			if (multiplayer && (count == 1 || count == 2)) {
+ 
+ 				video.drawRect((canvasW >> 1) - 68, (canvasH >> 1) + (count << 4) - 48, 132, 15, textPalIndex);
+ 
+@@ -307,6 +307,7 @@ int Level::select (bool& menu, int option) {
+ 		case 0: // Continue
+ 
+ 			menu = false;
++			playConfirmSound();
+ 
+ 			break;
+ 
+@@ -314,16 +315,22 @@ int Level::select (bool& menu, int option) {
+ 
+ 			if (!multiplayer) {
+ 
++				playConfirmSound();
++
+ 				int ret = fileMenu.main(true, false);
+ 				if (ret == E_QUIT) return E_QUIT;
+ 				if (ret >= 0) {
+-					// TODO
++					if (handleSave(ret))
++						playConfirmSound();
++					else
++						playSound(SE::OW);
+ 				}
+ 
+ 				// Restore level palette
+ 				video.setPalette(palette);
+ 
+-			}
++			} else
++				playSound(SE::OW);
+ 
+ 			break;
+ 
+@@ -331,16 +338,20 @@ int Level::select (bool& menu, int option) {
+ 
+ 			if (!multiplayer) {
+ 
++				playConfirmSound();
++
+ 				int ret = fileMenu.main(false, false);
+ 				if (ret == E_QUIT) return E_QUIT;
+ 				if (ret >= 0) {
++					playConfirmSound();
+ 					return E_LOAD0 + ret;
+ 				}
+ 
+ 				// Restore level palette
+ 				video.setPalette(palette);
+ 
+-			}
++			} else
++				playSound(SE::OW);
+ 
+ 			break;
+ 
+@@ -348,6 +359,8 @@ int Level::select (bool& menu, int option) {
+ 
+ 			if (!multiplayer) {
+ 
++				playConfirmSound();
++
+ 				bool wasSlow = setup.slowMotion;
+ 
+ 				if (setupMenu.setupMain() == E_QUIT) return E_QUIT;
+@@ -358,12 +371,14 @@ int Level::select (bool& menu, int option) {
+ 				// Restore level palette
+ 				video.setPalette(palette);
+ 
+-			}
++			} else
++				playSound(SE::OW);
+ 
+ 			break;
+ 
+ 		case 4: // Quit game
+ 
++			playConfirmSound();
+ 			return E_RETURN;
+ 
+ 	}
+diff --git a/src/level/level.h b/src/level/level.h
+index f53f4f03..2cb7d4c1 100644
+--- a/src/level/level.h
++++ b/src/level/level.h
+@@ -125,6 +125,7 @@ class Level {
+ 			unsigned char textPalIndex, unsigned char selectedTextPalIndex,
+ 			int textPalSpan);
+ 		int  loop          (bool& menu, int& option, bool& message);
++		virtual bool handleSave (int /*slot*/) { return false; }
+ 
+ 	public:
+ 		explicit Level(Game* owner);
+diff --git a/src/menu/filemenu.cpp b/src/menu/filemenu.cpp
+index 7adef109..9c860de5 100644
+--- a/src/menu/filemenu.cpp
++++ b/src/menu/filemenu.cpp
+@@ -35,18 +35,15 @@ int FileMenu::main (bool forSaving, bool showCustom) {
+ 
+ 	// load save games
+ 
+-	char* fileName = createString("SAVE.0");
+-	for (int i = 0; i < 4; i++) {
+-		save[i] = std::make_unique<JJ1Save>(fileName);
+-		fileName[5]++;
+-	}
+-	delete[] fileName;
++	for (int i = 0; i < 4; i++)
++		save[i] = JJ1Save::fromSlot(i);
+ 
+-	const char *loadGameOptions[5] = {save[0]->name, save[1]->name, save[2]->name, save[3]->name, "custom"};
++	const char *loadGameOptions[5] = { save[0]->getName(), save[1]->getName(),
++		save[2]->getName(), save[3]->getName(), "custom"};
+ 
+ 	auto fileChosen = [&]() -> bool {
+ 		if (chosen < 4 && !forSaving) {
+-			if(!save[chosen]->valid) {
++			if(!save[chosen]->isValid()) {
+ 				playSound(SE::WAIT);
+ 
+ 				return false;
+diff --git a/src/menu/gamemenu.cpp b/src/menu/gamemenu.cpp
+index 113ec888..a92ccb8f 100644
+--- a/src/menu/gamemenu.cpp
++++ b/src/menu/gamemenu.cpp
+@@ -41,15 +41,11 @@
+ 
+ static bool getSaveData(int slot, int &lvl, int &plnt, difficultyType &dffclty) {
+ 	// load save game
+-	char* fileName = createString("SAVE.0");
+-	fileName[5] += slot;
+-	auto save = std::make_unique<JJ1Save>(fileName);
+-	delete[] fileName;
+-
+-	if(save->valid) {
+-		lvl = save->level;
+-		plnt = save->planet;
+-		dffclty = save->difficulty;
++	auto save = JJ1Save::fromSlot(slot);
++	if(save->isValid()) {
++		lvl = save->getLevel();
++		plnt = save->getPlanet();
++		dffclty = save->getDifficulty();
+ 
+ 		return true;
+ 	}

@@ -1,6 +1,6 @@
 pkgname = "openjazz"
 pkgver = "20260301"
-pkgrel = 0
+pkgrel = 1
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -32,7 +32,12 @@ sha256 = "d7630650f67a1b2d9eb9823005f1efc8876b54f3757e68d88384d917155d8a2a"
 # the music, Epic's MASI modules, on the Gravis Ultrasound, libmikmod's
 # GUS driver playing them, the card mixing them, in place of the bundled
 # psmplug (patches/01-skinkmax.patch); mixed in software with the effects
-# when another program has the card. The data in
+# when another program has the card. The player's palette made opaque,
+# as the screen's, so that the player's sprite isn't searched colour by
+# colour each frame (02). Saving from the game's menu, upstream's
+# f2aed10 of 20 May 2026, after this release (03): the level, planet and
+# difficulty, in the DOS game's save format; with <ctime>, which it uses
+# and musl doesn't bring in by its other headers (04). The data in
 # /usr/share/games/openjazz, jazz-shareware's or a player's own in
 # ~/.local/share/openjazz; each player's settings and saves in
 # ~/.config/openjazz
@@ -41,6 +46,11 @@ tool_flags = {
     "CXXFLAGS": ["-O3", "-flto"],
     "LDFLAGS": ["-flto"],
 }
+# The game's code reads and writes the DOS game's 16-bit formats with
+# sums that overflow signed ints, wrapping as on a PC (the save files'
+# key generator, as the game saves), which the int hardening turns into a
+# trap (SIGILL)
+hardening = ["!int"]
 # no tests
 options = ["!check"]
 

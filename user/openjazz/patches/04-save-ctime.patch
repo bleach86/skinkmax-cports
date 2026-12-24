@@ -1,0 +1,14 @@
+diff --git a/src/jj1/save/jj1save.cpp b/src/jj1/save/jj1save.cpp
+--- a/src/jj1/save/jj1save.cpp
++++ b/src/jj1/save/jj1save.cpp
+@@ -20,6 +20,10 @@
+ #include "util.h"
+ #include "io/log.h"
+ 
++// time_t, time() and localtime(), which glibc brings in by the other
++// headers and musl doesn't
++#include <ctime>
++
+ /* This algorithm has been found out by CYBERDEViL by analysing the Assembly in
+  * DoxBox-X. For more information see: https://codeberg.org/CYBERDEV/JJSave/
+  * It has been further verified by disassembling the executable in GHIDRA

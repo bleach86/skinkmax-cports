@@ -1,0 +1,21 @@
+diff --git a/src/jj1/level/jj1levelplayer.cpp b/src/jj1/level/jj1levelplayer.cpp
+index 92b16a1..3617d2c 100644
+--- a/src/jj1/level/jj1levelplayer.cpp
++++ b/src/jj1/level/jj1levelplayer.cpp
+@@ -70,8 +70,15 @@ JJ1LevelPlayer::JJ1LevelPlayer (Player* parent, Anim** newAnims, unsigned char s
+ 
+ 	// Create the player's palette
+ 
+-	for (count = 0; count < MAX_PALETTE_COLORS; count++)
++	for (count = 0; count < MAX_PALETTE_COLORS; count++) {
+ 		palette[count].r = palette[count].g = palette[count].b = count;
++#if OJ_SDL3 || OJ_SDL2
++		// Opaque, as the logical palette's: left unset, the colours
++		// matched none of the screen's exactly, and blits searched for
++		// the nearest of each, each frame
++		palette[count].a = 0xFF;
++#endif
++	}
+ 
+ 
+ 	// Fur colours

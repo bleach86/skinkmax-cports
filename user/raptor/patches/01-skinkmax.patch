@@ -1047,7 +1047,7 @@ index 1f38a70..46d5288 100644
      int x;                  // X POS OF SEG
      int y;                  // Y POS OF SEG
 diff --git a/src/glbapi.cpp b/src/glbapi.cpp
-index cc3500d..bb7394a 100644
+index cc3500d..156a227 100644
 --- a/src/glbapi.cpp
 +++ b/src/glbapi.cpp
 @@ -9,6 +9,7 @@
@@ -1075,11 +1075,11 @@ index cc3500d..bb7394a 100644
 +			/*
 +			* Raptor on Skink Max: then where the packages put it
 +			*/
-+			sprintf(filenamelc, "%s%s%04u.glb", RAP_DataPath(), "file", filenum);
++			sprintf(filenamelc, "%s%s%04u.glb", RAP_GameDataPath(), "file", filenum);
 +			if (!access(filenamelc, 0))
 +				strcpy(filename, filenamelc);
 +			else
-+				sprintf(filename, "%s%s%04u.GLB", RAP_DataPath(), prefix, filenum);
++				sprintf(filename, "%s%s%04u.GLB", RAP_GameDataPath(), prefix, filenum);
 +			
 +			handle = fopen(filename, permissions);
 +		}
@@ -2154,7 +2154,7 @@ index 814d7b5..bf23f0c 100644
              capslock = 1;
      }
 diff --git a/src/loadsave.cpp b/src/loadsave.cpp
-index 2b819aa..909ef06 100644
+index 2b819aa..936fe60 100644
 --- a/src/loadsave.cpp
 +++ b/src/loadsave.cpp
 @@ -1,1130 +1,1188 @@
@@ -4228,7 +4228,7 @@ index 2b819aa..909ef06 100644
 +go, as SDL_GetPrefPath("", "Raptor") has it on Linux: $XDG_DATA_HOME/Raptor/,
 +or ~/.local/share/Raptor/, made if it isn't there; NULL if it can't be
 + ***************************************************************************/
-+static char*
++char*
 +RAP_PrefPath(
 +    void
 +)
@@ -4456,7 +4456,7 @@ index 2b819aa..909ef06 100644
 +        return 1;
 +
 +    // Raptor on Skink Max: the data the packages install, after the player's
-+    sprintf(buffer, "%s%s", RAP_DataPath(), filename);
++    sprintf(buffer, "%s%s", RAP_GameDataPath(), filename);
 +
 +    if (!access(buffer, 0))
 +        return 1;
@@ -4465,11 +4465,11 @@ index 2b819aa..909ef06 100644
 +}
 +
 +/***************************************************************************
-+RAP_DataPath() - Raptor on Skink Max: where the packages put the game's
++RAP_GameDataPath() - Raptor on Skink Max: where the packages put the game's
 +data (raptor-shareware's trigger the shareware's GLB files)
 + ***************************************************************************/
 +const char*
-+RAP_DataPath(
++RAP_GameDataPath(
 +    void 
 +)
 +{
@@ -4477,14 +4477,15 @@ index 2b819aa..909ef06 100644
  }
 \ No newline at end of file
 diff --git a/src/loadsave.h b/src/loadsave.h
-index c078e8f..d78e3f5 100644
+index c078e8f..f09cd82 100644
 --- a/src/loadsave.h
 +++ b/src/loadsave.h
-@@ -36,6 +36,7 @@ const char* RAP_SetupFilename(void);
+@@ -36,6 +36,8 @@ const char* RAP_SetupFilename(void);
  void RAP_WriteDefaultSetup(void);
  const char* RAP_GetPath(void);
  int RAP_CheckFileInPath(const char* filename);
-+const char* RAP_DataPath(void);
++const char* RAP_GameDataPath(void);
++char* RAP_PrefPath(void);
  
  void RAP_ClearPlayer(void);
  int RAP_IsSaveFile(PLAYEROBJ *in_plr);

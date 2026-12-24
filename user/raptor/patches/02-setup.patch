@@ -1,0 +1,155 @@
+diff --git a/include/textscreen/include/txt_sdl.h b/include/textscreen/include/txt_sdl.h
+index 629dc58..02ff29b 100644
+--- a/include/textscreen/include/txt_sdl.h
++++ b/include/textscreen/include/txt_sdl.h
+@@ -18,17 +18,23 @@
+ #ifndef TXT_SDL_H
+ #define TXT_SDL_H
+ 
+-// The textscreen API itself doesn't need SDL; however, SDL needs its
+-// headers included where main() is defined.
++// Raptor on Skink Max: no SDL, its textscreen on libskinkmax-txt
++// (txt_skinkmax.c), so no SDL events: the callback is given each pad
++// button pressed, its number in SDL's game controller order (as
++// SDL_CONTROLLERBUTTONDOWN's cbutton.button)
+ 
+-#include "SDL.h"
++// What SDL.h brought in that textscreen's headers use (txt_main.h's
++// size_t and va_list)
++
++#include <stdarg.h>
++#include <stddef.h>
+ 
+ // Event callback function type: a function of this type can be used
+ // to intercept events in the textscreen event processing loop.  
+ // Returning 1 will cause the event to be eaten; the textscreen code
+ // will not see it.
+ 
+-typedef int (*TxtSDLEventCallbackFunc)(SDL_Event *event, void *user_data);
++typedef int (*TxtSDLEventCallbackFunc)(int button, void *user_data);
+ 
+ // Set a callback function to call in the SDL event loop.  Useful for
+ // intercepting events.  Pass callback=NULL to clear an existing
+diff --git a/src/setup/se_main.cpp b/src/setup/se_main.cpp
+index 9fee225..99baff1 100644
+--- a/src/setup/se_main.cpp
++++ b/src/setup/se_main.cpp
+@@ -10,7 +10,7 @@
+ #define PATH_MAX        4096
+ #endif // __GNUC__
+ 
+-#include "SDL_filesystem.h"
++#include "../loadsave.h"
+ #include "textscreen.h"
+ #include "se_prefapi.h"
+ #include "se_main.h"
+@@ -232,7 +232,7 @@ const char* RAP_DataPath(void)
+ 	gethome = (char*)SDL_AndroidGetExternalStoragePath();
+ 	strcat(gethome, "/");
+ #else
+-	gethome = SDL_GetPrefPath("", "Raptor");
++	gethome = RAP_PrefPath();                              // Skink Max: the game's, as SDL_GetPrefPath's
+ #endif //__ANDROID__
+ 
+ 	if (gethome != NULL)
+@@ -249,7 +249,7 @@ const char* RAP_DataPath(void)
+ 		hasdatapath = 1;
+ 
+ #ifndef __ANDROID__
+-		SDL_free(gethome);
++		free(gethome);
+ #endif //__ANDROID__
+ 	}
+ 	else
+diff --git a/src/setup/se_txt_joyinput.cpp b/src/setup/se_txt_joyinput.cpp
+index e59d3a5..cf66a0f 100644
+--- a/src/setup/se_txt_joyinput.cpp
++++ b/src/setup/se_txt_joyinput.cpp
+@@ -16,7 +16,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "SDL_gamecontroller.h"
++#include <libskinkmax.h>
+ 
+ #include "doomkeys.h"
+ #include "se_input.h"
+@@ -138,14 +138,14 @@ static void ClearVariablesUsingButton(int physbutton)
+ }
+ 
+ // Called in response to SDL events when the prompt window is open:
++// Raptor on Skink Max, each pad button pressed (txt_sdl.h)
+ 
+-static int EventCallback(SDL_Event* event, TXT_UNCAST_ARG(joystick_input))
++static int EventCallback(int button, TXT_UNCAST_ARG(joystick_input))
+ {
+     TXT_CAST_ARG(txt_joystick_input_t, joystick_input);
+ 
+     // Got the joystick button press?
+ 
+-    if (event->type == SDL_CONTROLLERBUTTONDOWN)
+     {
+         int vbutton, physbutton;
+ 
+@@ -154,7 +154,7 @@ static int EventCallback(SDL_Event* event, TXT_UNCAST_ARG(joystick_input))
+         CanonicalizeButtons();
+ 
+         vbutton = VirtualButtonForVariable(joystick_input->variable);
+-        physbutton = event->cbutton.button;
++        physbutton = button;
+ 
+         if (joystick_input->check_conflicts)
+         {
+@@ -210,12 +210,10 @@ static int EventCallback(SDL_Event* event, TXT_UNCAST_ARG(joystick_input))
+ 
+ static void PromptWindowClosed(TXT_UNCAST_ARG(widget), TXT_UNCAST_ARG(joystick))
+ {
+-    TXT_CAST_ARG(SDL_GameController, joystick);
+-
+-    SDL_GameControllerClose(joystick);
++    // Skink Max: the pad stays open, textscreen's (txt_skinkmax.c) till
++    // TXT_Shutdown
+     TXT_SDL_SetEventCallback(NULL, NULL);
+     //SDL_JoystickEventState(SDL_DISABLE);
+-    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+     
+     TXT_LockJoyInputAll(0);
+ }
+@@ -244,7 +242,7 @@ static void OpenPromptWindow(txt_joystick_input_t* joystick_input)
+ {
+     txt_window_t* window;
+     txt_window_action_t* close_button;
+-    SDL_GameController* joystick;
++    SM_Pad* joystick;
+ 
+     TXT_LockJoyInputAll(1);
+ 
+@@ -252,16 +250,12 @@ static void OpenPromptWindow(txt_joystick_input_t* joystick_input)
+ 
+     joystick_input->check_conflicts = !TXT_GetModifierState(TXT_MOD_SHIFT);
+ 
+-    if (SDL_Init(SDL_INIT_GAMECONTROLLER) < 0)
+-    {
+-        return;
+-    }
+-
+-    // Check the current joystick is valid
++    // Check the current joystick is valid: Skink Max, a game controller
++    // (textscreen's own already, txt_skinkmax.c)
+ 
+-    joystick = SDL_GameControllerOpen(joystick_index);
++    joystick = SM_PadOpen(joystick_index);
+ 
+-    if (joystick == NULL)
++    if (joystick == NULL || !SM_PadIsController(joystick))
+     {
+         OpenErrorWindow();
+         return;
+@@ -282,7 +276,6 @@ static void OpenPromptWindow(txt_joystick_input_t* joystick_input)
+     TXT_SignalConnect(window, "closed", PromptWindowClosed, joystick);
+     joystick_input->prompt_window = window;
+ 
+-    SDL_GameControllerEventState(SDL_ENABLE);
+     TXT_SetWidgetFocus(getcontroljoystickwindow, 1);
+ 
+     TXT_SetWindowAction(window, TXT_HORIZ_CENTER, close_button);

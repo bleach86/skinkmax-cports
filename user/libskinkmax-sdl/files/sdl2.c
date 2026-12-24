@@ -979,3 +979,41 @@ int SDL_ConvertAudio(SDL_AudioCVT *cvt)
 	cvt->len_cvt = (int)(out_frames * cvt->dst_channels * 2);
 	return 0;
 }
+
+void SDL_MixAudioFormat(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format,
+						Uint32 len, int volume)
+{
+	Uint32 i;
+
+	if (volume <= 0)
+		return;
+	if (volume > SDL_MIX_MAXVOLUME)
+		volume = SDL_MIX_MAXVOLUME;
+	switch (format)
+	{
+	case AUDIO_S8:
+		for (i = 0; i < len; i++)
+		{
+			int v = (Sint8)dst[i] + (Sint8)src[i] * volume / SDL_MIX_MAXVOLUME;
+
+			dst[i] = (Uint8)(Sint8)(v > 127 ? 127 : v < -128 ? -128 : v);
+		}
+		break;
+	case AUDIO_S16SYS:
+		for (i = 0; i + 1 < len; i += 2)
+		{
+			Sint16 a, b;
+			int v;
+
+			memcpy(&a, dst + i, 2);
+			memcpy(&b, src + i, 2);
+			v = a + b * volume / SDL_MIX_MAXVOLUME;
+			a = (Sint16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+			memcpy(dst + i, &a, 2);
+		}
+		break;
+	default:
+		smsdl_set_error("can't mix audio format 0x%x", format);
+		break;
+	}
+}

@@ -1,6 +1,6 @@
 pkgname = "libskinkmax-sdl"
-pkgver = "1.0"
-pkgrel = 2
+pkgver = "1.1"
+pkgrel = 0
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]

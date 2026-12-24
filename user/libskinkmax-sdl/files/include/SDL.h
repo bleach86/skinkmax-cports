@@ -672,6 +672,19 @@ int SDL_GameControllerRumble(SDL_GameController *gamecontroller,
 
 typedef Uint16 SDL_AudioFormat;
 
+/* SDL 2's: a format's bits, and whether it's float, big-endian or signed */
+#define SDL_AUDIO_MASK_BITSIZE (0xFF)
+#define SDL_AUDIO_MASK_DATATYPE (1 << 8)
+#define SDL_AUDIO_MASK_ENDIAN (1 << 12)
+#define SDL_AUDIO_MASK_SIGNED (1 << 15)
+#define SDL_AUDIO_BITSIZE(x) (x & SDL_AUDIO_MASK_BITSIZE)
+#define SDL_AUDIO_ISFLOAT(x) (x & SDL_AUDIO_MASK_DATATYPE)
+#define SDL_AUDIO_ISBIGENDIAN(x) (x & SDL_AUDIO_MASK_ENDIAN)
+#define SDL_AUDIO_ISSIGNED(x) (x & SDL_AUDIO_MASK_SIGNED)
+#define SDL_AUDIO_ISINT(x) (!SDL_AUDIO_ISFLOAT(x))
+#define SDL_AUDIO_ISLITTLEENDIAN(x) (!SDL_AUDIO_ISBIGENDIAN(x))
+#define SDL_AUDIO_ISUNSIGNED(x) (!SDL_AUDIO_ISSIGNED(x))
+
 #define AUDIO_U8 0x0008
 #define AUDIO_S8 0x8008
 #define AUDIO_U16LSB 0x0010
@@ -759,6 +772,13 @@ int SDL_BuildAudioCVT(SDL_AudioCVT *cvt, SDL_AudioFormat src_format,
 					  SDL_AudioFormat dst_format, Uint8 dst_channels,
 					  int dst_rate);
 int SDL_ConvertAudio(SDL_AudioCVT *cvt);
+
+#define SDL_MIX_MAXVOLUME 128
+
+/* src's len bytes of samples added to dst's, at a volume of 0 to
+ * SDL_MIX_MAXVOLUME, clipped, as SDL 2's: 8- or 16-bit signed */
+void SDL_MixAudioFormat(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format,
+						Uint32 len, int volume);
 
 #ifdef __cplusplus
 }

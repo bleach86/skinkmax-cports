@@ -1,6 +1,6 @@
 pkgname = "libopl3"
 pkgver = "1.0"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_use_env = True
 pkgdesc = "Library for Skink Max's OPL3"

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -42,11 +43,60 @@ void opl3_unlock(void)
 	pthread_mutex_unlock(&lock);
 }
 
+/* The clock the waits count: on RISC-V the time CSR, read in a few cycles
+   where clock_gettime takes microseconds (longer than the waits it times),
+   at the device tree's timebase; elsewhere, or without one, CLOCK_MONOTONIC
+   in nanoseconds (clock_hz 0) */
+static uint64_t clock_hz;
+static uint64_t access_counts = OPL3_ACCESS_NS; /* an access in its counts */
+static pthread_once_t clock_once = PTHREAD_ONCE_INIT;
+
+static void clock_init(void)
+{
+#if defined(__riscv)
+	unsigned char b[4];
+	FILE *f = fopen("/proc/device-tree/cpus/timebase-frequency", "rb");
+
+	if (!f)
+		return;
+	if (fread(b, 1, 4, f) == 4)
+		clock_hz = (uint64_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+	fclose(f);
+	/* Rounded up: an access takes at least the bus cycle */
+	if (clock_hz)
+		access_counts =
+			(OPL3_ACCESS_NS * clock_hz + 999999999u) / 1000000000u;
+#endif
+}
+
+static inline uint64_t now(void)
+{
+	struct timespec t;
+
+#if defined(__riscv)
+	if (clock_hz) {
+		uint64_t v;
+
+		__asm__ volatile("rdtime %0" : "=r"(v));
+		return v;
+	}
+#endif
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+static void wait_until(uint64_t end)
+{
+	while (now() < end)
+		;
+}
+
 int opl3_open(void)
 {
 	void *p;
 	int fd;
 
+	pthread_once(&clock_once, clock_init);
 	if (ports)
 		return 0;
 	fd = open("/dev/opl3", O_RDWR | O_CLOEXEC);
@@ -83,46 +133,32 @@ int opl3_is_open(void)
 	return ports != NULL;
 }
 
-static int64_t now_ns(void)
-{
-	struct timespec t;
-
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
-
-static void wait_until(int64_t end)
-{
-	while (now_ns() < end)
-		;
-}
-
 void opl3_wait(unsigned accesses)
 {
 	if (accesses)
-		wait_until(now_ns() + (int64_t)accesses * OPL3_ACCESS_NS);
+		wait_until(now() + accesses * access_counts);
 }
 
 unsigned opl3_in(unsigned port)
 {
-	int64_t start = now_ns();
+	uint64_t start = now();
 	unsigned value;
 
 	if (!ports)
 		return 0xff;
 	value = ports[port & 3];
-	wait_until(start + OPL3_ACCESS_NS);
+	wait_until(start + access_counts);
 	return value;
 }
 
 void opl3_out(unsigned port, unsigned value)
 {
-	int64_t start = now_ns();
+	uint64_t start = now();
 
 	if (!ports)
 		return;
 	ports[port & 3] = (uint8_t)value;
-	wait_until(start + OPL3_ACCESS_NS);
+	wait_until(start + access_counts);
 }
 
 void opl3_write(unsigned reg, unsigned value, unsigned addr_wait,

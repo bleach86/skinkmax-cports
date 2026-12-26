@@ -24,8 +24,9 @@ checkdepends = ["check-devel", "python-pytest", "bash"]
 pkgdesc = "Input abstraction library for Wayland and X"
 license = "MIT"
 url = "https://www.freedesktop.org/wiki/Software/libinput"
-source = f"https://gitlab.freedesktop.org/libinput/libinput/-/archive/{pkgver[:-3]}/libinput-{pkgver[:-3]}.tar.gz"
-sha256 = "b6749bf6f1890f6631c0a70a027c35fec9d2e096a39f720548896e41474a9854"
+# GitLab's archive of the tag; its .tar.gz link serves this same bzip2 file
+source = f"https://gitlab.freedesktop.org/libinput/libinput/-/archive/{pkgver[:-3]}/libinput-{pkgver[:-3]}.tar.bz2"
+sha256 = "01414457befc3d1c68a328ebe01eacec8e7077a4ff08e181f5659daf9f50930e"
 
 
 def post_install(self):

@@ -10,4 +10,4 @@ all: libskinkmax.so.1
 
 libskinkmax.so.1: $(OBJS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -Wl,-soname,libskinkmax.so.1 \
-		-Wl,-Bsymbolic-functions -o $@ $(OBJS) -lasound -lpthread
+		-Wl,-Bsymbolic-functions -o $@ $(OBJS) -lasound -linput -lpthread

@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -35,6 +37,8 @@
 #include <linux/input.h>
 #include <linux/kd.h>
 #include <linux/vt.h>
+
+#include <libinput.h>
 
 #include "libskinkmax.h"
 
@@ -444,77 +448,245 @@ int SM_EventPaths(char paths[][32], int max)
 	return found;
 }
 
-static int mouse_fd = -1;
+/* The mouse goes through libinput, as on the desktop, so that its speed
+ * and acceleration are the same in a game as there */
+static struct libinput *mouse_li;
+static struct libinput_device *mouse_dev;
 static unsigned mouse_buttons;
+static double mouse_left_x, mouse_left_y;
+static int mouse_wheel_v120;
+
+/* skinkmax-config's settings, libinput's own: ACCEL_SPEED= (-1 to 1) and
+ * ACCEL_PROFILE= (adaptive or flat) in /etc/default/mouse, libinput's
+ * defaults without them; read again as the file changes */
+#define MOUSE_DIR "/etc/default"
+#define MOUSE_FILE "mouse"
+static int mouse_watch = -1;
+
+static int mouse_open_restricted(const char *path, int flags, void *data)
+{
+	int fd = open(path, flags | O_CLOEXEC);
+
+	(void)data;
+	return fd < 0 ? -errno : fd;
+}
+
+static void mouse_close_restricted(int fd, void *data)
+{
+	(void)data;
+	close(fd);
+}
+
+static const struct libinput_interface mouse_interface = {
+	mouse_open_restricted,
+	mouse_close_restricted,
+};
+
+static void mouse_settings(void)
+{
+	enum libinput_config_accel_profile profile =
+		libinput_device_config_accel_get_default_profile(mouse_dev);
+	double speed = libinput_device_config_accel_get_default_speed(mouse_dev);
+	char line[64], name[16];
+	double value;
+	FILE *f = fopen(MOUSE_DIR "/" MOUSE_FILE, "r");
+
+	if (f)
+	{
+		while (fgets(line, sizeof(line), f))
+		{
+			if (sscanf(line, "ACCEL_SPEED=%lf", &value) == 1 &&
+				value >= -1 && value <= 1)
+				speed = value;
+			else if (sscanf(line, "ACCEL_PROFILE=%15[a-z]", name) == 1)
+			{
+				if (!strcmp(name, "flat"))
+					profile = LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT;
+				else if (!strcmp(name, "adaptive"))
+					profile = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
+			}
+		}
+		fclose(f);
+	}
+	libinput_device_config_accel_set_profile(mouse_dev, profile);
+	libinput_device_config_accel_set_speed(mouse_dev, speed);
+	printf("%s: mouse %s, speed %.2f, %s\n", GAME,
+		   libinput_device_get_name(mouse_dev),
+		   libinput_device_config_accel_get_speed(mouse_dev),
+		   libinput_device_config_accel_get_profile(mouse_dev) ==
+				   LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
+			   ? "flat"
+			   : "adaptive");
+}
+
+/* The settings again if skinkmax-config has written them */
+static void mouse_settings_changed(void)
+{
+	char buf[sizeof(struct inotify_event) + NAME_MAX + 1]
+		__attribute__((aligned(__alignof__(struct inotify_event))));
+	ssize_t n, i;
+	int changed = 0;
+
+	if (mouse_watch < 0)
+		return;
+	while ((n = read(mouse_watch, buf, sizeof(buf))) > 0)
+	{
+		for (i = 0; i < n;)
+		{
+			struct inotify_event *ev = (struct inotify_event *)(buf + i);
+
+			if (ev->len && !strcmp(ev->name, MOUSE_FILE))
+				changed = 1;
+			i += sizeof(*ev) + ev->len;
+		}
+	}
+	if (changed)
+		mouse_settings();
+}
 
 int SM_MouseOpen(void)
 {
 	unsigned long rel[REL_MAX / (8 * sizeof(long)) + 1];
 	unsigned long key[KEY_MAX / (8 * sizeof(long)) + 1];
 	char paths[64][32];
-	int n, i, fd;
+	struct libinput_event *ev;
+	int n, i, fd, is_mouse;
 
-	if (mouse_fd >= 0)
+	if (mouse_dev)
 		return 0;
 	n = SM_EventPaths(paths, 64);
-	for (i = 0; i < n && mouse_fd < 0; i++)
+	for (i = 0; i < n && !mouse_dev; i++)
 	{
 		fd = open(paths[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0)
 			continue;
 		memset(rel, 0, sizeof(rel));
 		memset(key, 0, sizeof(key));
-		if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
-			ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
-			SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
-			SM_HasBit(key, BTN_LEFT))
-		{
-			mouse_fd = fd;
-			printf("%s: mouse on %s\n", GAME, paths[i]);
-		}
-		else
-		{
-			close(fd);
-		}
+		is_mouse = ioctl(fd, EVIOCGBIT(EV_REL, sizeof(rel)), rel) >= 0 &&
+				   ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) >= 0 &&
+				   SM_HasBit(rel, REL_X) && SM_HasBit(rel, REL_Y) &&
+				   SM_HasBit(key, BTN_LEFT);
+		close(fd);
+		if (!is_mouse)
+			continue;
+		if (!mouse_li)
+			mouse_li = libinput_path_create_context(&mouse_interface, NULL);
+		if (mouse_li)
+			mouse_dev = libinput_path_add_device(mouse_li, paths[i]);
 	}
-	if (mouse_fd < 0)
+	if (!mouse_dev)
+	{
+		if (mouse_li)
+			libinput_unref(mouse_li);
+		mouse_li = NULL;
 		printf("%s: no mouse (none, or no access to /dev/input)\n", GAME);
-	return mouse_fd < 0 ? -1 : 0;
+		return -1;
+	}
+	libinput_device_ref(mouse_dev);
+	/* its DEVICE_ADDED */
+	libinput_dispatch(mouse_li);
+	while ((ev = libinput_get_event(mouse_li)))
+		libinput_event_destroy(ev);
+	mouse_settings();
+	mouse_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (mouse_watch >= 0 &&
+		inotify_add_watch(mouse_watch, MOUSE_DIR,
+						  IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE) < 0)
+	{
+		close(mouse_watch);
+		mouse_watch = -1;
+	}
+	return 0;
 }
 
 int SM_MouseFd(void)
 {
-	return mouse_fd;
+	return mouse_li ? libinput_get_fd(mouse_li) : -1;
+}
+
+/* libinput's movement, in whole counts, the parts left over kept for the
+ * next */
+static void mouse_motion(struct libinput_event_pointer *p, int *dx, int *dy)
+{
+	int x, y;
+
+	mouse_left_x += libinput_event_pointer_get_dx(p);
+	mouse_left_y += libinput_event_pointer_get_dy(p);
+	x = (int)mouse_left_x;
+	y = (int)mouse_left_y;
+	mouse_left_x -= x;
+	mouse_left_y -= y;
+	*dx += x;
+	*dy += y;
+}
+
+/* The wheel's clicks, up positive as in evdev */
+static int mouse_clicks(struct libinput_event_pointer *p)
+{
+	int clicks;
+
+	if (!libinput_event_pointer_has_axis(p,
+										 LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
+		return 0;
+	mouse_wheel_v120 -= (int)libinput_event_pointer_get_scroll_value_v120(
+		p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+	clicks = mouse_wheel_v120 / 120;
+	mouse_wheel_v120 -= clicks * 120;
+	return clicks;
+}
+
+/* Button n of libinput's BTN_ code: 0 left, 1 right, 2 middle, 3 side,
+   4 extra, or -1 */
+static int mouse_button(struct libinput_event_pointer *p, int *pressed)
+{
+	uint32_t code = libinput_event_pointer_get_button(p);
+
+	*pressed = libinput_event_pointer_get_button_state(p) ==
+			   LIBINPUT_BUTTON_STATE_PRESSED;
+	if (code < BTN_LEFT || code > BTN_EXTRA)
+		return -1;
+	if (code <= BTN_MIDDLE)
+	{
+		unsigned bit = 1u << (code - BTN_LEFT);
+
+		if (*pressed)
+			mouse_buttons |= bit;
+		else
+			mouse_buttons &= ~bit;
+	}
+	return code - BTN_LEFT;
 }
 
 void SM_PollMouse(int *dx, int *dy, unsigned *buttons, int *wheel)
 {
-	struct input_event ie[32];
-	ssize_t n, i;
+	struct libinput_event *ev;
+	int pressed;
 
 	*dx = *dy = *wheel = 0;
-	if (mouse_fd >= 0)
+	if (mouse_li)
 	{
-		while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
+		mouse_settings_changed();
+		libinput_dispatch(mouse_li);
+		while ((ev = libinput_get_event(mouse_li)))
 		{
-			for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
+			struct libinput_event_pointer *p =
+				libinput_event_get_pointer_event(ev);
+
+			switch (libinput_event_get_type(ev))
 			{
-				if (ie[i].type == EV_REL && ie[i].code == REL_X)
-					*dx += ie[i].value;
-				else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
-					*dy += ie[i].value;
-				else if (ie[i].type == EV_REL && ie[i].code == REL_WHEEL)
-					*wheel += ie[i].value;
-				else if (ie[i].type == EV_KEY && ie[i].value != 2 &&
-						 ie[i].code >= BTN_LEFT && ie[i].code <= BTN_MIDDLE)
-				{
-					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
-					if (ie[i].value)
-						mouse_buttons |= bit;
-					else
-						mouse_buttons &= ~bit;
-				}
+			case LIBINPUT_EVENT_POINTER_MOTION:
+				mouse_motion(p, dx, dy);
+				break;
+			case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
+				*wheel += mouse_clicks(p);
+				break;
+			case LIBINPUT_EVENT_POINTER_BUTTON:
+				mouse_button(p, &pressed);
+				break;
+			default:
+				break;
 			}
+			libinput_event_destroy(ev);
 		}
 	}
 	*buttons = mouse_buttons;
@@ -526,46 +698,44 @@ void SM_PollMouseEvents(void (*moved)(int dx, int dy),
 						void (*button)(int n, int pressed),
 						void (*wheel)(int clicks))
 {
-	struct input_event ie[32];
-	ssize_t n, i;
-	int dx = 0, dy = 0;
+	struct libinput_event *ev;
+	int dx = 0, dy = 0, n, pressed, clicks;
 
-	if (mouse_fd < 0)
+	if (!mouse_li)
 		return;
-	while ((n = read(mouse_fd, ie, sizeof(ie))) >= (ssize_t)sizeof(ie[0]))
+	mouse_settings_changed();
+	libinput_dispatch(mouse_li);
+	while ((ev = libinput_get_event(mouse_li)))
 	{
-		for (i = 0; i < n / (ssize_t)sizeof(ie[0]); i++)
-		{
-			if (ie[i].type == EV_REL && ie[i].code == REL_X)
-				dx += ie[i].value;
-			else if (ie[i].type == EV_REL && ie[i].code == REL_Y)
-				dy += ie[i].value;
-			else if ((ie[i].type == EV_REL && ie[i].code == REL_WHEEL) ||
-					 (ie[i].type == EV_KEY && ie[i].value != 2 &&
-					  ie[i].code >= BTN_LEFT && ie[i].code <= BTN_EXTRA))
-			{
-				if ((dx || dy) && moved)
-					moved(dx, dy);
-				dx = dy = 0;
-				if (ie[i].type == EV_REL)
-				{
-					if (wheel)
-						wheel(ie[i].value);
-				}
-				else
-				{
-					unsigned bit = 1u << (ie[i].code - BTN_LEFT);
+		struct libinput_event_pointer *p = libinput_event_get_pointer_event(ev);
 
-					/* SM_PollMouse's three */
-					if (ie[i].value)
-						mouse_buttons |= bit & 7;
-					else
-						mouse_buttons &= ~bit;
-					if (button)
-						button(ie[i].code - BTN_LEFT, ie[i].value != 0);
-				}
-			}
+		switch (libinput_event_get_type(ev))
+		{
+		case LIBINPUT_EVENT_POINTER_MOTION:
+			mouse_motion(p, &dx, &dy);
+			break;
+		case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
+			clicks = mouse_clicks(p);
+			if (!clicks)
+				break;
+			if ((dx || dy) && moved)
+				moved(dx, dy);
+			dx = dy = 0;
+			if (wheel)
+				wheel(clicks);
+			break;
+		case LIBINPUT_EVENT_POINTER_BUTTON:
+			if ((dx || dy) && moved)
+				moved(dx, dy);
+			dx = dy = 0;
+			n = mouse_button(p, &pressed);
+			if (n >= 0 && button)
+				button(n, pressed);
+			break;
+		default:
+			break;
 		}
+		libinput_event_destroy(ev);
 	}
 	if ((dx || dy) && moved)
 		moved(dx, dy);

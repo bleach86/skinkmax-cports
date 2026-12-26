@@ -11,7 +11,8 @@
  *              on a fatal signal
  *   keyboard : that console's, read raw (K_MEDIUMRAW): Linux keycodes
  *   mouse    : the first event device with X and Y movement and a left
- *              button
+ *              button, through libinput, at skinkmax-config's speed and
+ *              acceleration
  *   pads     : the event devices with X and Y axes and a joystick's or
  *              a pad's buttons
  *   screen   : /dev/fb0, in an 8-bit or a 32-bit mode two pages high,
@@ -88,10 +89,13 @@ int SM_HasBit(const unsigned long *bits, int bit);
 
 /* ----------------------------------------------------------------- mouse */
 
-/* The mouse: 0, or -1 without one (printed either way) */
+/* The mouse: 0, or -1 without one (printed either way). Its movement is
+   libinput's, at the speed and with the acceleration skinkmax-config sets
+   (ACCEL_SPEED= and ACCEL_PROFILE= in /etc/default/mouse), read as it
+   opens and again as they change */
 int SM_MouseOpen(void);
-/* Its descriptor, readable when it has moved (for poll), or -1 without
-   one */
+/* Its descriptor, libinput's, readable when it has moved (for poll), or
+   -1 without one */
 int SM_MouseFd(void);
 /* The movement and wheel since the last call, and the buttons held
    (bit 0 left, 1 right, 2 middle) */

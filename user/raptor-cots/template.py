@@ -1,4 +1,4 @@
-pkgname = "raptor"
+pkgname = "raptor-cots"
 pkgver = "0.8.2"
 pkgrel = 10
 archs = ["riscv64"]

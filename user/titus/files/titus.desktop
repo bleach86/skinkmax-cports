@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Titus the Fox
+GenericName=Platform game
+Comment=Titus the Fox: To Marrakech and Back, on OpenTitus
+TryExec=titus
+Exec=titus
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;titus;fox;opentitus;

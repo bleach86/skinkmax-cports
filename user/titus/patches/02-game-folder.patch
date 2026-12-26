@@ -1,0 +1,33 @@
+--- a/opentitus.c
++++ b/opentitus.c
+@@ -66,6 +66,10 @@
+ #include "original.h"
+ #include "objects.h"
+ 
++#ifdef SKINKMAX
++#include "skinkmax.h"
++#endif
++
+ int main(int argc, char *argv[]) {
+ 
+     int retval;
+@@ -129,11 +133,18 @@
+ 
+     int retval;
+ 
++#ifdef SKINKMAX
++    const char *config = skinkmax_config();
++    if (config == NULL)
++        return -1;
++    retval = readconfig((char *)config);
++#else
+     retval = readconfig(OPENTITUS_CONFIG_FILE);
++#endif
+     if (retval < 0)
+         return retval;
+ 
+-#ifdef AUDIO_ENABLED
++#if defined(AUDIO_ENABLED) && !defined(SKINKMAX)
+     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO) != 0) {
+         printf("Unable to initialize SDL: %s\n", SDL_GetError());
+         return TITUS_ERROR_SDL_ERROR;

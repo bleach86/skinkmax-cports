@@ -1,0 +1,41 @@
+--- a/src/player.c
++++ b/src/player.c
+@@ -141,11 +141,11 @@
+     if (keystate[KEY_F1] && (RESETLEVEL_FLAG == 0)) { //F1 = suicide
+         CASE_DEAD_IM(level);
+         RESETLEVEL_FLAG--;
+-        return;
++        return 0;
+     }
+     if (keystate[KEY_F2]) { //F2 = game over
+         GAMEOVER_FLAG = true;
+-        return;
++        return 0;
+     }
+     if (keystate[KEY_E]) { //E = display energy
+         BAR_FLAG = 50;
+@@ -187,7 +187,7 @@
+         }
+         player->sprite.x += (player->sprite.speedX >> 4);
+         player->sprite.y += (player->sprite.speedY >> 4);
+-        return;
++        return 0;
+     }
+ 
+     if (CHOC_FLAG != 0) {
+@@ -361,6 +361,7 @@
+             FUME_FLAG = 0;
+         }
+     }
++    return 0;
+ }
+ 
+ CASE_DEAD_IM (TITUS_level *level) {
+@@ -720,6 +721,7 @@
+         CARRY_FLAG = false;
+         return object;
+     }
++    return NULL;
+ }
+ 
+ 

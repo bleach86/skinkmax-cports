@@ -1,0 +1,161 @@
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -26,7 +26,6 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <SDL/SDL.h>
+-#include <SDL/SDL_mixer.h>
+ #include <SDL/SDL_audio.h>
+ #include "audio.h"
+ #include "globals.h"
+@@ -36,6 +35,10 @@
+ #include "opl.h"
+ #include "common.h"
+ 
++#ifdef SKINKMAX
++#include "skinkmax.h"
++#endif
++
+ 
+ #define ADLIB_DATA_COUNT 10
+ #define ADLIB_INSTRUMENT_COUNT 19
+@@ -396,6 +399,8 @@
+     unsigned int tmp2; //Next offset
+     ADLIB_DATA *aad = &(sdl_player_data.aad);
+     unsigned char *raw_data = aad->data;
++    if (raw_data == NULL)
++        return 0;
+     if (song_type[song_number] == 0) { //0: level music, 1: bonus
+         last_song = song_number;
+     }
+@@ -403,7 +408,7 @@
+ 
+     //Load instruments
+     j = INS_OFFSET;
+-	SDL_LockAudio();
++	OPL_Lock();
+ 
+     for (i = 0; i < song_number; i++) {
+         do {
+@@ -484,8 +489,7 @@
+         aad->lie_late[i] = 0;
+         j += 2;
+     }
+-	SDL_UnlockAudio();
+-    SDL_PauseAudio(0); //perhaps unneccessary
++	OPL_Unlock();
+ 
+ }
+ 
+@@ -582,6 +586,12 @@
+     int in_len;
+     FILE *ifp;
+ 
++#ifdef SKINKMAX
++    AUDIOMODE = 0;
++    if (game != 0)
++        return 0;
++    seg_reduction = 1301;
++#else
+     if (game == 0) { //Titus
+ 		seg_reduction = 1301;
+ 		ifp = fopen("music.bin", "rb");
+@@ -615,6 +625,7 @@
+ 			fclose (ifp);
+ 		}
+     }
++#endif
+ 
+ 
+     memset(&(sdl_player_data.spec), 0x00, sizeof(SDL_AudioSpec));
+@@ -624,9 +635,21 @@
+     if (!OPL_Init(ADLIB_PORT))
+     {
+         fprintf(stderr, "Unable to initialise OPL layer\n");
++#ifdef SKINKMAX
++        return 0;
++#else
+         exit(-1);
++#endif
+     }
+ 
++#ifdef SKINKMAX
++    sdl_player_data.aad.data_size = skinkmax_music(&(sdl_player_data.aad.data));
++    if (sdl_player_data.aad.data_size < 0) {
++        OPL_Shutdown();
++        return 0;
++    }
++    AUDIOMODE = 1;
++#else
+     if (game == 0) { //Titus
+ 		sdl_player_data.aad.data_size = load_file("music.bin", &(sdl_player_data.aad.data));
+     } else if (game == 1) { //Moktar
+@@ -636,6 +659,7 @@
+         freeaudio();
+         return 0;
+     }
++#endif
+ 	
+ 	initsfx();
+ 
+@@ -649,9 +673,11 @@
+ 
+     OPL_Shutdown();
+ 
++#ifndef SKINKMAX
+     if(!SDL_WasInit(SDL_INIT_AUDIO)) return;
+ 
+     SDL_CloseAudio();
++#endif
+ 
+     return 0;
+ }
+@@ -716,11 +742,11 @@
+     ADLIB_DATA *aad = &(sdl_player_data.aad);
+ 	FX_TIME = 15;
+ 	FX_ON = true;
+-	SDL_LockAudio();
++	OPL_Lock();
+ 	insmaker(aad->sfx[fx_number].op[0], 0x13); //Channel 6 operator 1
+ 	insmaker(aad->sfx[fx_number].op[1], 0x10); //Channel 6 operator 2
+     updatechip(0xC6, aad->sfx[fx_number].fb_alg); //Channel 6 (Feedback/Algorithm)
+-	SDL_UnlockAudio();
++	OPL_Unlock();
+     return 0;
+ }
+ 
+@@ -742,12 +768,12 @@
+ int FX_STOP() {
+ 	unsigned char tmpins1[] = {0xF5, 0x7F, 0x00, 0x11, 0x00};
+ 	unsigned char tmpins2[] = {0xF8, 0xFF, 0x04, 0x30, 0x00};
+-	SDL_LockAudio();
++	OPL_Lock();
+ 	updatechip(0xB6, 32);
+ 	insmaker(tmpins1, 0x13); //Channel 6 operator 1
+ 	insmaker(tmpins2, 0x10); //Channel 6 operator 2
+     updatechip(0xC6, 0x08); //Channel 6 (Feedback/Algorithm)
+-	SDL_UnlockAudio();
++	OPL_Unlock();
+ 	FX_ON = false;
+ }
+ 
+--- a/src/sqz.c
++++ b/src/sqz.c
+@@ -32,7 +32,7 @@
+ #include "sqz.h"
+ #include "tituserror.h"
+ 
+-static int lzw_decode(unsigned char *input, int in_len, unsigned char *output, int out_len);
++int lzw_decode(unsigned char *input, int in_len, unsigned char *output, int out_len);
+ static int huffman_decode(unsigned char *input, int in_len, unsigned char *output, int out_len);
+ 
+ int unSQZ(char *inputfile, unsigned char **output) {
+@@ -112,7 +112,7 @@
+     return i;
+ }
+ 
+-static int lzw_decode(unsigned char *input, int in_len, unsigned char *output, int out_len) {
++int lzw_decode(unsigned char *input, int in_len, unsigned char *output, int out_len) {
+     unsigned char nbit = 9;
+     unsigned char bitadd = 0;
+     unsigned int i = 0;

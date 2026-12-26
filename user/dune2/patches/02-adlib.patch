@@ -1,0 +1,148 @@
+diff --git a/src/audio/driver.c b/src/audio/driver.c
+index b8962f3..d943ac8 100644
+--- a/src/audio/driver.c
++++ b/src/audio/driver.c
+@@ -12,6 +12,9 @@
+ 
+ #include "dsp.h"
+ #include "mt32mpu.h"
++#if defined(SKINKMAX)
++#include "adlib.h"
++#endif /* SKINKMAX */
+ #include "../config.h"
+ #include "../file.h"
+ #include "../timer.h"
+@@ -36,6 +39,15 @@ MSBuffer *g_bufferSound[4] = { &s_bufferSound[0], &s_bufferSound[1], &s_bufferSo
+ 
+ static uint8 s_bufferSoundIndex;
+ 
++#if defined(SKINKMAX)
++/* Skink Max: the music and the effects the AdLib's, the .ADL files, on the
++ * OPL3 (adlib.h), not MIDI */
++static bool Driver_IsAdLib(const Driver *driver)
++{
++	return strcmp(driver->extension, "ADL") == 0;
++}
++#endif /* SKINKMAX */
++
+ static void Driver_Init(uint16 driver)
+ {
+ 	if (driver >= 16) return;
+@@ -108,6 +120,19 @@ static bool Drivers_SoundMusic_Init(bool enable)
+ 
+ 	if (!enable) return false;
+ 
++#if defined(SKINKMAX)
++	/* The AdLib's music, unless opendune.ini's adlib is 0 or there's no
++	 * OPL3: then MIDI's */
++	if (IniFile_GetInteger("adlib", 1) != 0 && AdLib_Init()) {
++		if (!Drivers_Init(sound, "ADL")) {
++			AdLib_Uninit();
++			return false;
++		}
++		memcpy(music, sound, sizeof(Driver));
++		return true;
++	}
++#endif /* SKINKMAX */
++
+ 	if (!MPU_Init()) return false;
+ 
+ #ifdef MUNT
+@@ -176,6 +201,9 @@ bool Driver_Music_IsPlaying(void)
+ 	MSBuffer *buffer = g_bufferMusic;
+ 
+ 	if (g_driverMusic->index == 0xFFFF) return false;
++#if defined(SKINKMAX)
++	if (Driver_IsAdLib(g_driverMusic)) return AdLib_IsPlaying();
++#endif /* SKINKMAX */
+ 	if (buffer->index == 0xFFFF) return false;
+ 
+ 	return MPU_IsPlaying(buffer->index) == 1;
+@@ -198,6 +226,13 @@ void Driver_Sound_Play(int16 index, int16 volume)
+ 
+ 	if (sound->index == 0xFFFF) return;
+ 
++#if defined(SKINKMAX)
++	if (Driver_IsAdLib(sound)) {
++		AdLib_PlaySound(sound->filename, index, volume & 0xFF);
++		return;
++	}
++#endif /* SKINKMAX */
++
+ 	if (soundBuffer->index != 0xFFFF) {
+ 		MPU_Stop(soundBuffer->index);
+ 		MPU_ClearData(soundBuffer->index);
+@@ -218,6 +253,12 @@ void Driver_Music_Stop(void)
+ 	MSBuffer *musicBuffer = g_bufferMusic;
+ 
+ 	if (music->index == 0xFFFF) return;
++#if defined(SKINKMAX)
++	if (Driver_IsAdLib(music)) {
++		AdLib_Stop();
++		return;
++	}
++#endif /* SKINKMAX */
+ 	if (musicBuffer->index == 0xFFFF) return;
+ 
+ 	MPU_Stop(musicBuffer->index);
+@@ -362,6 +403,18 @@ static void Drivers_SoundMusic_Uninit(void)
+ 	Driver *sound = g_driverSound;
+ 	Driver *music = g_driverMusic;
+ 
++#if defined(SKINKMAX)
++	/* The AdLib's: no MIDI, its buffers never set up */
++	if (sound->index != 0xFFFF && Driver_IsAdLib(sound)) {
++		AdLib_Uninit();
++		if (music->content != sound->content) Driver_UnloadFile(music);
++		Driver_UnloadFile(sound);
++		Drivers_Uninit(sound);
++		memcpy(music, sound, sizeof(Driver));
++		return;
++	}
++#endif /* SKINKMAX */
++
+ 	if (g_enableSoundMusic) {
+ 		uint8 i;
+ 		MSBuffer *buffer = NULL;
+@@ -459,6 +512,12 @@ void Driver_Music_FadeOut(void)
+ 	MSBuffer *musicBuffer = g_bufferMusic;
+ 
+ 	if (music->index == 0xFFFF) return;
++#if defined(SKINKMAX)
++	if (Driver_IsAdLib(music)) {
++		AdLib_FadeOut();
++		return;
++	}
++#endif /* SKINKMAX */
+ 	if (musicBuffer->index == 0xFFFF) return;
+ 
+ 	MPU_SetVolume(musicBuffer->index, 0, 2000);
+diff --git a/src/audio/sound.c b/src/audio/sound.c
+index 2fb048f..0f19abf 100644
+--- a/src/audio/sound.c
++++ b/src/audio/sound.c
+@@ -11,6 +11,9 @@
+ 
+ #include "driver.h"
+ #include "mt32mpu.h"
++#if defined(SKINKMAX)
++#include "adlib.h"
++#endif /* SKINKMAX */
+ #include "../config.h"
+ #include "../file.h"
+ #include "../gui/gui.h"
+@@ -38,6 +41,14 @@ static void Driver_Music_Play(int16 index, uint16 volume)
+ 
+ 	if (music->index == 0xFFFF) return;
+ 
++#if defined(SKINKMAX)
++	/* The AdLib's music (driver.c) */
++	if (strcmp(music->extension, "ADL") == 0) {
++		AdLib_PlayMusic(music->filename, index);
++		return;
++	}
++#endif /* SKINKMAX */
++
+ 	if (musicBuffer->index != 0xFFFF) {
+ 		MPU_Stop(musicBuffer->index);
+ 		MPU_ClearData(musicBuffer->index);

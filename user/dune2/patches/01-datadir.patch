@@ -1,0 +1,19 @@
+diff --git a/src/file.c b/src/file.c
+index 60e11ec..f75b9a8 100644
+--- a/src/file.c
++++ b/src/file.c
+@@ -617,6 +617,14 @@ bool File_Init(void)
+ 		if (find_directory(B_USER_NONPACKAGED_DATA_DIRECTORY, 0, true, buf, sizeof(buf)) == B_OK) {
+ 			snprintf(g_dune_data_dir, sizeof(g_dune_data_dir), "%s/opendune", buf);
+ 		}
++#elif defined(SKINKMAX)
++		/* the player's own copy of the game: $XDG_DATA_HOME/opendune,
++		 * ~/.local/share/opendune by default */
++		if (getenv("XDG_DATA_HOME") != NULL && getenv("XDG_DATA_HOME")[0] == '/') {
++			snprintf(g_dune_data_dir, sizeof(g_dune_data_dir), "%s/opendune", getenv("XDG_DATA_HOME"));
++		} else if (getenv("HOME") != NULL) {
++			snprintf(g_dune_data_dir, sizeof(g_dune_data_dir), "%s/.local/share/opendune", getenv("HOME"));
++		}
+ #endif
+ 	}
+ 	File_MakeCompleteFilename(buf, sizeof(buf), SEARCHDIR_GLOBAL_DATA_DIR, "", NO_CONVERT);

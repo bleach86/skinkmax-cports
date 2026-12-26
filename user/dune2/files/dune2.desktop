@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dune II
+GenericName=Real-time strategy
+Comment=Westwood's Dune II: The Building of a Dynasty, on OpenDUNE
+Icon=dune2
+TryExec=dune2
+Exec=dune2
+Terminal=false
+Categories=Game;StrategyGame;
+Keywords=strategy;rts;dune;westwood;opendune;

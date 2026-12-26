@@ -94,7 +94,9 @@ void AdLib_Uninit(void)
 }
 
 /* The .ADL file into the player, if it hasn't it: read out of the lock,
- * the music keeping on as it is */
+ * the music keeping on as it is. No file's name, the driver's file let
+ * go, as between two songs, plays nothing, as MIDI's does: File_Open
+ * would end the game */
 static bool AdLib_Load(const char *filename)
 {
 	uint8 index;
@@ -102,6 +104,7 @@ static bool AdLib_Load(const char *filename)
 	uint8 *data;
 	int ok;
 
+	if (filename == NULL || filename[0] == '\0') return false;
 	if (strcasecmp(filename, s_filename) == 0) return true;
 
 	index = File_Open(filename, FILE_MODE_READ);

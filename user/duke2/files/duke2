@@ -1,10 +1,9 @@
 #!/bin/sh
 # Duke Nukem II: the registered game when the player's own copy of the
-# game's files (~/.local/share/games/duke2, where game-install puts it) is
-# the registered one, the shareware episode otherwise. The two were built
-# apart from one source, as the original was; the registered game's
-# NUKEM2.CMP holds episodes two to four's levels, N1.MNI among them, which
-# the shareware one doesn't.
+# game's files, in ~/.local/share/games/duke2, is the registered one, the
+# shareware episode otherwise. The two were built apart from one source,
+# as the original was; the registered game's NUKEM2.CMP holds episodes two
+# to four's levels, N1.MNI among them, which the shareware one doesn't.
 
 own="$HOME/.local/share/games/duke2"
 

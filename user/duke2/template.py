@@ -31,11 +31,10 @@ sha256 = "9db08cbf2a5a91fb2fea730b39ef6f8fd595d4ada4830eb78c635aad24f997a8"
 # PC speaker on a voice of the Gravis Ultrasound (/dev/gus, libgus's
 # gusspeaker.h). The registered game and the shareware one are built
 # apart, as the original was; duke2 runs the registered one when the
-# player has installed its files (game-install duke2, from the floppies),
-# and the shareware episode otherwise. The game's files are found in
-# ~/.local/share/games/duke2 first, then in /usr/share/games/duke2; each
-# player's settings, high scores and saves are kept in
-# ~/.local/share/duke2
+# player has copied in its files, and the shareware episode otherwise.
+# The game's files are found in ~/.local/share/games/duke2 first, then in
+# /usr/share/games/duke2; each player's settings, high scores and saves
+# are kept in ~/.local/share/duke2
 tool_flags = {
     "CFLAGS": ["-O3", "-flto", "-mtune=sifive-7-series"],
     "LDFLAGS": ["-flto", "-mtune=sifive-7-series"],

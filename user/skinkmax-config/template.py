@@ -1,10 +1,11 @@
 pkgname = "skinkmax-config"
 pkgver = "1"
-pkgrel = 2
+pkgrel = 3
 # what it runs: dialog for the menus, tput, console-setup's setupcon and
 # kbd's keymaps, shadow's useradd, usermod and passwd, dinitctl for SSH,
 # util-linux's sfdisk, resizepart and hwclock, e2fsprogs' resize2fs (the
-# resize2fs_once service), tzdb's zones
+# resize2fs_once service), tzdb's zones, xinput for the mouse's settings on
+# the running desktop
 depends = [
     "console-setup",
     "dialog",
@@ -17,6 +18,7 @@ depends = [
     "tzdb",
     "util-linux",
     "util-linux-fdisk",
+    "xinput",
 ]
 pkgdesc = "Setup tool for Skink Max, raspi-config fitted to it"
 license = "MIT"

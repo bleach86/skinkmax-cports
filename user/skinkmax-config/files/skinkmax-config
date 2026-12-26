@@ -5,8 +5,8 @@
 # the partition now and the filesystem at the next boot, and offers to
 # reboot; Finish reboots if a change still needs it. dialog takes
 # whiptail's place, apk apt's, the time zone and keymap pickers
-# dpkg-reconfigure's, and what's the Pi's own is left out. Add User and
-# DNS Servers are ours. Run as root:
+# dpkg-reconfigure's, and what's the Pi's own is left out. Add User, Mouse
+# Speed, Mouse Acceleration and DNS Servers are ours. Run as root:
 #
 #   skinkmax-config                         the menus
 #   skinkmax-config nonint do_... [args]    one setting, no menus
@@ -44,6 +44,8 @@ TITLE="Skink Max Software Configuration Tool (skinkmax-config)"
 ZONEINFO=/usr/share/zoneinfo
 KEYMAPS=/usr/share/keymaps
 KEYBOARD=/etc/default/keyboard
+MOUSE=/etc/default/mouse
+X_MOUSE=/etc/X11/xorg.conf.d/50-mouse-speed.conf
 RESIZE_ONCE=/etc/resize2fs_once
 
 # The user the settings are for: who ran doas (raspi-config asks who ran
@@ -345,6 +347,180 @@ do_configure_keyboard() {
   setsid sh -c 'exec setupcon -k --force <> /dev/tty1 >&0 2>&1'
 }
 
+# The mouse: libinput's pointer speed (-1 to 1, 0 its default) and its
+# acceleration profile (adaptive, its default for a mouse, or flat), the
+# two GNOME's and KDE's mouse settings set. They go in /etc/default/mouse,
+# which libskinkmax's games read as they open the mouse and again as it
+# changes, and for the desktop in an xorg.conf.d file X reads as it
+# starts, none at the defaults; run from the desktop, xinput sets them on
+# its pointers straight away. The speed is kept in hundredths.
+
+mouse_get() {
+  ( [ -r "$MOUSE" ] && . "$MOUSE"; eval "echo \${$1:-$2}" )
+}
+
+# -1 to 1 as hundredths, or nothing if it isn't a number in that range
+mouse_cents() {
+  awk -v v="$1" 'BEGIN {
+    if (v !~ /^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)$/ || v + 0 < -1 || v + 0 > 1) exit 1
+    v = v * 100; printf "%d", (v < 0 ? v - 0.5 : v + 0.5) }'
+}
+
+mouse_speed_text() {
+  if [ "$1" -lt 0 ]; then
+    printf -- '-%d.%02d' $(((0 - $1) / 100)) $(((0 - $1) % 100))
+  else
+    printf '%d.%02d' $(($1 / 100)) $(($1 % 100))
+  fi
+}
+
+# The desktop's libinput pointers, as id:number of profiles, if this runs
+# from it, with its X authority from startx (doas keeps DISPLAY, not
+# XAUTHORITY)
+mouse_x_pointers() {
+  MOUSE_X=
+  [ -n "$DISPLAY" ] && command -v xinput > /dev/null || return 0
+  if [ -z "$XAUTHORITY" ] && [ -n "$DOAS_USER" ]; then
+    if [ -r "/run/user/$(id -u "$DOAS_USER")/xauthority" ]; then
+      XAUTHORITY="/run/user/$(id -u "$DOAS_USER")/xauthority"
+    else
+      XAUTHORITY="$(getent passwd "$DOAS_USER" | cut -d: -f6)/.Xauthority"
+    fi
+    export XAUTHORITY
+  fi
+  for ID in $(xinput list --id-only 2> /dev/null); do
+    N=$(xinput list-props "$ID" 2> /dev/null |
+      sed -n 's/.*libinput Accel Profiles Available ([0-9]*):[[:space:]]*//p' |
+      awk -F, '{ print NF }')
+    [ -n "$N" ] && MOUSE_X="$MOUSE_X $ID:$N"
+  done
+}
+
+# Speed (hundredths) and profile, for the games and on the running desktop
+mouse_apply() {
+  printf 'ACCEL_SPEED=%s\nACCEL_PROFILE=%s\n' "$(mouse_speed_text "$1")" "$2" > "$MOUSE.new" &&
+    mv "$MOUSE.new" "$MOUSE"
+  for P in $MOUSE_X; do
+    ID=${P%:*}
+    N=${P#*:}
+    if [ "$2" = flat ]; then
+      ENABLED="0 1"
+    else
+      ENABLED="1 0"
+    fi
+    I=2
+    while [ $I -lt "$N" ]; do
+      ENABLED="$ENABLED 0"
+      I=$((I + 1))
+    done
+    xinput set-prop "$ID" "libinput Accel Speed" "$(mouse_speed_text "$1")" 2> /dev/null
+    xinput set-prop "$ID" "libinput Accel Profile Enabled" $ENABLED 2> /dev/null
+  done
+}
+
+# The same, and for the desktop's next start
+mouse_save() {
+  mouse_apply "$1" "$2"
+  if [ "$1" -eq 0 ] && [ "$2" = adaptive ]; then
+    rm -f "$X_MOUSE"
+  else
+    mkdir -p "${X_MOUSE%/*}"
+    cat > "$X_MOUSE" << EOF
+# Written by skinkmax-config: the mouse's speed and acceleration
+Section "InputClass"
+	Identifier "Mouse speed"
+	MatchIsPointer "on"
+	MatchDriver "libinput"
+	Option "AccelSpeed" "$(mouse_speed_text "$1")"
+	Option "AccelProfile" "$2"
+EndSection
+EOF
+  fi
+}
+
+# The slider: one dialog --gauge for as long as it's open, fed each new
+# value through a FIFO (a dialog for each would clear the screen each
+# time), its bar empty at -1, half full at 0 and full at 1
+mouse_gauge() {
+  printf 'XXX\n%d\n%s\nXXX\n' $((($1 + 100) / 2)) "Pointer speed: $(mouse_speed_text "$1")\n\n-1 is the slowest (the bar empty), 0 libinput's default (half full), 1 the fastest (full).\n\nLeft and Right change it by 0.01, Page Up and Page Down by 0.10, Home and End go to -1 and 1, 0 back to 0. Enter keeps it, Esc puts back what it was.\n\nIt takes effect as you go, in games and, run from the desktop, there; otherwise the desktop has it from its next start."
+}
+
+do_mouse_speed() {
+  CENTS=$(mouse_cents "$(mouse_get ACCEL_SPEED 0)") || CENTS=0
+  PROFILE=$(mouse_get ACCEL_PROFILE adaptive)
+  mouse_x_pointers
+  if [ "$INTERACTIVE" = True ]; then
+    OLD=$CENTS
+    ESC=$(printf '\033')
+    CR=$(printf '\r')
+    TTY=$(stty -g)
+    GAUGE=$(mktemp -d) || return 1
+    mkfifo "$GAUGE/fifo" || return 1
+    dialog --title "Mouse Speed" --gauge "" 16 66 < "$GAUGE/fifo" &
+    exec 3> "$GAUGE/fifo"
+    trap 'exec 3>&-; wait; stty "$TTY"; rm -r "$GAUGE"; exit 1' HUP INT TERM
+    stty -icanon -echo min 1 time 0
+    mouse_gauge "$CENTS" >&3
+    while true; do
+      # Enter comes as CR with dialog's curses on the terminal, and as
+      # nothing from $( ) as LF; Esc on its own
+      KEYS=$(dd bs=32 count=1 2> /dev/null)
+      [ -z "$KEYS" ] && break
+      [ "$KEYS" = "$ESC" ] && { CENTS=$OLD; break; }
+      DONE=
+      while [ -n "$KEYS" ]; do
+        case "$KEYS" in
+          "$CR"*) DONE=1; KEYS= ;;
+          "$ESC[D"* | "$ESC"OD*) CENTS=$((CENTS - 1)); KEYS=${KEYS#???} ;;
+          "$ESC[C"* | "$ESC"OC*) CENTS=$((CENTS + 1)); KEYS=${KEYS#???} ;;
+          "$ESC[5~"*) CENTS=$((CENTS + 10)); KEYS=${KEYS#????} ;;
+          "$ESC[6~"*) CENTS=$((CENTS - 10)); KEYS=${KEYS#????} ;;
+          "$ESC[H"* | "$ESC"OH*) CENTS=-100; KEYS=${KEYS#???} ;;
+          "$ESC[F"* | "$ESC"OF*) CENTS=100; KEYS=${KEYS#???} ;;
+          "$ESC[1~"*) CENTS=-100; KEYS=${KEYS#????} ;;
+          "$ESC[4~"*) CENTS=100; KEYS=${KEYS#????} ;;
+          0*) CENTS=0; KEYS=${KEYS#?} ;;
+          *) KEYS=${KEYS#?} ;;
+        esac
+      done
+      [ "$CENTS" -lt -100 ] && CENTS=-100
+      [ "$CENTS" -gt 100 ] && CENTS=100
+      [ -n "$DONE" ] && break
+      mouse_gauge "$CENTS" >&3
+      mouse_apply "$CENTS" "$PROFILE"
+    done
+    exec 3>&-
+    wait
+    stty "$TTY"
+    rm -r "$GAUGE"
+    trap - HUP INT TERM
+  else
+    CENTS=$(mouse_cents "$1") || return 1
+  fi
+  mouse_save "$CENTS" "$PROFILE"
+}
+
+do_mouse_accel() {
+  CENTS=$(mouse_cents "$(mouse_get ACCEL_SPEED 0)") || CENTS=0
+  PROFILE=$(mouse_get ACCEL_PROFILE adaptive)
+  if [ "$INTERACTIVE" = True ]; then
+    if [ "$PROFILE" = flat ]; then CURRENT=Off; else CURRENT=On; fi
+    CHOICE=$(dialog --default-item "$CURRENT" --menu "Pointer acceleration: on (libinput's adaptive profile, its default), the faster the mouse moves the further the pointer goes; off (flat), the same movement always moves it the same distance, as games usually want." $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
+      On "Adaptive: faster movement goes further" \
+      Off "Flat: the same movement, the same distance" \
+      3>&1 1>&2 2>&3) || return 0
+  else
+    CHOICE=$1
+  fi
+  mouse_x_pointers
+  case "$CHOICE" in
+    On | on | adaptive) PROFILE=adaptive ;;
+    Off | off | flat) PROFILE=flat ;;
+    *) return 1 ;;
+  esac
+  mouse_save "$CENTS" "$PROFILE"
+}
+
 # ---- Advanced Options ----
 
 # PPP's name servers: kept in resolv.conf.ppp while /etc/resolv.conf has the
@@ -543,6 +719,8 @@ do_system_menu() {
 do_interface_menu() {
   FUN=$(dialog --title "$TITLE" --cancel-button Back --ok-button Select --menu "Interfacing Options" $WT_HEIGHT $WT_WIDTH $WT_MENU_HEIGHT \
     "I1 SSH" "Enable/disable remote command line access using SSH" \
+    "I2 Mouse Speed" "Set how fast the pointer moves" \
+    "I3 Mouse Acceleration" "Turn pointer acceleration on or off" \
     3>&1 1>&2 2>&3)
   RET=$?
   if [ $RET -eq 1 ]; then
@@ -550,6 +728,8 @@ do_interface_menu() {
   elif [ $RET -eq 0 ]; then
     case "$FUN" in
       I1\ *) do_ssh ;;
+      I2\ *) do_mouse_speed ;;
+      I3\ *) do_mouse_accel ;;
       *) dialog --msgbox "Programmer error: unrecognized option" 20 60 ;;
     esac || dialog --msgbox "There was an error running option $FUN" 20 60
   fi

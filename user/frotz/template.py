@@ -1,21 +1,18 @@
 pkgname = "frotz"
 pkgver = "2.55"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_build_target = "frotz"
-make_build_args = ["PREFIX=/usr"]
+# no sound (SOUND_TYPE=none): only a few of Infocom's later games have
+# sound effects, and libao brought PulseAudio's library, dbus and five
+# audio libraries with it
+make_build_args = ["PREFIX=/usr", "SOUND_TYPE=none"]
+make_install_args = ["SOUND_TYPE=none"]
 # its Makefile adds to CFLAGS (and, on Linux, _POSIX_C_SOURCE), so the
 # flags come through the environment
 make_use_env = True
 hostmakedepends = ["pkgconf"]
-makedepends = [
-    "libao-devel",
-    "libmodplug-devel",
-    "libsamplerate-devel",
-    "libsndfile-devel",
-    "libvorbis-devel",
-    "ncurses-devel",
-]
+makedepends = ["ncurses-devel"]
 pkgdesc = "Interpreter for Infocom and other Z-machine games"
 license = "GPL-2.0-or-later"
 url = "https://gitlab.com/DavidGriffith/frotz"

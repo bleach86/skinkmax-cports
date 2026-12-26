@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Duke Nukem II (Duke2Reconstructed)
+GenericName=Platform Game
+Comment=Apogee's Duke Nukem II
+TryExec=duke2
+Exec=duke2
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=platformer;duke nukem;apogee;duke2reconstructed;

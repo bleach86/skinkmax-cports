@@ -1,0 +1,16 @@
+#!/bin/sh
+# Duke Nukem II: the registered game when the player's own copy of the
+# game's files (~/.local/share/games/duke2, where game-install puts it) is
+# the registered one, the shareware episode otherwise. The two were built
+# apart from one source, as the original was; the registered game's
+# NUKEM2.CMP holds episodes two to four's levels, N1.MNI among them, which
+# the shareware one doesn't.
+
+own="$HOME/.local/share/games/duke2"
+
+for cmp in "$own"/[Nn][Uu][Kk][Ee][Mm]2.[Cc][Mm][Pp]; do
+	if [ -f "$cmp" ] && head -c 4096 "$cmp" | grep -qa 'N1\.MNI'; then
+		exec /usr/lib/duke2/duke2 "$@"
+	fi
+done
+exec /usr/lib/duke2/duke2-shareware "$@"

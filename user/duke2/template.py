@@ -17,7 +17,7 @@ pkgdesc = "Duke Nukem II (Duke2Reconstructed), on Skink Max's framebuffer"
 license = "GPL-2.0-or-later AND MIT"
 url = "https://github.com/bleach86/Duke2Reconstructed"
 source = f"{url}/archive/{_commit}.tar.gz"
-sha256 = "9db08cbf2a5a91fb2fea730b39ef6f8fd595d4ada4830eb78c635aad24f997a8"
+sha256 = "582ca73ce03690bac7379bdf507572bdb42568ebf7839a5c3a54a4eca5e21379"
 # Duke2Reconstructed, the game's original source rebuilt from its
 # executable, with the Skink Max port in the branch skinkmax: the game's
 # code as it was, compiled with Borland C's sizes and char signedness,

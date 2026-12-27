@@ -16,6 +16,14 @@
  * list mapped for it (the engine's segment list, up to 32), with the CPU
  * only starting and finishing; data that isn't in whole 64-byte lines,
  * such as the 8-byte SCR, goes through the engine's buffers by the CPU.
+ *
+ * The card can also be an image file mounted in the core's menu, which the
+ * core's own card (rtl/skinkmax_sd_card.sv) serves from the MiSTer's SD
+ * card through its main program. That program can be kept from the file for
+ * seconds or minutes: by something else writing to the MiSTer's card, or by
+ * its filesystem filling a file that was enlarged without being written. A
+ * real card that takes that long has failed; the image is only waiting, so
+ * it's given IMAGE_TIMEOUT_MS where a real card gets what mmc_spi gives it.
  */
 #include <linux/clk.h>
 #include <linux/completion.h>
@@ -23,6 +31,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/mmc/card.h>
 #include <linux/mmc/core.h>
 #include <linux/mmc/host.h>
 #include <linux/mmc/mmc.h>
@@ -95,6 +104,7 @@ enum {
 #define RESPONSE_WRITE_ERR	0x0D
 
 #define R1B_TIMEOUT_MS		3000	/* as mmc_spi */
+#define IMAGE_TIMEOUT_MS	(20u * 60 * 1000)	/* in the engine's 32 bits at any SCK */
 #define BLOCKS_AT_ONCE		2048	/* 1M a request */
 #define DMA_SEGS		32	/* the engine's segment list */
 #define DMA_LINE		64
@@ -170,6 +180,19 @@ static u64 bytes_in(struct skinkmax_sd *host, unsigned int ms)
 	return min_t(u64, clock / 8 * ms / 1000 + 1, U32_MAX);
 }
 
+/*
+ * The core's own card, serving an image file: its CID's manufacturer 0, OEM
+ * "SM" and product "IMAGE". Not known until the card has been set up, which
+ * it answers by itself
+ */
+static bool is_image(struct skinkmax_sd *host)
+{
+	struct mmc_card *card = host->mmc->card;
+
+	return card && card->cid.manfid == 0 && card->cid.oemid == 0x534d &&
+	       !strcmp(card->cid.prod_name, "IMAGE");
+}
+
 /* Bytes through the byte path, sending 0xFF; the last one in */
 static u8 byte_path(struct skinkmax_sd *host, unsigned int n, u8 out)
 {
@@ -221,6 +244,8 @@ static int send_command(struct skinkmax_sd *host, struct mmc_command *cmd)
 	case MMC_RSP_SPI_R1B:
 		op |= F_R1B;
 		ms = cmd->busy_timeout ? cmd->busy_timeout : R1B_TIMEOUT_MS;
+		if (is_image(host))
+			ms = max(ms, IMAGE_TIMEOUT_MS);
 		break;
 	case MMC_RSP_SPI_R2:
 		op |= F_MORE1;
@@ -308,6 +333,8 @@ static void do_data(struct skinkmax_sd *host, struct mmc_data *data)
 
 	ms = data->timeout_ns / NSEC_PER_MSEC
 	   + DIV_ROUND_UP((u64)data->timeout_clks * 1000, max(host->clock, 1u)) + 100;
+	if (is_image(host))
+		ms = max(ms, IMAGE_TIMEOUT_MS);
 
 	writeq(blksz, host->base + EBLKLEN);
 	writeq(bytes_in(host, ms), host->base + ETIMEOUT);

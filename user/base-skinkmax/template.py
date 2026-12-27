@@ -1,10 +1,13 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 21
+pkgrel = 22
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
 depends = [
+    # alsactl, which keeps the volumes over a restart (the alsa-state
+    # service)
+    "alsa-utils",
     # the time, from the network: the MiSTer's clock is only what it was
     # when the core was loaded, 1970 if the MiSTer had no time yet
     "chrony",
@@ -157,6 +160,15 @@ def install(self):
 
     # the MiSTer's shared folder (its mount point is in skinkmax.conf)
     self.install_service(self.files_path / "mister-share", enable=True)
+
+    # the mixer's volumes, kept over a restart
+    self.install_file(
+        self.files_path / "alsa-state.sh",
+        "usr/lib/skinkmax",
+        name="alsa-state",
+        mode=0o755,
+    )
+    self.install_service(self.files_path / "alsa-state", enable=True)
 
     # sshd's host key: ed25519 alone, in place of openssh's service
     self.install_file(

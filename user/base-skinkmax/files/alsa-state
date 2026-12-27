@@ -1,0 +1,6 @@
+# The mixer's volumes kept across restarts (alsa-state.sh): put back at
+# boot, saved at shutdown
+type = scripted
+command = /usr/lib/skinkmax/alsa-state start
+stop-command = /usr/lib/skinkmax/alsa-state stop
+depends-on: local.target

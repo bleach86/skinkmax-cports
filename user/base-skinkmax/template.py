@@ -1,6 +1,6 @@
 pkgname = "base-skinkmax"
 pkgver = "0.1"
-pkgrel = 22
+pkgrel = 23
 archs = ["riscv64"]
 hostmakedepends = ["python-pillow"]
 makedepends = ["linux-headers"]
@@ -37,7 +37,7 @@ replaces_priority = 100
 # OpenSBI or the picture changing makes SKINKMAX.BIN again
 triggers = ["/usr/lib/opensbi/skinkmax", "/usr/lib/skinkmax"]
 pkgdesc = "Chimera base package for Skink Max"
-# pppfresh and bootlog are ours; the boot picture is public domain
+# pppfresh, bootlog and watchdog are ours; the boot picture is public domain
 license = "GPL-2.0-only"
 url = "https://github.com/bleach86/skinkmax-cports"
 # dhcpcd's own service, enabled
@@ -58,12 +58,19 @@ options = ["etcfiles"]
 def build(self):
     from cbuild.util import compiler
 
-    for f in ["pppfresh.c", "bootlog.c", "mkpic.py", "art/lizard.png"]:
+    for f in [
+        "pppfresh.c",
+        "bootlog.c",
+        "watchdog.c",
+        "mkpic.py",
+        "art/lizard.png",
+    ]:
         self.cp(self.files_path / f, ".")
 
     cc = compiler.C(self)
     cc.invoke(["pppfresh.c"], "pppfresh", flags=["-Wall", "-Wextra"])
     cc.invoke(["bootlog.c"], "bootlog", flags=["-Wall"])
+    cc.invoke(["watchdog.c"], "watchdog", flags=["-Wall", "-Wextra"])
 
     # The boot loader's picture: jimmiet's "lizard" (openclipart.org/
     # detail/178417, public domain), files/art/lizard.svg, as Inkscape
@@ -182,6 +189,10 @@ def install(self):
     # the kernel's log and the memory counters into the bring-up log
     self.install_file("bootlog", "usr/lib/skinkmax", mode=0o755)
     self.install_service(self.files_path / "bootlog", enable=True)
+
+    # the core's watchdog, fed
+    self.install_file("watchdog", "usr/lib/skinkmax", mode=0o755)
+    self.install_service(self.files_path / "watchdog", enable=True)
 
     # the name: os-release (/etc/os-release links to it, tmpfiles
     # remaking the link each boot) and the banner above the login prompt,

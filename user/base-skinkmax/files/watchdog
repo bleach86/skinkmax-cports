@@ -1,0 +1,7 @@
+# The core's watchdog, fed: Skink Max restarts by itself if it hangs for 30
+# seconds (files/watchdog.c). Where there's none, it ends at once, and isn't
+# started again
+type = process
+command = /usr/lib/skinkmax/watchdog
+restart = on-failure
+depends-on: local.target

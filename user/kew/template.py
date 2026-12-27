@@ -49,5 +49,5 @@ def post_extract(self):
         self.cp(self.files_path / f, "src/sound")
     # and the song's details, where its cover would be
     # (patches/no-cover.patch hooks it in)
-    for f in ["song_details.c", "song_details.h"]:
+    for f in ["song_details.c", "song_details.h", "song_props.cpp"]:
         self.cp(self.files_path / f, "src/ui")

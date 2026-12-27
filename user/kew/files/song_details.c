@@ -3,8 +3,17 @@
  * Max's kew shows no covers (patches/no-cover.patch), so the track view's
  * space for one says what is playing the song instead: the sound card
  * (the Sound Blaster 16 for recordings, the Gravis Ultrasound for
- * modules, the OPL3 for AdLib music), the file's format, and for a
- * recording its sample rate and bit rate, for a module its channels.
+ * modules, the OPL3 for AdLib music), the format of its sound (AAC or
+ * Apple Lossless, not M4A, the box either comes in), and for a
+ * recording its sound and bit rate, for a module its channels.
+ *
+ * A recording's bit rate is what says how good it is. In a lossy format
+ * (MP3, AAC, Vorbis, Opus) that is the file's own. In a lossless one
+ * (FLAC, WAV, AIFF, Apple Lossless) the file's says only how well it
+ * packed: what plays is the sound as recorded, so the rate shown is that
+ * sound's, its sample rate, bit depth and channels multiplied: 1411 kb/s
+ * for a CD's. Bit depth is shown only there: lossy sound has none. The
+ * file says all of these (song_props.cpp).
  *
  * Drawn again with the progress bar, a few times a second: the rate and
  * what a chip's player says of the song are known only once it plays.
@@ -24,7 +33,6 @@
 #include "song_details.h"
 
 #include "common_ui.h"
-#include "ops/playback_state.h"
 #include "sound/chip.h"
 
 #include <chipplay.h>
@@ -35,17 +43,24 @@
 #define LINES 4
 #define LABEL_WIDTH 11
 
-/* The chip for the song last asked about: finding it reads the file */
-static char kind_path[KEW_PATH_MAX];
-static int kind_known;
+/* The song last asked about: its chip, or what its file says of its sound
+   (bits 0: lossy, or not known). Finding them reads the file */
+static char known_path[KEW_PATH_MAX];
+static char known_format[32];
+static int known_kind, known_rate, known_channels, known_bits, known_kbps;
 
-static int kind_of(const char *path)
+static void know(const char *path)
 {
-        if (strcmp(kind_path, path)) {
-                snprintf(kind_path, sizeof(kind_path), "%s", path);
-                kind_known = chip_kind(path);
-        }
-        return kind_known;
+        if (!strcmp(known_path, path))
+                return;
+        snprintf(known_path, sizeof(known_path), "%s", path);
+        known_kind = chip_kind(path);
+        known_rate = known_channels = known_bits = known_kbps = 0;
+        known_format[0] = '\0';
+        if (!known_kind &&
+            song_props(path, &known_rate, &known_channels, &known_bits,
+                       &known_kbps, known_format, sizeof(known_format)) < 0)
+                known_rate = known_channels = known_bits = known_kbps = 0;
 }
 
 /* The file's extension in capitals: "FLAC" */
@@ -77,16 +92,21 @@ void draw_song_details(const Model *model, k_Rect region, DrawBuffer *buf)
             region.width <= LABEL_WIDTH)
                 return;
 
+        know(song->file_path);
         kind = chip_song_details(song->file_path, type, sizeof(type), &channels);
         if (!kind)
-                kind = kind_of(song->file_path);
+                kind = known_kind;
 
         snprintf(values[0], sizeof(values[0]), "%s",
                  kind == CHIP_GUS   ? "Gravis Ultrasound"
                  : kind == CHIP_OPL ? "OPL3"
                                     : "Sound Blaster 16");
+        /* as the chip's player names it, or the format of the sound in the
+           file; the file's extension only if neither says */
         if (type[0])
                 snprintf(values[1], sizeof(values[1]), "%s", type);
+        else if (known_format[0])
+                snprintf(values[1], sizeof(values[1]), "%s", known_format);
         else
                 extension(song->file_path, values[1], sizeof(values[1]));
 
@@ -95,22 +115,39 @@ void draw_song_details(const Model *model, k_Rect region, DrawBuffer *buf)
                         labels[2] = "Channels";
                         snprintf(values[2], sizeof(values[2]), "%d", channels);
                 }
-        } else {
-                int rate = get_current_sample_rate();
+        } else if (known_rate > 0 && known_channels > 0) {
+                char khz[16], sides[24];
 
-                if (rate > 0) {
-                        labels[2] = "Rate";
-                        if (rate % 1000)
-                                snprintf(values[2], sizeof(values[2]), "%.1f kHz",
-                                         rate / 1000.0);
-                        else
-                                snprintf(values[2], sizeof(values[2]), "%d kHz",
-                                         rate / 1000);
-                }
-                if (song->avg_bit_rate > 0) {
+                if (known_rate % 1000)
+                        snprintf(khz, sizeof(khz), "%.1f kHz", known_rate / 1000.0);
+                else
+                        snprintf(khz, sizeof(khz), "%d kHz", known_rate / 1000);
+                if (known_channels == 1)
+                        snprintf(sides, sizeof(sides), "mono");
+                else if (known_channels == 2)
+                        snprintf(sides, sizeof(sides), "stereo");
+                else
+                        snprintf(sides, sizeof(sides), "%d channels", known_channels);
+
+                labels[2] = "Audio";
+                if (known_bits > 0) {
+                        snprintf(values[2], sizeof(values[2]), "%s, %d bit, %s", khz,
+                                 known_bits, sides);
                         labels[3] = "Bit rate";
                         snprintf(values[3], sizeof(values[3]), "%d kb/s",
-                                 song->avg_bit_rate);
+                                 (int)(((long long)known_rate * known_bits *
+                                        known_channels + 500) / 1000));
+                } else {
+                        snprintf(values[2], sizeof(values[2]), "%s, %s", khz, sides);
+                        /* the sound's, or else the whole file's, which
+                           counts its cover and tags too */
+                        int kbps = known_kbps > 0 ? known_kbps : song->avg_bit_rate;
+
+                        if (kbps > 0) {
+                                labels[3] = "Bit rate";
+                                snprintf(values[3], sizeof(values[3]), "%d kb/s",
+                                         kbps);
+                        }
                 }
         }
 

@@ -19,6 +19,15 @@ diff --color -ruN a/Makefile b/Makefile
         src/ui/visuals.c src/ui/visualizations.c src/ui/queue_ui.c src/ui/settings.c src/ui/anims.c src/ui/cli.c \
         src/update/messages.c src/update/update.c src/update/effects.c \
         src/data/theme.c src/data/directorytree.c src/loader/lyrics.c src/data/img_func.c \
+@@ -362,6 +362,8 @@
+ 
+ # All objects together
+ OBJS = $(OBJS_C) $(NESTEGG_OBJS) $(ALAC_OBJS) $(LIBMP4_OBJS) $(MACOS_MEDIA_OBJ) $(SMTC_OBJ) $(WIN_MANIFEST_OBJ)
++# Skink Max: what a recording's file says of its sound (TagLib, so C++)
++OBJS += $(OBJDIR)/ui/song_props.o
+ 
+ # Create object directories
+ $(OBJDIR):
 diff --color -ruN a/src/data/img_func.c b/src/data/img_func.c
 --- a/src/data/img_func.c
 +++ b/src/data/img_func.c

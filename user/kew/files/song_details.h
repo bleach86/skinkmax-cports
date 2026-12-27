@@ -18,6 +18,13 @@
 
 #include "common/model.h"
 
+/* What path's file says of its sound (song_props.cpp): its sample rate
+   and channels, its bit depth if its format is lossless, else 0, its bit
+   rate in kb/s (0 if not known), and the format's name ("AAC" for an
+   M4A's), empty if it isn't known; 0, or -1 if the file doesn't say */
+int song_props(const char *path, int *rate, int *channels, int *bits,
+               int *kbps, char *format, size_t n);
+
 /* The details of the song playing, in the middle of region's rows */
 void draw_song_details(const Model *model, k_Rect region, DrawBuffer *buf);
 

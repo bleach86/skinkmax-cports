@@ -3,7 +3,10 @@
  * libskinkmax.h. As Wolf4SDL's Skink Max port had it (its SDL stand-in's
  * joysticks), numbered as SDL's Linux driver numbers them: the axes by
  * code with the hats' pairs taken out, the buttons from BTN_JOYSTICK up,
- * then those from BTN_MISC up to it.
+ * then those from BTN_MISC up to it. But for the triggers' buttons
+ * (BTN_TL2, BTN_TR2), which come last: Skink Max's pads got them with the
+ * core's version 3, and by code they'd sit before Select and Start, whose
+ * numbers games and their saved settings already have.
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -155,11 +158,18 @@ SM_Pad *SM_PadOpen(int index)
 	for (code = BTN_JOYSTICK; code < KEY_MAX && p->nbuttons < MAX_BUTTONS;
 		 code++)
 	{
+		if (code == BTN_TL2 || code == BTN_TR2)
+			continue;
 		if (SM_HasBit(key, code))
 			p->button_code[p->nbuttons++] = (unsigned short)code;
 	}
 	for (code = BTN_MISC; code < BTN_JOYSTICK && p->nbuttons < MAX_BUTTONS;
 		 code++)
+	{
+		if (SM_HasBit(key, code))
+			p->button_code[p->nbuttons++] = (unsigned short)code;
+	}
+	for (code = BTN_TL2; code <= BTN_TR2 && p->nbuttons < MAX_BUTTONS; code++)
 	{
 		if (SM_HasBit(key, code))
 			p->button_code[p->nbuttons++] = (unsigned short)code;

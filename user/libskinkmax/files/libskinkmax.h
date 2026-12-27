@@ -127,7 +127,8 @@ void SM_PadClose(SM_Pad *pad);
 /* Its name, as the device gives it */
 const char *SM_PadName(const SM_Pad *pad);
 /* Its axes (the hats' apart), hats and buttons; the buttons in code
-   order, the joystick and pad ranges first, as SDL numbers them */
+   order, the joystick and pad ranges first, as SDL numbers them, but the
+   triggers' buttons (BTN_TL2, BTN_TR2) last: see pad.c */
 int SM_PadNumAxes(const SM_Pad *pad);
 int SM_PadNumHats(const SM_Pad *pad);
 int SM_PadNumButtons(const SM_Pad *pad);

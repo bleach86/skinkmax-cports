@@ -1,6 +1,6 @@
 pkgname = "doom"
 pkgver = "3.1.1"
-pkgrel = 1
+pkgrel = 2
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Doom alone, as heretic

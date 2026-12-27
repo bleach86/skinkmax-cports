@@ -1,6 +1,6 @@
 pkgname = "hexen"
 pkgver = "3.1.1"
-pkgrel = 9
+pkgrel = 10
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Hexen alone, as heretic

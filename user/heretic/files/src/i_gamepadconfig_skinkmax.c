@@ -13,10 +13,14 @@
 // GNU General Public License for more details.
 //
 // DESCRIPTION:
-//      Skink Max: chocolate-setup's gamepad configurations
-//      (setup/joystick.c's), picked by the gamepad's buttons and axes,
-//      on libskinkmax's pads, for the setup and for the game to load
-//      when no gamepad has been set up.
+//      Skink Max: chocolate-setup's gamepad configuration
+//      (setup/joystick.c's) for a SNES pad, on libskinkmax's pads, for
+//      the setup and for the game to load when no gamepad has been set
+//      up. Its others are for pads with triggers and two sticks, which
+//      it tells by the buttons and axes they say they have. The MiSTer
+//      doesn't say what a pad has, so all of them say they have
+//      everything, and only this one works on every pad. The setup
+//      changes it.
 //
 
 #include <string.h>
@@ -83,30 +87,6 @@ static const joystick_config_t empty_defaults[] =
     {NULL, 0},
 };
 
-// Based on Unity Doom mapping
-static const joystick_config_t modern_gamepad[] =
-{
-    {"joystick_x_axis", SM_CONTROLLER_RIGHTX},
-    {"joystick_y_axis", SM_CONTROLLER_LEFTY},
-    {"joystick_strafe_axis", SM_CONTROLLER_LEFTX},
-    {"joystick_look_axis", SM_CONTROLLER_RIGHTY},
-    {"joyb_fire", GAMEPAD_BUTTON_TRIGGERRIGHT},
-    {"joyb_speed", GAMEPAD_BUTTON_TRIGGERLEFT},
-    {"joyb_use", SM_CONTROLLER_B},
-    {"joyb_jump", SM_CONTROLLER_A},
-    {"joyb_prevweapon", SM_CONTROLLER_LEFTSHOULDER},
-    {"joyb_nextweapon", SM_CONTROLLER_RIGHTSHOULDER},
-    {"joyb_menu_activate", SM_CONTROLLER_START},
-    {"joyb_toggle_automap", SM_CONTROLLER_Y},
-    {"joyb_useartifact", SM_CONTROLLER_X},
-    {"joyb_invleft", SM_CONTROLLER_DPAD_LEFT},
-    {"joyb_invright", SM_CONTROLLER_DPAD_RIGHT},
-    {"joyb_flyup", SM_CONTROLLER_DPAD_UP},
-    {"joyb_flydown", SM_CONTROLLER_DPAD_DOWN},
-    {"joyb_flycenter", SM_CONTROLLER_LEFTSTICK},
-    {NULL, 0},
-};
-
 // Based on the SNES Doom mapping
 static const joystick_config_t classic_gamepad[] =
 {
@@ -118,23 +98,6 @@ static const joystick_config_t classic_gamepad[] =
     {"joyb_strafeleft", SM_CONTROLLER_LEFTSHOULDER},   // SNES L
     {"joyb_straferight", SM_CONTROLLER_RIGHTSHOULDER}, // SNES R
     {"joyb_nextweapon", SM_CONTROLLER_Y},              // SNES X
-    {"joyb_menu_activate", SM_CONTROLLER_START},       // SNES Start
-    {"joyb_toggle_automap", SM_CONTROLLER_BACK},       // SNES Select
-    {NULL, 0},
-};
-
-// SNES Doom mapping with extra shoulder buttons
-static const joystick_config_t classic_gamepad_plus[] =
-{
-    {"joystick_x_axis", SM_CONTROLLER_LEFTX},
-    {"joystick_y_axis", SM_CONTROLLER_LEFTY},
-    {"joyb_fire", SM_CONTROLLER_X},                    // SNES Y
-    {"joyb_speed", SM_CONTROLLER_A},                   // SNES B
-    {"joyb_use", SM_CONTROLLER_B},                     // SNES A
-    {"joyb_strafeleft", SM_CONTROLLER_LEFTSHOULDER},   // L1
-    {"joyb_straferight", SM_CONTROLLER_RIGHTSHOULDER}, // R1
-    {"joyb_prevweapon", GAMEPAD_BUTTON_TRIGGERLEFT},   // L2
-    {"joyb_nextweapon", GAMEPAD_BUTTON_TRIGGERRIGHT},  // R2
     {"joyb_menu_activate", SM_CONTROLLER_START},       // SNES Start
     {"joyb_toggle_automap", SM_CONTROLLER_BACK},       // SNES Select
     {NULL, 0},
@@ -182,61 +145,9 @@ static void LoadConfigurationSet(const joystick_config_t *configs)
     }
 }
 
-// What SDL's mapping string for the pad names (sdl2.c's
-// SDL_GameControllerMapping, libskinkmax-sdl): a button, an axis, or a
-// trigger as either
-
-static boolean HasAxis(SM_Pad *gamepad, int code)
-{
-    int i;
-
-    for (i = 0; i < SM_PadNumAxes(gamepad); ++i)
-    {
-        if (SM_PadAxisCode(gamepad, i) == code)
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static boolean HasButton(SM_Pad *gamepad, int button)
-{
-    return SM_PadHasButton(gamepad, SM_ControllerButtonCode(button));
-}
-
-static boolean HasTrigger(SM_Pad *gamepad, int axis)
-{
-    return HasAxis(gamepad, SM_ControllerAxisCode(axis))
-        || SM_PadHasButton(gamepad, SM_ControllerTriggerCode(axis));
-}
-
 void I_LoadGamepadDefaults(SM_Pad *gamepad)
 {
-    boolean have_four_shoulder, have_dual_sticks;
-
-    have_four_shoulder =
-        HasButton(gamepad, SM_CONTROLLER_LEFTSHOULDER) &&
-        HasButton(gamepad, SM_CONTROLLER_RIGHTSHOULDER) &&
-        HasTrigger(gamepad, SM_CONTROLLER_TRIGGERLEFT) &&
-        HasTrigger(gamepad, SM_CONTROLLER_TRIGGERRIGHT);
-    have_dual_sticks =
-        HasAxis(gamepad, SM_ControllerAxisCode(SM_CONTROLLER_LEFTX)) &&
-        HasAxis(gamepad, SM_ControllerAxisCode(SM_CONTROLLER_RIGHTX));
-
+    (void)gamepad;
     LoadConfigurationSet(empty_defaults);
-
-    if (have_four_shoulder && have_dual_sticks)
-    {
-        LoadConfigurationSet(modern_gamepad);
-    }
-    else if (have_four_shoulder)
-    {
-        LoadConfigurationSet(classic_gamepad_plus);
-    }
-    else
-    {
-        LoadConfigurationSet(classic_gamepad);
-    }
+    LoadConfigurationSet(classic_gamepad);
 }

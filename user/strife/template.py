@@ -1,6 +1,6 @@
 pkgname = "strife"
 pkgver = "3.1.1"
-pkgrel = 10
+pkgrel = 11
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Strife alone, as heretic

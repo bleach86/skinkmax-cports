@@ -21,9 +21,7 @@
 
 #include <libskinkmax.h>
 
-// The configuration for the gamepad, the modern one, the classic one or
-// the classic one with four shoulder buttons, by what it has, as
-// chocolate-setup's CalibrationEventCallback loads it
+// The classic configuration, a SNES pad's, whatever the gamepad
 
 void I_LoadGamepadDefaults(SM_Pad *gamepad);
 

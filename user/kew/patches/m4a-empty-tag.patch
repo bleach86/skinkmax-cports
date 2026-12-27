@@ -1,0 +1,18 @@
+An MP4 tag with an empty value made libmp4 refuse the whole file: kew
+said "Error reading the MP4 container" and the song never played. ffmpeg
+writes such tags (an empty album artist, for one).
+
+--- a/include/libmp4/src/mp4_box_reader.c
++++ b/include/libmp4/src/mp4_box_reader.c
+@@ -2444,7 +2444,10 @@
+ 
+ 	ULOG_ERRNO_RETURN_ERR_IF(box->parent == NULL, EINVAL);
+ 
+-	CHECK_SIZE(maxBytes, 9);
++	/* Skink Max: 8, not 9: an empty value is the two words below and
++	 * nothing more. Files with an empty tag (ffmpeg writes an empty album
++	 * artist, grouping, lyrics or composer) were refused whole */
++	CHECK_SIZE(maxBytes, 8);
+ 
+ 	/* 'version' & 'class' */
+ 	MP4_READ_32(mp4->fd, val32, boxReadBytes);

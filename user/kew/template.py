@@ -1,6 +1,6 @@
 pkgname = "kew"
 pkgver = "4.4.5"
-pkgrel = 7
+pkgrel = 8
 build_style = "makefile"
 # kew's Makefile sets CFLAGS itself but only appends to DEFINES. NDEBUG:
 # miniaudio's asserts cost a fifth of FLAC decoding; kew has none of its own
@@ -11,10 +11,8 @@ make_use_env = True
 hostmakedepends = ["gettext", "libcap-progs", "pkgconf"]
 makedepends = [
     "alsa-lib-devel",
-    "chafa-devel",
     "faad2-devel",
     "fftw-devel",
-    "gdk-pixbuf-devel",
     "glib-devel",
     "libchipplay-devel",
     "libogg-devel",
@@ -49,3 +47,7 @@ def post_extract(self):
     # the spectrum
     for f in ["chip.c", "chip.h", "chip_record.c", "chip_record.h"]:
         self.cp(self.files_path / f, "src/sound")
+    # and the song's details, where its cover would be
+    # (patches/no-cover.patch hooks it in)
+    for f in ["song_details.c", "song_details.h"]:
+        self.cp(self.files_path / f, "src/ui")

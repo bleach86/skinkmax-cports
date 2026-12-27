@@ -66,6 +66,11 @@ void chip_get_file_info(const char *path, ma_format *format,
 void chip_update_visualizer(void);
 bool chip_has_visualizer(void);
 
+/* The chip playing path now (libchipplay's CHIP_GUS or CHIP_OPL), with
+   the format as its player names it and the module's channels (0 if it
+   has none); 0 if no chip is playing it */
+int chip_song_details(const char *path, char *type, size_t n, int *channels);
+
 /* kew paused, stopped or playing again, and its volume (1.0: full) */
 void chip_pause_all(bool paused);
 void chip_volume_all(float volume);

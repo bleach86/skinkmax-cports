@@ -52,8 +52,10 @@ enum { NEW, PLAYING, FAILED, DONE };
 #define FAILED_MS 500
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-/* The decoder each chip is playing for, by kind */
+/* The decoder each chip is playing for, by kind, and what its player
+   says of the song */
 static ma_chip *on_chip[3];
+static struct chip_song on_chip_song[3];
 static int volume = 100;
 static bool paused, exit_set;
 
@@ -98,6 +100,21 @@ static void off_chip(int kind)
 {
         on_chip[kind] = NULL;
         chip_record_close();
+}
+
+int chip_song_details(const char *path, char *type, size_t n, int *channels)
+{
+        int k, kind = 0;
+
+        pthread_mutex_lock(&lock);
+        for (k = CHIP_GUS; k <= CHIP_OPL; k++)
+                if (on_chip[k] && !strcmp(on_chip[k]->path, path)) {
+                        kind = k;
+                        snprintf(type, n, "%s", on_chip_song[k].type);
+                        *channels = on_chip_song[k].channels;
+                }
+        pthread_mutex_unlock(&lock);
+        return kind;
 }
 
 /* kew leaving: the chips quiet and closed for other programs */
@@ -190,6 +207,7 @@ static ma_result chip_read(ma_data_source *source, void *out, ma_uint64 count,
                         c->state = FAILED;
                 } else {
                         on_chip[c->kind] = c;
+                        on_chip_song[c->kind] = song;
                         c->state = PLAYING;
                 }
         }

@@ -12,18 +12,29 @@
  * BTN_WEST. The d-pad is ABS_HAT0X and ABS_HAT0Y; the sticks ABS_X, ABS_Y
  * and ABS_RX, ABS_RY. All six of MiSTer's players have a pad, connected or
  * not, so player 1 is always the first.
+ *
+ * L2, R2 and the sticks' clicks came with the core's version 3. A pad has
+ * them only on a core that sends them: programs choose a layout by what a
+ * pad says it has.
  */
+#include <linux/bitfield.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 
 #define MOUSE		0x00
 #define STATUS		0x08
 #define IE		0x10
 #define PAD(i)		(0x40 + 8 * (i))
+
+/* The device's second registers: the sound's status, with the core's version */
+#define REG_STATUS	1
+#define VERSION		GENMASK_ULL(63, 56)
+#define VERSION_BUTTONS	3	/* the first core with the last four buttons */
 
 #define NPADS		6
 #define ST_MOUSE	BIT_ULL(0)
@@ -41,7 +52,12 @@ static const unsigned short pad_buttons[] = {
 	BTN_TR,		/* 9  R */
 	BTN_SELECT,	/* 10 Select */
 	BTN_START,	/* 11 Start */
+	BTN_TL2,	/* 12 L2, from VERSION_BUTTONS */
+	BTN_TR2,	/* 13 R2 */
+	BTN_THUMBL,	/* 14 L3 */
+	BTN_THUMBR,	/* 15 R3 */
 };
+#define NBUTTONS_OLD	8
 
 /* The mouse's buttons: the first three, then the extra ones */
 static const unsigned short mouse_buttons[] = {
@@ -53,6 +69,7 @@ struct skinkmax_input {
 	void __iomem *base;
 	struct input_dev *mouse;
 	struct input_dev *pad[NPADS];
+	int nbuttons;
 };
 
 static void report_mouse(struct skinkmax_input *in)
@@ -81,7 +98,7 @@ static void report_pad(struct skinkmax_input *in, int n)
 	/* Bits 0-3: right, left, down, up */
 	input_report_abs(pad, ABS_HAT0X, (int)(b & 1) - (int)(b >> 1 & 1));
 	input_report_abs(pad, ABS_HAT0Y, (int)(b >> 2 & 1) - (int)(b >> 3 & 1));
-	for (i = 0; i < ARRAY_SIZE(pad_buttons); i++)
+	for (i = 0; i < in->nbuttons; i++)
 		input_report_key(pad, pad_buttons[i], b >> (4 + i) & 1);
 	/* Each stick: X in its low byte, Y in its high byte, signed */
 	input_report_abs(pad, ABS_X, (s8)(p >> 32));
@@ -107,6 +124,18 @@ static irqreturn_t skinkmax_input_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static int skinkmax_input_buttons(struct device *dev)
+{
+	void __iomem *status = of_iomap(dev->of_node, REG_STATUS);
+	u64 version = 0;
+
+	if (status) {
+		version = FIELD_GET(VERSION, readq(status));
+		iounmap(status);
+	}
+	return version >= VERSION_BUTTONS ? ARRAY_SIZE(pad_buttons) : NBUTTONS_OLD;
+}
+
 static int skinkmax_input_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -119,6 +148,7 @@ static int skinkmax_input_probe(struct platform_device *pdev)
 	in->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(in->base))
 		return PTR_ERR(in->base);
+	in->nbuttons = skinkmax_input_buttons(dev);
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
@@ -149,7 +179,7 @@ static int skinkmax_input_probe(struct platform_device *pdev)
 			return -ENOMEM;
 		pad->id.bustype = BUS_HOST;
 		pad->id.product = i + 1;
-		for (k = 0; k < ARRAY_SIZE(pad_buttons); k++)
+		for (k = 0; k < in->nbuttons; k++)
 			input_set_capability(pad, EV_KEY, pad_buttons[k]);
 		input_set_abs_params(pad, ABS_HAT0X, -1, 1, 0, 0);
 		input_set_abs_params(pad, ABS_HAT0Y, -1, 1, 0, 0);

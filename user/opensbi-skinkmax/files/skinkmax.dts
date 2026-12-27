@@ -132,10 +132,12 @@
 			interrupts-extended = <&plic 4>;
 		};
 
-		// The mouse and pads (rtl/skinkmax_input.sv), skinkmax_input.c
+		// The mouse and pads (rtl/skinkmax_input.sv), skinkmax_input.c;
+		// the core's version, for whether its pads have L2 and the rest
 		input@10005000 {
 			compatible = "skinkmax,input";
-			reg = <0x0 0x10005000 0x0 0x70>;
+			reg = <0x0 0x10005000 0x0 0x70>,
+			      <0x0 0x10006008 0x0 0x8>;
 			interrupts-extended = <&plic 5>;
 		};
 
@@ -167,6 +169,17 @@
 				interrupts-extended = <&plic 10>;
 				memory-region = <&sb16_pool>;
 			};
+		};
+
+		// The watchdog (rtl/skinkmax_wdt.sv), with the registers of
+		// Xilinx's, for the kernel's of_xilinx_wdt: 2 x 2^30 clocks. A
+		// core without it reads 0 here, and the driver finds none
+		watchdog@10006100 {
+			compatible = "xlnx,xps-timebase-wdt-1.00.a";
+			reg = <0x0 0x10006100 0x0 0x10>;
+			clock-frequency = <70000000>;
+			xlnx,wdt-interval = <30>;
+			xlnx,wdt-enable-once = <0>;
 		};
 
 		rng@10007000 {

@@ -2,7 +2,7 @@
 # which are slower on Skink Max (ls 2.7x, sort 1.6x); one program each, as
 # upstream builds them. chimerautils keeps its other commands.
 pkgname = "coreutils"
-pkgver = "9.12"
+pkgver = "9.13"
 pkgrel = 0
 build_style = "gnu_configure"
 configure_args = [
@@ -23,7 +23,7 @@ pkgdesc = "GNU core utilities"
 license = "GPL-3.0-or-later"
 url = "https://www.gnu.org/software/coreutils"
 source = f"$(GNU_SITE)/coreutils/coreutils-{pkgver}.tar.xz"
-sha256 = "a480198559733e9b3da999e90543ac6f888a2caa544d8d664c5a1f17e528e210"
+sha256 = "10eecd69e248a3c78c8103acbedb28eaa40e8d411f0f2bc779ba1c016daa78f9"
 hardening = ["vis", "cfi"]
 # chimerautils stays installed and keeps providing the commands both have,
 # as in main/base-cbuild-progs

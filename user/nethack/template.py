@@ -1,7 +1,6 @@
 pkgname = "nethack"
-pkgver = "5.0.0"
+pkgver = "5.0.1"
 pkgrel = 0
-_lua = "5.4.8"
 build_style = "makefile"
 make_build_args = ["WANT_WIN_TTY=1", "MUSL=1", "HACKDIR=/usr/share/nethack"]
 hostmakedepends = ["ncurses-devel", "pkgconf"]
@@ -9,29 +8,24 @@ makedepends = ["linux-headers", "ncurses-devel"]
 pkgdesc = "Roguelike dungeon exploration game"
 license = "NGPL AND MIT"
 url = "https://www.nethack.org"
-source = [
-    f"{url}/download/{pkgver}/nethack-{pkgver.replace('.', '')}-src.tgz",
-    f"https://www.lua.org/ftp/lua-{_lua}.tar.gz",
-]
-source_paths = [".", f"lib/lua-{_lua}"]
-sha256 = [
-    "2959b7886aac76185b90aea0c9f80d14343f604de0ae96b3dd2a760f7ab3bde9",
-    "4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae",
-]
+source = f"{url}/download/{pkgver}/nethack-{pkgver.replace('.', '')}-src.tgz"
+sha256 = "4cf201bd1871ae3124d15ebe7d4189af03a0909a13a524f42e383e6fb610745e"
 # The tty interface, upstream's default, with upstream's Lua built in.
-# makedefs and dlb run during the build, so they're built for the build
-# machine in a copy of the tree first (.host), then kept as they are when
-# the game is built. The static parts in /usr/share/nethack; each
+# makedefs, dlb and tilemap run during the build, so they're built for the
+# build machine in a copy of the tree first (.host), then kept as they are
+# when the game is built. The static parts in /usr/share/nethack; each
 # player's scores, saves and bones in ~/.local/share/nethack (01)
 # no tests
 options = ["!check"]
 
 
 def configure(self):
-    self.do("sh", "setup.sh", "hints/linux.500", wrksrc="sys/unix")
+    self.do("sh", "setup.sh", "hints/linux.501", wrksrc="sys/unix")
 
 
 def build(self):
+    # CCFLAGS here replaces the hints' own, Lua's headers among them
+    lua = "-I../nhlua/lua/src"
     self.do("sh", "-c", "mkdir .host && cp -a $(ls -A | grep -vx .host) .host")
     henv = {
         "CC": self.get_tool("CC", target="host"),
@@ -41,9 +35,10 @@ def build(self):
     self.do(
         "make",
         *self.make_build_args,
-        f"CCFLAGS={self.get_cflags(target='host', shell=True)}",
+        f"CCFLAGS={self.get_cflags(target='host', shell=True)} {lua}",
         "makedefs",
         "dlb",
+        "tilemap",
         wrksrc=".host/util",
         env=henv,
     )
@@ -54,7 +49,10 @@ def build(self):
         "AR": self.get_tool("AR"),
         "LFLAGS": self.get_ldflags(shell=True),
     }
-    targs = [*self.make_build_args, f"CCFLAGS={self.get_cflags(shell=True)}"]
+    targs = [
+        *self.make_build_args,
+        f"CCFLAGS={self.get_cflags(shell=True)} {lua}",
+    ]
     # monst.o and objects.o first: making them removes makedefs
     self.do(
         "make",
@@ -66,11 +64,12 @@ def build(self):
     )
     self.cp(".host/util/makedefs", "util/makedefs")
     self.cp(".host/util/dlb", "util/dlb")
+    self.cp(".host/util/tilemap", "util/tilemap")
     self.do(
         "make",
         f"-j{self.make_jobs}",
         *targs,
-        # the util programs linked as nothing: makedefs and dlb stay the
+        # the util programs linked as nothing: the three above stay the
         # build machine's; recover isn't needed (SELF_RECOVER)
         "CLINK=true",
         "all",
@@ -103,4 +102,4 @@ def install(self):
             name="nethack.png",
         )
     self.install_license("dat/license")
-    self.install_license(f"lib/lua-{_lua}/doc/readme.html", name="lua")
+    self.install_license("nhlua/lua/doc/readme.html", name="lua")

@@ -1,7 +1,7 @@
 pkgname = "jfaudiolib"
-pkgver = "0_git20261207"
-pkgrel = 7
-_commit = "9a10db00ae8053a549ccb745a1e240b51bb3a7e0"
+pkgver = "0_git20261228"
+pkgrel = 0
+_commit = "7c3c1ce088ba1d69267580c458735ce46b5f7cbe"
 build_style = "makefile"
 make_use_env = True
 hostmakedepends = ["pkgconf"]
@@ -17,7 +17,7 @@ pkgdesc = "Apogee Sound System, as Jonathon Fowler's ports have it"
 license = "GPL-2.0-or-later"
 url = "https://github.com/jonof/jfaudiolib"
 source = f"{url}/archive/{_commit}.tar.gz"
-sha256 = "8d09653d6e91ffc66ebde14880d7d964a37c47cdaef99516d98f829d226b5583"
+sha256 = "5c8182411e314a27834f77619e5a7ba9c576933199b5130f446e902381fcaa1c"
 # The sound of the games on it (duke3d, sw, rott, abuse, xu4), which each
 # built a copy of it until now, with Skink Max's drivers (files/src/,
 # fitted in by patches/): the effects out through ALSA's PCM, on

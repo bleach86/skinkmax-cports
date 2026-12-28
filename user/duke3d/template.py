@@ -1,6 +1,6 @@
 pkgname = "duke3d"
 pkgver = "0_git20261228"
-pkgrel = 0
+pkgrel = 1
 _commit = "504ce63834615db8100e29fb40ef581d3dd3ba9c"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -40,9 +40,9 @@ sha256 = [
 # ULTRAMID.INI patch map, or on the OPL3 by Apogee's own AL_MIDI with
 # the game's own instruments, with -opl3 or without a GUS (04). The
 # original 1.5 demos played (02); the renderer's line loops rewritten
-# for RV64 (03), built -O3 with LTO: 22.3 fps in a demo against 15.6
-# before. The game's data where upstream has it: each player's own in
-# ~/.jfduke3d, with its configuration, saves and log, then DATADIR,
+# for RV64, the slopes' as the DOS game's assembly has it (03), built
+# -O3 with LTO. The game's data where upstream has it: each player's own
+# in ~/.jfduke3d, with its configuration, saves and log, then DATADIR,
 # /usr/share/games/jfduke3d, the shareware episode's
 tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 # The Build engine's fixed-point maths overflows signed integers by design

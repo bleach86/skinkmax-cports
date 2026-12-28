@@ -75,10 +75,17 @@ void uninittimer(void)
 
 void sampletimer(void)
 {
-    uint64_t t;
+    static uint64_t looked;
+    uint64_t now, t;
     int n;
 
     if (!timer_tps) return;
+    /* The engine asks some 200 times a frame while it draws, and the clock
+     * is slow to read: looked at every 0.5 ms at most, by the CPU's own
+     * counter, at 70 MHz */
+    __asm__ volatile("rdtime %0" : "=r"(now));
+    if (now - looked < 35000) return;
+    looked = now;
     t = now_us() * (uint64_t)timer_tps / 1000000u;
     n = (int)(t - timer_last);
     if (n > 0) {

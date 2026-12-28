@@ -1,8 +1,22 @@
 diff --git a/jfbuild/src/a-c.c b/jfbuild/src/a-c.c
-index f7ab3fc..4be6aab 100644
+index f7ab3fc..4b535fe 100644
 --- a/jfbuild/src/a-c.c
 +++ b/jfbuild/src/a-c.c
-@@ -40,7 +40,34 @@ void setuphlineasm4(int bxinc, int byinc) { gbxinc = bxinc; gbyinc = byinc; }
+@@ -25,6 +25,13 @@ static int bpl, transmode = 0;
+ static int glogx, glogy, gbxinc, gbyinc, gpinc;
+ static unsigned char *gbuf, *gpal, *ghlinepal, *gtrans;
+ 
++#ifdef SKINKMAX
++// Skink Max: the compiler kept from working x out from another value, or
++// putting what follows ahead of it: on an in-order core the loops below are
++// at their fastest as they're written
++#define INORDER(x) __asm__("" : "+r"(x))
++#endif
++
+ 	//Global variable functions
+ void setvlinebpl(int dabpl) { bpl = dabpl; }
+ void fixtransluscence(void *datransoff) { gtrans = (unsigned char *)datransoff; }
+@@ -40,7 +47,36 @@ void setuphlineasm4(int bxinc, int byinc) { gbxinc = bxinc; gbyinc = byinc; }
  void hlineasm4(int cnt, int skiploadincs, int paloffs, unsigned int by, unsigned int bx, void *p)
  {
  	unsigned char *palptr, *pp;
@@ -10,34 +24,36 @@ index f7ab3fc..4be6aab 100644
 +	// Skink Max: the same pixels, faster on a 64-bit in-order core. The
 +	// texture coordinates are kept in the top 32 bits of 64, so they wrap
 +	// as before and a shift right gives the index already zero-extended
-+	// (RV64GC has no add.uw for that); and two pixels a pass, so one's
-+	// loads overlap the other's work
++	// (RV64GC has no add.uw for that); and four pixels a pass, each load
++	// some way ahead of its use
 +	const unsigned char *buf = gbuf;
 +	const int sx = 64-glogx, lgy = glogy, sy = 64-glogy;
 +	uint64_t bx64 = (uint64_t)bx << 32, by64 = (uint64_t)by << 32;
 +	uint64_t bxinc64, byinc64;
++	uintptr_t t0, t1, t2, t3;
  
 +	palptr = &ghlinepal[paloffs];
 +	pp = (unsigned char *)p;
 +	if (!skiploadincs) { gbxinc = asm1; gbyinc = asm2; }
 +	bxinc64 = (uint64_t)(unsigned int)gbxinc << 32;
 +	byinc64 = (uint64_t)(unsigned int)gbyinc << 32;
-+	for(;cnt>=1;cnt-=2)
++#define TEXEL(t) t = (bx64>>sx)<<lgy; bx64 -= bxinc64; INORDER(bx64); \
++	t += by64>>sy; by64 -= byinc64; INORDER(by64); t = buf[t]
++	for(cnt++;cnt>=4;cnt-=4)
 +	{
-+		unsigned char t0 = buf[((bx64>>sx)<<lgy)+(by64>>sy)];
-+		unsigned char t1 = buf[(((bx64-bxinc64)>>sx)<<lgy)+((by64-byinc64)>>sy)];
-+		bx64 -= bxinc64<<1;
-+		by64 -= byinc64<<1;
-+		pp[0] = palptr[t0];
-+		pp[-1] = palptr[t1];
-+		pp -= 2;
++		TEXEL(t0); TEXEL(t1); TEXEL(t2); TEXEL(t3);
++		t0 = palptr[t0]; t1 = palptr[t1]; t2 = palptr[t2]; t3 = palptr[t3];
++		INORDER(t3);
++		pp[0] = t0; pp[-1] = t1; pp[-2] = t2; pp[-3] = t3;
++		pp -= 4;
 +	}
-+	if (cnt == 0) *pp = palptr[buf[((bx64>>sx)<<lgy)+(by64>>sy)]];
++	for(;cnt>0;cnt--) { TEXEL(t0); *pp-- = palptr[t0]; }
++#undef TEXEL
 +#else
  	palptr = &ghlinepal[paloffs];
  	pp = (unsigned char *)p;
  	if (!skiploadincs) { gbxinc = asm1; gbyinc = asm2; }
-@@ -51,6 +78,7 @@ void hlineasm4(int cnt, int skiploadincs, int paloffs, unsigned int by, unsigned
+@@ -51,6 +87,7 @@ void hlineasm4(int cnt, int skiploadincs, int paloffs, unsigned int by, unsigned
  		by -= gbyinc;
  		pp--;
  	}
@@ -45,43 +61,55 @@ index f7ab3fc..4be6aab 100644
  }
  
  
-@@ -70,6 +98,35 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
+@@ -70,6 +107,47 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
  	bz = (int)asm3; bzinc = (asm1>>3);
  	slopalptr = (intptr_t *)slopaloffs;
  	pp = (unsigned char *)p;
 +#ifdef SKINKMAX
 +	{
-+		// Skink Max: two pixels a pass, so one's reciprocal and loads
-+		// overlap the other's (the same pixels)
++		// Skink Max: as the engine's assembly has it, the position worked
++		// out every 8 pixels and stepped between, not a reciprocal for
++		// every pixel; the coordinates as hlineasm4's
 +		const unsigned char *buf = gbuf;
-+		const int sx = 32-glogx, lgy = glogy, sy = 32-glogy, inc = gpinc;
-+		const int gx = globalx3, gy = globaly3;
-+		for(;cnt>1;cnt-=2)
++		const int sx = 64-glogx, lgy = glogy, sy = 64-glogy;
++		const long inc = gpinc, gx = globalx3, gy = globaly3;
++		long r = krecip(bz>>6), d;
++		uint64_t u64 = (uint64_t)(bx+gx*r) << 32, v64 = (uint64_t)(by+gy*r) << 32;
++		uint64_t uinc, vinc;
++		uintptr_t t0, t1, t2, t3;
++#define TEXEL(t) t = (u64>>sx)<<lgy; u64 += uinc; INORDER(u64); \
++	t += v64>>sy; v64 += vinc; INORDER(v64); t = buf[t]
++#define SHADE(t) t = *(unsigned char *)t
++#define PLOT(t) *pp = t; pp += inc; INORDER(pp)
++		while (cnt > 0)
 +		{
-+			int i0 = krecip(bz>>6), i1 = krecip((int)((unsigned int)bz+(unsigned int)bzinc)>>6);
-+			unsigned int u0 = bx+gx*i0, v0 = by+gy*i0;
-+			unsigned int u1 = bx+gx*i1, v1 = by+gy*i1;
-+			unsigned char t0 = buf[((u0>>sx)<<lgy)+(v0>>sy)];
-+			unsigned char t1 = buf[((u1>>sx)<<lgy)+(v1>>sy)];
-+			bz = (int)((unsigned int)bz+((unsigned int)bzinc<<1));
-+			pp[0] = *(unsigned char *)(slopalptr[0]+t0);
-+			pp[inc] = *(unsigned char *)(slopalptr[-1]+t1);
-+			slopalptr -= 2;
-+			pp += inc<<1;
++			bz = (int)((unsigned int)bz+((unsigned int)bzinc<<3));
++			d = krecip(bz>>6)-r; r += d;
++			uinc = (uint64_t)(gx*d) << 29; vinc = (uint64_t)(gy*d) << 29;
++			if (cnt < 8)
++			{
++				for(;cnt>0;cnt--) { TEXEL(t0); t0 += *slopalptr--; SHADE(t0); PLOT(t0); }
++				break;
++			}
++			TEXEL(t0); TEXEL(t1); TEXEL(t2); TEXEL(t3);
++			t0 += slopalptr[0]; t1 += slopalptr[-1]; t2 += slopalptr[-2]; t3 += slopalptr[-3];
++			SHADE(t0); SHADE(t1); SHADE(t2); SHADE(t3); INORDER(t3);
++			PLOT(t0); PLOT(t1); PLOT(t2); PLOT(t3);
++			TEXEL(t0); TEXEL(t1); TEXEL(t2); TEXEL(t3);
++			t0 += slopalptr[-4]; t1 += slopalptr[-5]; t2 += slopalptr[-6]; t3 += slopalptr[-7];
++			SHADE(t0); SHADE(t1); SHADE(t2); SHADE(t3); INORDER(t3);
++			PLOT(t0); PLOT(t1); PLOT(t2); PLOT(t3);
++			slopalptr -= 8; cnt -= 8;
 +		}
-+		if (cnt > 0)
-+		{
-+			i = krecip(bz>>6);
-+			u = bx+gx*i;
-+			v = by+gy*i;
-+			*pp = *(unsigned char *)(slopalptr[0]+buf[((u>>sx)<<lgy)+(v>>sy)]);
-+		}
++#undef TEXEL
++#undef SHADE
++#undef PLOT
 +	}
 +#else
  	for(;cnt>0;cnt--)
  	{
  		i = krecip(bz>>6); bz += bzinc;
-@@ -79,6 +136,7 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
+@@ -79,6 +157,7 @@ void slopevlin(void *p, int i, void *slopaloffs, int cnt, int bx, int by)
  		slopalptr--;
  		pp += gpinc;
  	}
@@ -89,26 +117,31 @@ index f7ab3fc..4be6aab 100644
  }
  
  
-@@ -91,12 +149,31 @@ void vlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufplc
+@@ -91,12 +170,36 @@ void vlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufplc
  	gbuf = (unsigned char *)bufplc;
  	gpal = (unsigned char *)paloffs;
  	pp = (unsigned char *)p;
 +#ifdef SKINKMAX
 +	{
 +		// Skink Max: as hlineasm4, the coordinate in the top 32 bits of
-+		// 64 and two pixels a pass (the same pixels)
++		// 64 and four pixels a pass (the same pixels)
 +		const unsigned char *buf = gbuf, *pal = gpal;
-+		const int sh = glogy+32, b = bpl;
++		const int sh = glogy+32;
++		const long b = bpl;
 +		uint64_t v = (uint64_t)vplc << 32, inc = (uint64_t)(unsigned int)vinc << 32;
-+		for(;cnt>=1;cnt-=2)
++		uintptr_t t0, t1, t2, t3;
++#define TEXEL(t) t = buf[v>>sh]; v += inc; INORDER(v)
++#define PLOT(t) *pp = t; pp += b; INORDER(pp)
++		for(cnt++;cnt>=4;cnt-=4)
 +		{
-+			unsigned char t0 = buf[v>>sh], t1 = buf[(v+inc)>>sh];
-+			v += inc<<1;
-+			pp[0] = pal[t0];
-+			pp[b] = pal[t1];
-+			pp += b<<1;
++			TEXEL(t0); TEXEL(t1); TEXEL(t2); TEXEL(t3);
++			t0 = pal[t0]; t1 = pal[t1]; t2 = pal[t2]; t3 = pal[t3];
++			INORDER(t3);
++			PLOT(t0); PLOT(t1); PLOT(t2); PLOT(t3);
 +		}
-+		if (cnt == 0) *pp = pal[buf[v>>sh]];
++		for(;cnt>0;cnt--) { TEXEL(t0); t0 = pal[t0]; PLOT(t0); }
++#undef TEXEL
++#undef PLOT
 +	}
 +#else
  	for(;cnt>=0;cnt--)
@@ -121,7 +154,7 @@ index f7ab3fc..4be6aab 100644
  }
  
  void setupmvlineasm(int neglogy) { glogy = neglogy; }
-@@ -107,12 +184,30 @@ void mvlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufpl
+@@ -107,12 +210,30 @@ void mvlineasm1(int vinc, void *paloffs, int cnt, unsigned int vplc, void *bufpl
  	gbuf = (unsigned char *)bufplc;
  	gpal = (unsigned char *)paloffs;
  	pp = (unsigned char *)p;
@@ -152,11 +185,27 @@ index f7ab3fc..4be6aab 100644
  }
  
  void setuptvlineasm(int neglogy) { glogy = neglogy; }
-@@ -236,6 +331,23 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
+@@ -236,6 +357,39 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
  
  	gbuf = (unsigned char *)bufplc;
  	pp = (unsigned char *)p;
 +#ifdef SKINKMAX
++	if (gbxinc == 0)
++	{
++		// Skink Max: an upright sprite's column, down one of the tile's:
++		// no multiplying, two pixels a pass
++		const unsigned char *buf = &gbuf[(bx>>16)*glogy], *pal = gpal;
++		const long b = bpl, inc = gbyinc;
++		long v = by;
++		uintptr_t t0, t1;
++#define TEXEL(t) t = buf[(int)v>>16]; v += inc; INORDER(v)
++#define PLOT(t) if (t != 255) *pp = pal[t]; pp += b; INORDER(pp)
++		for(cnt--;cnt>=2;cnt-=2) { TEXEL(t0); TEXEL(t1); PLOT(t0); PLOT(t1); }
++		if (cnt > 0) { TEXEL(t0); PLOT(t0); }
++#undef TEXEL
++#undef PLOT
++	}
++	else
 +	{
 +		// Skink Max: the globals in locals, which the stores to pp would
 +		// otherwise make the compiler load again for every pixel
@@ -176,7 +225,7 @@ index f7ab3fc..4be6aab 100644
  	for(;cnt>1;cnt--)
  	{
  		ch = gbuf[(bx>>16)*glogy+(by>>16)];
-@@ -244,6 +356,7 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
+@@ -244,6 +398,7 @@ void mspritevline(int bx, int by, int cnt, void *bufplc, void *p)
  		by += gbyinc;
  		pp += bpl;
  	}

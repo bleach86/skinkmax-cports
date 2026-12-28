@@ -1,7 +1,7 @@
 pkgname = "sw"
-pkgver = "0_git20261207"
-pkgrel = 11
-_commit = "7c47639d20e9c146c0bcce69b123857a1ceba14f"
+pkgver = "0_git20261228"
+pkgrel = 0
+_commit = "ca60f2729d9a068415ee855c93fd284416f16f86"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
 _jfmact = "731c0cc4aabd3cc0f510c9322825f1b61b2e47b3"
@@ -22,7 +22,7 @@ source = [
 ]
 source_paths = [".", "jfbuild", "jfmact"]
 sha256 = [
-    "911752aa9279470aaba21302957581ea9833e5977be5bd19c9dff8eeb098f69c",
+    "f118b7257bd8293beda185a384371a38dc3ca0604bdaeb9ec8c3eb3bc02ee95d",
     "f2a76838e580b0311c307c697f15a9838b29bee549300b536db134e0792ae101",
     "64d4378500aaa47341734f79f7ae7b99e4171fdc03f4d6452fd0f5cb3ce41792",
 ]

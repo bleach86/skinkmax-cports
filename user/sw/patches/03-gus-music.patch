@@ -1,5 +1,5 @@
 diff --git a/src/game.c b/src/game.c
-index e3e958d..41fbce1 100644
+index 580f777..084c4ae 100644
 --- a/src/game.c
 +++ b/src/game.c
 @@ -271,6 +271,10 @@ BOOL QuitFlag = FALSE;
@@ -13,7 +13,7 @@ index e3e958d..41fbce1 100644
  
  const char *GameEditionName = "Unknown edition";
  int GameVariant = GRPFILE_GAME_REG;
-@@ -3254,6 +3258,9 @@ CLI_ARG cli_arg[] =
+@@ -3260,6 +3264,9 @@ CLI_ARG cli_arg[] =
  {1, "-h[filename.def]",     "Use filename.def instead of SW.DEF"    },
  {0, "-setup",               "Displays the configuration dialogue box"},
  {0, "-nosetup",             "Prevents display of the configuration dialogue box"},
@@ -23,7 +23,7 @@ index e3e958d..41fbce1 100644
  
  #if 0 //def NET_MODE_MASTER_SLAVE
  {0, "-broad<cast>",         "Broadcast network method (default)"    },
-@@ -3484,6 +3491,13 @@ int app_main(int argc, char const * const argv[])
+@@ -3490,6 +3497,13 @@ int app_main(int argc, char const * const argv[])
              CommandSetup = -1;
              }
          else
@@ -38,7 +38,7 @@ index e3e958d..41fbce1 100644
              {
              netparam = ++i;
 diff --git a/src/sounds.c b/src/sounds.c
-index e1e56fa..9468231 100644
+index 2b086c2..4ffc0fc 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
 @@ -1205,12 +1205,28 @@ void FlipStereo(void)
@@ -111,3 +111,19 @@ index e1e56fa..9468231 100644
      status = MUSIC_Init( devicetype, MusicParams );
  
      if ( status == MUSIC_Ok )
+@@ -1350,9 +1391,15 @@ void MusicStartup( void )
+         gs.MusicOn = FALSE;
+         }
+ 
++#ifdef SKINKMAX
++    // Skink Max: its jfaudiolib has one, the OPL3's
++    if (MusicInitialized)
++       loadtmb();
++#else
+     // the timbre bank is only used by an OPL driver, which jfaudiolib doesn't have
+     //if (MusicInitialized)
+     //   loadtmb();
++#endif
+     }
+ 
+ void COVER_SetReverb(int amt)

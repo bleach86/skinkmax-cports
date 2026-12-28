@@ -1,14 +1,14 @@
 pkgname = "libmikmod"
-pkgver = "3.3.17_p1"
-pkgrel = 1
+pkgver = "3.3.18_p1"
+pkgrel = 0
 build_style = "gnu_configure"
 # Skink Max: the Gravis Ultrasound driver (drv_ultra), as on DOS, on
 # libgus (patches/skinkmax-ultra.patch), so that modules play on the
 # board's GUS, the card mixing them; and a loader for Epic MegaGames'
 # MASI modules (files/load_psm.c, registered by psm-loader.patch), the
 # music of Jazz Jackrabbit and Epic's other DOS games, after OpenMPT's
-# and libxmp's. In user, 3.3.17_p1 (apk's versions can't carry a name)
-# above every Chimera build of 3.3.17, so that a plain upgrade puts it in
+# and libxmp's. In user, 3.3.18_p1 (apk's versions can't carry a name)
+# above every Chimera build of 3.3.18, so that a plain upgrade puts it in
 # Chimera's place
 configure_args = ["--enable-ultra"]
 hostmakedepends = ["automake", "libtool", "pkgconf"]
@@ -20,7 +20,7 @@ pkgdesc = "Mikmod module player and library"
 license = "LGPL-2.1-or-later AND BSD-3-Clause"
 url = "http://mikmod.shlomifish.org"
 source = f"$(SOURCEFORGE_SITE)/mikmod/libmikmod-{pkgver[:-3]}.tar.gz"
-sha256 = "5bc13934eea726d6a8d6494ddce76b5a56a0388c1439bc48b857e384b164726b"
+sha256 = "5d875a9e15a5579bf35fbbda163f7dc5ac445d50afd67e6bb726e2c72d15439a"
 # CFI: crashes in sc2 ucm
 hardening = ["vis", "!cfi"]
 

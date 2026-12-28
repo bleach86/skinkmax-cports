@@ -1,7 +1,7 @@
 pkgname = "duke3d"
-pkgver = "0_git20261208"
-pkgrel = 12
-_commit = "1f319c7c1c4914c0595b00943fa2e3fa68c0c67b"
+pkgver = "0_git20261228"
+pkgrel = 0
+_commit = "504ce63834615db8100e29fb40ef581d3dd3ba9c"
 # the submodules' commits, as JFDuke3D's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
 _jfmact = "731c0cc4aabd3cc0f510c9322825f1b61b2e47b3"
@@ -26,7 +26,7 @@ source = [
 ]
 source_paths = [".", "jfbuild", "jfmact"]
 sha256 = [
-    "0ddb362fed0e758ad6abecd74cda0b1407967d7fb9f83d73b31822ffe9ad8fce",
+    "d596b021c674a60531c9bd8d0503c915694aa2f34f34fb78bcfa863923a32d6e",
     "f2a76838e580b0311c307c697f15a9838b29bee549300b536db134e0792ae101",
     "64d4378500aaa47341734f79f7ae7b99e4171fdc03f4d6452fd0f5cb3ce41792",
 ]

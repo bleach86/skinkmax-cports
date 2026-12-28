@@ -1,5 +1,5 @@
 diff --git a/src/game.c b/src/game.c
-index 438be7c..80179c1 100644
+index 87e0e1f..f1ba56b 100644
 --- a/src/game.c
 +++ b/src/game.c
 @@ -47,6 +47,10 @@ unsigned char playerswhenstarted;
@@ -35,8 +35,22 @@ index 438be7c..80179c1 100644
                  else if (!Bstrcasecmp(c,"nam")) {
                      strcpy(duke3dgrp, "nam.grp");
                  }
+@@ -7981,8 +7993,13 @@ int app_main(int argc, char const * const argv[])
+         SoundStartup();
+         buildprintf("Checking music inits.\n");
+         MusicStartup();
++#ifdef SKINKMAX
++        // Skink Max: its jfaudiolib has one, the OPL3's
++        loadtmb();
++#else
+         // the timbre bank is only used by an OPL driver, which jfaudiolib doesn't have
+         //loadtmb();
++#endif
+     }
+ 
+ if (VOLUMEONE) {
 diff --git a/src/sounds.c b/src/sounds.c
-index 69ba1ef..2bb0f09 100644
+index cd5d215..5225432 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
 @@ -46,6 +46,21 @@ static int MusicLen = 0;
@@ -61,7 +75,7 @@ index 69ba1ef..2bb0f09 100644
  
  /*
  ===================
-@@ -138,6 +153,23 @@ void MusicStartup( void )
+@@ -136,6 +151,23 @@ void MusicStartup( void )
        musicdevicetype = MusicDevice - 1;
     }
     

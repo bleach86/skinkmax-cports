@@ -1,0 +1,22 @@
+diff --git a/src/draw.c b/src/draw.c
+index 91654f3..509098e 100644
+--- a/src/draw.c
++++ b/src/draw.c
+@@ -2529,14 +2529,16 @@ drawscreen(PLAYERp pp)
+ 
+         // Draw the line map on top of texture 2d map or just stand alone
+         drawoverheadmap(tx, ty, zoom, tang);
+-        }
+ 
++        // Skink Max: with the map only, which is what hides them: a pass
++        // through every sprite there can be, 2 ms, each frame otherwise
+         for (j = 0; j < MAXSPRITES; j++)
+             {
+             // Don't show sprites tagged with 257
+             if (sprite[j].lotag == 257 && sprite[j].owner == -2)
+                 SET(sprite[j].cstat, CSTAT_SPRITE_FLOOR);
+             }
++        }
+ 
+     // if doing a screen save don't need to process the rest
+     if (ScreenSavePic)

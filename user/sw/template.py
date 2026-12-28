@@ -1,6 +1,6 @@
 pkgname = "sw"
 pkgver = "0_git20261228"
-pkgrel = 0
+pkgrel = 1
 _commit = "ca60f2729d9a068415ee855c93fd284416f16f86"
 # the submodules' commits, as JFShadowWarrior's own pins them
 _jfbuild = "cea2e55cefb65bc5c3bf536a0aec6e115350c269"
@@ -36,8 +36,9 @@ sha256 = [
 # each, with the game's ULTRAMID.INI patch map, or on the OPL3 by
 # Apogee's own AL_MIDI, with -opl3 or without a GUS (03); the renderer's
 # line loops rewritten for RV64 (02), all as duke3d's, built -O3 with
-# LTO. The game's data where upstream has it: each player's own in
-# ~/.jfsw, with its configuration, saves and log, then DATADIR,
+# LTO; and a pass through every sprite made with the map up only, not
+# each frame (04). The game's data where upstream has it: each player's
+# own in ~/.jfsw, with its configuration, saves and log, then DATADIR,
 # /usr/share/games/jfsw, the shareware episode's
 tool_flags = {"CFLAGS": ["-O3", "-flto"], "LDFLAGS": ["-flto"]}
 # The Build engine's fixed-point maths overflows signed integers by design

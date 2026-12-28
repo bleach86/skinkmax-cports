@@ -1,6 +1,6 @@
 pkgname = "cavestory"
 pkgver = "2.6.5_git20261023"
-pkgrel = 5
+pkgrel = 6
 _commit = "decfe2406e5b640153d0b77d34fc2d5c486ea433"
 archs = ["riscv64"]
 build_style = "makefile"
@@ -14,7 +14,7 @@ makedepends = [
     "linux-headers",
 ]
 # the game's data, Cave Story, freeware
-depends = ["cavestory-data", "libskinkmax>=1.1"]
+depends = ["cavestory-data", "libskinkmax>=1.3"]
 pkgdesc = "Cave Story (NXEngine-evo), on Skink Max's framebuffer"
 license = "GPL-3.0-or-later"
 url = "https://github.com/nxengine/nxengine-evo"

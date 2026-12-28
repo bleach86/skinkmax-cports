@@ -649,9 +649,9 @@ static int window_size(SDL_Window *win, int w, int h)
 {
 	Uint16 *pixels;
 
-	if (w > 640 || h > 480 || (w <= 320 && h > 240) || w <= 0 || h <= 0)
+	if (!((w == 320 && h <= 240) || (w == 640 && h <= 480)) || h <= 0)
 	{
-		SDL_SetError("no %dx%d mode: 320x240 or 640x480 at most", w, h);
+		SDL_SetError("no %dx%d mode: 320 by up to 240, or 640 by up to 480", w, h);
 		return -1;
 	}
 	pixels = calloc((size_t)w * (size_t)h, sizeof(Uint16));
@@ -660,9 +660,9 @@ static int window_size(SDL_Window *win, int w, int h)
 		SDL_SetError("out of memory for the screen");
 		return -1;
 	}
-	if (SM_FbSetMode(w <= 320 ? 320 : 640, h, 16) < 0)
+	if (SM_FbSetMode(w, h, 16) < 0)
 	{
-		SDL_SetError("no %dx%d RGB565 mode", w <= 320 ? 320 : 640, h);
+		SDL_SetError("no %dx%d RGB565 mode", w, h);
 		free(pixels);
 		return -1;
 	}
@@ -1562,24 +1562,12 @@ int SDL_RenderReadPixels(SDL_Renderer *renderer, const SDL_Rect *rect,
 	return 0;
 }
 
-/* The picture into the page not shown, in 64-bit words, then shown */
 void SDL_RenderPresent(SDL_Renderer *renderer)
 {
 	SDL_Window *win = renderer->window;
-	Uint8 *page;
-	int y, x, words, pitch;
 
-	if (!win->pixels || !(page = SM_FbBackPage(&pitch)))
+	if (!win->pixels)
 		return;
 	flush_clear(win);
-	words = win->w * 2 / 8;
-	for (y = 0; y < win->h; y++)
-	{
-		const Uint64 *from = (const Uint64 *)(win->pixels + (size_t)y * win->w);
-		volatile Uint64 *to = (volatile Uint64 *)(page + (size_t)y * pitch);
-
-		for (x = 0; x < words; x++)
-			to[x] = from[x];
-	}
-	SM_FbFlip();
+	SM_FbPresent((const uint8_t *)win->pixels, win->w * 2);
 }

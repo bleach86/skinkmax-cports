@@ -1,6 +1,6 @@
 pkgname = "libskinkmax"
-pkgver = "1.2"
-pkgrel = 4
+pkgver = "1.3"
+pkgrel = 0
 build_style = "makefile"
 make_use_env = True
 makedepends = ["alsa-lib-devel", "libinput-devel", "linux-headers"]

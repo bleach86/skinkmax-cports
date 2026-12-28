@@ -230,8 +230,9 @@ void SM_FbFlip(void);
 /* The same, back once it's on the screen: a frame a vblank at most, and
    the page not shown safe to draw into in parts */
 void SM_FbFlipSync(void);
-/* 8 bits: width x height pixels into the page not shown. The rows may
-   start anywhere, and the last row is read a word past its end */
+/* The mode's width x height pixels, as deep as it is, into the page not
+   shown, their rows pitch bytes apart. The rows may start anywhere, and
+   the last row is read a word past its end */
 void SM_FbCopy(const uint8_t *pixels, int pitch);
 /* SM_FbCopy, then SM_FbFlip */
 void SM_FbPresent(const uint8_t *pixels, int pitch);

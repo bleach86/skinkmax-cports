@@ -239,10 +239,11 @@ static void copy_row_shifted(volatile uint64_t *to, const uint64_t *from,
 void SM_FbCopy(const uint8_t *pixels, int pitch)
 {
 	uint8_t *page;
-	int y;
+	int words, y;
 
-	if (!fb_mem || fb_bpp != 8)
+	if (!fb_mem)
 		return;
+	words = fb_width * (fb_bpp / 8) / 8;
 	page = fb_mem + (size_t)fb_page * fb_height * fb_line_length;
 	for (y = 0; y < fb_height; y++)
 	{
@@ -254,9 +255,9 @@ void SM_FbCopy(const uint8_t *pixels, int pitch)
 			(volatile uint64_t *)(void *)(page + (size_t)y * fb_line_length);
 
 		if (off == 0)
-			copy_row(to, from, fb_width / 8);
+			copy_row(to, from, words);
 		else
-			copy_row_shifted(to, from, fb_width / 8, off * 8);
+			copy_row_shifted(to, from, words, off * 8);
 	}
 }
 

@@ -1,6 +1,6 @@
 pkgname = "jfaudiolib"
 pkgver = "0_git20261228"
-pkgrel = 0
+pkgrel = 1
 _commit = "7c3c1ce088ba1d69267580c458735ce46b5f7cbe"
 build_style = "makefile"
 make_use_env = True
@@ -30,9 +30,10 @@ sha256 = "5c8182411e314a27834f77619e5a7ba9c576933199b5130f446e902381fcaa1c"
 # (04); and the music on the GUS itself, through libgusmidi, beside the
 # effects when they're on the card, as the DOS games played it, by number
 # (ASS_GUS, after the OPL3), the OPL3 staying the default, its parameters
-# the game's own patch map, its ULTRAMID.INI (05). Built by
-# files/Makefile, as a shared library; its headers
-# in /usr/include/jfaudiolib, found by pkg-config
+# the game's own patch map, its ULTRAMID.INI (05); the music's thread
+# asleep until the song's next event, not woken every tick (06). Built by
+# files/Makefile, as a shared library; its headers in
+# /usr/include/jfaudiolib, found by pkg-config
 # no tests
 options = ["!check"]
 

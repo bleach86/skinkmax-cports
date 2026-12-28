@@ -1,0 +1,52 @@
+diff --git a/src/_midi.h b/src/_midi.h
+index f9272ae..f1296a7 100644
+--- a/src/_midi.h
++++ b/src/_midi.h
+@@ -292,4 +292,6 @@ static void _MIDI_InitEMIDI( void );
+                   }
+  */
+ 
++int _MIDI_IdleTicks( int most );
++
+ #endif
+diff --git a/src/midi.c b/src/midi.c
+index 4d008cf..77bdc0d 100644
+--- a/src/midi.c
++++ b/src/midi.c
+@@ -586,6 +586,36 @@ static int _MIDI_InterpretControllerInfo
+    }
+ 
+ 
++/*---------------------------------------------------------------------
++   Function: _MIDI_IdleTicks
++
++   The ticks to come with nothing to play: a driver that keeps the
++   song's time can sleep through them, then call the service routine
++   for each and the one after them together.
++---------------------------------------------------------------------*/
++int _MIDI_IdleTicks
++   (
++   int most
++   )
++
++   {
++   int i;
++
++   if ( _MIDI_SongActive )
++      {
++      for( i = 0; i < _MIDI_NumTracks; i++ )
++         {
++         if ( _MIDI_TrackPtr[ i ].active && _MIDI_TrackPtr[ i ].delay < most )
++            {
++            most = _MIDI_TrackPtr[ i ].delay;
++            }
++         }
++      }
++
++   return max( most, 0 );
++   }
++
++
+ /*---------------------------------------------------------------------
+    Function: _MIDI_ServiceRoutine
+ 

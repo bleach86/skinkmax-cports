@@ -742,12 +742,12 @@ static int GUSFX_Frame
    if ( samples->bits == 8 )
       {
       a = p[ 0 ];
-      b = samples->channels == 2 ? p[ 1 ] : a;
+      b = p[ 1 ];
       }
    else
       {
       a = ( int16_t )LE16( p );
-      b = samples->channels == 2 ? ( int16_t )LE16( p + 2 ) : a;
+      b = ( int16_t )LE16( p + 2 );
       }
 
    return ( a + b ) / 2;
@@ -849,6 +849,13 @@ static GUSSound *GUSFX_LoadSound
    o = out;
    for( i = 0; i < ( unsigned int )samples.segments; i++ )
       {
+      if ( samples.channels == 1 )
+         {
+         j = samples.segment[ i ].bytes / framebytes * framebytes;
+         memcpy( o, samples.segment[ i ].data, j );
+         o += j;
+         continue;
+         }
       for( j = 0; j + framebytes <= samples.segment[ i ].bytes; j += framebytes )
          {
          f = ( unsigned int )GUSFX_Frame( samples.segment[ i ].data + j, &samples );

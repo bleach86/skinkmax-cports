@@ -169,6 +169,9 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
         else
             ASS_Message("GUSDrv: can't read the patch map %s\n", params);
     }
+    /* The piano the synth opened with, from its own map: the songs load
+       what they play, and the effects need the memory */
+    gusmidi_release();
 
     MIDITimer_Init();
     MUSIC_EMIDIPersonality = EMIDI_Ultrasound;

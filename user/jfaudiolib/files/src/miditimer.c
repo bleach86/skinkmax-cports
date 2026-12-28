@@ -20,6 +20,8 @@
 #define _GNU_SOURCE
 
 #include "miditimer.h"
+#include <stddef.h>
+#include "_midi.h"
 #include <pthread.h>
 #include <time.h>
 
@@ -46,9 +48,13 @@ void MIDITimer_Shutdown(void)
     pthread_mutex_destroy(&mutex);
 }
 
+/* The longest sleep, so a song's stopped without a wait */
+#define MAX_SLEEP_NS 20000000
+
 static void *threadProc(void *arg)
 {
     struct timespec next;
+    int ticks = 1;
 
     (void)arg;
     clock_gettime(CLOCK_MONOTONIC, &next);
@@ -56,7 +62,7 @@ static void *threadProc(void *arg)
         struct timespec now;
         long long behind;
 
-        next.tv_nsec += tickNs;
+        next.tv_nsec += ticks * tickNs;
         while (next.tv_nsec >= 1000000000) {
             next.tv_nsec -= 1000000000;
             next.tv_sec++;
@@ -64,7 +70,8 @@ static void *threadProc(void *arg)
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, 0);
 
         pthread_mutex_lock(&mutex);
-        threadService();
+        while (ticks-- > 0) threadService();
+        ticks = 1 + _MIDI_IdleTicks(MAX_SLEEP_NS / tickNs);
         pthread_mutex_unlock(&mutex);
 
         /* Far behind (the system was busy): start again from now, rather

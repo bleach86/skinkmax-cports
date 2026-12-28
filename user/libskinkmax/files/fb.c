@@ -183,14 +183,63 @@ void SM_FbFlipSync(void)
 	fb.activate = FB_ACTIVATE_NOW;
 }
 
-/* In 64-bit words. The rows may start anywhere (a game's scroll
- * position): from an unaligned start, each word is put together from the
- * two aligned ones it straddles, as an unaligned load would trap; so the
- * last row's is read a word past its end. */
+/* n 64-bit words to the screen, 8 at a time: the 8 read before the 8 are
+ * written, so the CPU, which runs one instruction after another, doesn't
+ * wait for each word it has just asked for */
+static void copy_row(volatile uint64_t *to, const uint64_t *from, int n)
+{
+	for (; n >= 8; n -= 8, to += 8, from += 8)
+	{
+		uint64_t a = from[0], b = from[1], c = from[2], d = from[3];
+		uint64_t e = from[4], f = from[5], g = from[6], h = from[7];
+
+		to[0] = a;
+		to[1] = b;
+		to[2] = c;
+		to[3] = d;
+		to[4] = e;
+		to[5] = f;
+		to[6] = g;
+		to[7] = h;
+	}
+	while (n-- > 0)
+		*to++ = *from++;
+}
+
+/* The same from shift bits into from[0], each word put together from the
+ * two it straddles; from[n] is read */
+static void copy_row_shifted(volatile uint64_t *to, const uint64_t *from,
+                             int n, unsigned int shift)
+{
+	unsigned int up = 64 - shift;
+	uint64_t last = from[0];
+
+	for (; n >= 4; n -= 4, to += 4, from += 4)
+	{
+		uint64_t a = from[1], b = from[2], c = from[3], d = from[4];
+
+		to[0] = (last >> shift) | (a << up);
+		to[1] = (a >> shift) | (b << up);
+		to[2] = (b >> shift) | (c << up);
+		to[3] = (c >> shift) | (d << up);
+		last = d;
+	}
+	for (; n > 0; n--, to++, from++)
+	{
+		uint64_t a = from[1];
+
+		*to = (last >> shift) | (a << up);
+		last = a;
+	}
+}
+
+/* The rows may start anywhere (a game's scroll position), but an unaligned
+ * load would trap, so from an unaligned start the last row's is read a word
+ * past its end */
 void SM_FbCopy(const uint8_t *pixels, int pitch)
 {
 	uint8_t *page;
-	int x, y;
+	int y;
 
 	if (!fb_mem || fb_bpp != 8)
 		return;
@@ -198,28 +247,16 @@ void SM_FbCopy(const uint8_t *pixels, int pitch)
 	for (y = 0; y < fb_height; y++)
 	{
 		const uint8_t *row = pixels + (size_t)y * pitch;
-		unsigned int shift = ((uintptr_t)row & 7) * 8;
+		unsigned int off = (uintptr_t)row & 7;
 		const uint64_t *from =
-			(const uint64_t *)(const void *)(row - ((uintptr_t)row & 7));
+			(const uint64_t *)(const void *)(row - off);
 		volatile uint64_t *to =
 			(volatile uint64_t *)(void *)(page + (size_t)y * fb_line_length);
 
-		if (shift == 0)
-		{
-			for (x = 0; x < fb_width / 8; x++)
-				to[x] = from[x];
-		}
+		if (off == 0)
+			copy_row(to, from, fb_width / 8);
 		else
-		{
-			uint64_t lo = from[0], hi;
-
-			for (x = 0; x < fb_width / 8; x++)
-			{
-				hi = from[x + 1];
-				to[x] = (lo >> shift) | (hi << (64 - shift));
-				lo = hi;
-			}
-		}
+			copy_row_shifted(to, from, fb_width / 8, off * 8);
 	}
 }
 

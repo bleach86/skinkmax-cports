@@ -4,6 +4,7 @@
 		gusmidi_open;
 		gusmidi_close;
 		gusmidi_load;
+		gusmidi_load_song;
 		gusmidi_release;
 		gusmidi_ultramid;
 		gusmidi_dmxgus;

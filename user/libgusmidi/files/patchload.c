@@ -14,9 +14,10 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * Skink Max: the samples come back as patch_info records for
- * guswave_load_patch, rather than written to /dev/sequencer, and the file
- * is read whole, every field checked against its length (the files are a
- * user's). The reverb option is gone. Drums lose their loops, sustain and envelopes, as TiMidity
+ * guswave_load_patch, rather than written to /dev/sequencer, and their wave
+ * data stays in the file, for recordings.c to read, every field checked
+ * against the file's length (the files are a user's). The reverb option is
+ * gone. Drums lose their loops, sustain and envelopes, as TiMidity
  * loads them (TiMidity++ 2.14.0, instrum.c: a drum set's strip_loop and
  * strip_envelope, on unless its config says otherwise; Masanao Izumo,
  * Tuukka Toivonen, GPL version 2 or later): playmidi sends drums no note
@@ -50,67 +51,78 @@ static int s32(const unsigned char *p)
 		      (unsigned) p[2] << 16 | (unsigned) p[3] << 24);
 }
 
-void patch_free(struct patch_info **samples, int n)
-{
-	int i;
+struct patch_file {
+	int fd, users;
+};
 
-	for (i = 0; i < n; i++)
-		free(samples[i]);
-	free(samples);
+struct patch_file *patch_file_new(int fd)
+{
+	struct patch_file *file = malloc(sizeof(*file));
+
+	if (file)
+	{
+		file->fd = fd;
+		file->users = 1;
+	}
+	return file;
 }
 
-int patch_read(int fd, int instr, struct patch_info ***out)
+struct patch_file *patch_file_get(struct patch_file *file)
+{
+	file->users++;
+	return file;
+}
+
+void patch_file_put(struct patch_file *file)
+{
+	if (--file->users)
+		return;
+	close(file->fd);
+	free(file);
+}
+
+int patch_file_fd(const struct patch_file *file)
+{
+	return file->fd;
+}
+
+int patch_read(int fd, int instr, struct patch_sample **out)
 {
 	struct stat info;
-	unsigned char *buf, *sample;
-	struct patch_info *patch, **list;
-	long size, offset, got, n;
-	int i, j, nr_waveforms, master_volume, len;
+	unsigned char head[0xef], sample[96];
+	struct patch_sample *list;
+	struct patch_info *patch;
+	off_t size, offset;
+	int i, nr_waveforms, master_volume, len;
 
 	if (fstat(fd, &info) == -1 || !S_ISREG(info.st_mode) || info.st_size < 0xef ||
 	    info.st_size >= MAX_PATCH_FILE)
 		return -1;
 	size = info.st_size;
-	if (!(buf = malloc(size)))
+	if (pread(fd, head, sizeof(head), 0) != sizeof(head))
 		return -1;
-	for (got = 0; got < size; got += n)
-		if ((n = read(fd, buf + got, size - got)) <= 0)
-		{
-			free(buf);
-			return -1;
-		}
 
-	if (memcmp(buf, "GF1PATCH110", 12) || memcmp(buf + 12, "ID#000002", 10))
-	{
-		free(buf);
+	if (memcmp(head, "GF1PATCH110", 12) || memcmp(head + 12, "ID#000002", 10))
 		return -1;
-	}
-	nr_waveforms = u16(&buf[85]);
-	master_volume = u16(&buf[87]);
+	nr_waveforms = u16(&head[85]);
+	master_volume = u16(&head[87]);
 
 	if (!(list = calloc(nr_waveforms ? nr_waveforms : 1, sizeof(*list))))
-	{
-		free(buf);
 		return -1;
-	}
 
 	offset = 0xef;
 
 	for (i = 0; i < nr_waveforms; i++)
 	{
-		if (offset + 96 > size)
+		if (offset + 96 > size ||
+		    pread(fd, sample, sizeof(sample), offset) != sizeof(sample))
 			break;
-		sample = &buf[offset];
 		len = s32(&sample[8]);
 		if (len <= 0 || len > size - offset - 96)
 			break;
 
 		offset = offset + 96;
-		patch = malloc(sizeof(*patch) + len);
-
-		if (patch == NULL)
-			break;
-		memset(patch, 0, sizeof(*patch));
+		patch = &list[i].info;
 		patch->key = GUS_PATCH;
 		patch->instr_no = instr;
 		patch->mode = sample[55] | WAVE_TREMOLO | WAVE_VIBRATO |
@@ -126,9 +138,7 @@ int patch_read(int fd, int instr, struct patch_info ***out)
 		patch->panning = (sample[36] - 7) * 16;
 
 		memcpy(patch->env_rate, &sample[37], 6);
-		for (j = 0; j < 6; j++)	/* tone things down slightly */
-		    patch->env_offset[j] =
-			(736 * sample[43 + j] + 384) / 768;
+		memcpy(patch->env_offset, &sample[43], 6);
 
 		patch->tremolo_sweep = sample[49];
 		patch->tremolo_rate = sample[50];
@@ -148,14 +158,12 @@ int patch_read(int fd, int instr, struct patch_info ***out)
 			patch->mode &= ~(WAVE_SUSTAIN_ON | WAVE_LOOPING |
 			    WAVE_BIDIR_LOOP | WAVE_LOOP_BACK | WAVE_ENVELOPES);
 
-		memcpy(patch->data, &buf[offset], len);
-		list[i] = patch;
+		list[i].offset = offset;
 		offset = offset + len;
 	}
-	free(buf);
 	if (i < nr_waveforms || nr_waveforms == 0)
 	{
-		patch_free(list, i);
+		free(list);
 		return -1;
 	}
 	*out = list;

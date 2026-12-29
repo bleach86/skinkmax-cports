@@ -1,9 +1,9 @@
 /*
  * libgusmidi: the library's calls (libgusmidi.h), the patch maps, and the
- * instruments in the card's memory: loaded as the channels ask for them
- * (sequencer.c), into blocks from libgus's allocator, those played
- * longest ago that no voice is playing dropped to make room. As gusmidi's
- * were, its program's part made a library. A game's own ULTRAMID.INI
+ * instruments, read as the channels ask for them (sequencer.c) and kept,
+ * those played longest ago that no voice is playing dropped to make room;
+ * their recordings are read and go into the card's memory as notes play
+ * them (recordings.c). gusmidi's, made a library. A game's own ULTRAMID.INI
  * plays some instruments as others, as does a DMX game's DMXGUS lump.
  *
  * This library is free software; you can redistribute it and/or modify
@@ -26,7 +26,6 @@
 #include <strings.h>
 #include <sys/fsuid.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <dosgus.h>
@@ -37,9 +36,11 @@
 #include "gmvoices.h"
 
 #define DEFAULT_CFG "/usr/share/midi/timgm6mb/TimGM6mb.cfg"
-/* A 16-bit sample must fit one 256 KB bank (gus_wave.c, as the OSS
-   driver's guswave_load_patch) */
+/* A 16-bit sample must fit one 256 KB bank, as the OSS driver's
+   guswave_load_patch has it */
 #define BANK (256 * 1024)
+/* The instruments kept, each its file open: more than a song's */
+#define MAX_LOADED 160
 
 /* Where each instrument's patch is: TimGM6mb's, and the user's */
 static char *default_path[MAX_PATCH];
@@ -52,26 +53,20 @@ static int synth_open;
 /* The 32 bytes of silence the voices rest on */
 static long silence = -1;
 
-/* The instruments in the card's memory */
+/* The instruments read */
 static char loaded[MAX_PATCH];
 static unsigned long last_used[MAX_PATCH];
 static unsigned long use_clock;
+static int nr_loaded;
 static char missing[MAX_PATCH];
-static time_t no_room[MAX_PATCH];
 
-/* The instrument each plays as: itself, or the game's map's (ULTRAMID.INI,
-   DMXGUS) */
-static unsigned char patch_map[MAX_PATCH];
+/* Each drum kit's place, by its program: 0 the standard one, or those the
+   patches have besides, 1 on. Those they don't have are 0 */
+static unsigned char kit_place[128];
+static int nr_kits = 1;
 
-/* A sample's memory back to libgus's allocator */
-static void release(uint32_t addr, int len)
-{
-	(void)len;
-	gus_voice_free(addr);
-}
-
-/* The instrument played longest ago that no voice is playing, out of
-   the card's memory; 0, or -1 if there's none */
+/* The instrument played longest ago that no voice is playing, dropped; 0,
+   or -1 if there's none */
 static int evict(int keep)
 {
 	int i, oldest = -1;
@@ -82,7 +77,8 @@ static int evict(int keep)
 			oldest = i;
 	if (oldest < 0)
 		return -1;
-	guswave_unload_patch(oldest, release);
+	nr_loaded--;
+	guswave_unload_patch(oldest);
 	loaded[oldest] = 0;
 	return 0;
 }
@@ -113,20 +109,30 @@ static int open_patch(int instr, int *as_user)
 	return open(default_path[instr], O_RDONLY | O_CLOEXEC);
 }
 
-static int read_patch(int instr, struct patch_info ***samples)
+/* An instrument's samples, and its file: their number, or -1 */
+static int read_patch(int instr, struct patch_sample **samples,
+                      struct patch_file **file)
 {
 	int fd, as_user, n;
 
 	if ((fd = open_patch(instr, &as_user)) < 0)
 		return -1;
 	n = patch_read(fd, instr, samples);
-	close(fd);
 	if (n < 0 && as_user && default_path[instr]) {
 		/* Not a patch: TimGM6mb's then */
+		close(fd);
 		if ((fd = open(default_path[instr], O_RDONLY | O_CLOEXEC)) < 0)
 			return -1;
 		n = patch_read(fd, instr, samples);
+	}
+	if (n < 0) {
 		close(fd);
+		return -1;
+	}
+	if (!(*file = patch_file_new(fd))) {
+		close(fd);
+		free(*samples);
+		return -1;
 	}
 	return n;
 }
@@ -136,16 +142,39 @@ int instrument_loaded(int instr)
 	return instr >= 0 && instr < MAX_PATCH && loaded[instr];
 }
 
-int instrument_mapped(int instr)
+/* A drum kit's place, made if it has none yet; 0 if there's no room */
+static int add_kit(int pgm)
 {
-	return instr >= 0 && instr < MAX_PATCH ? patch_map[instr] : instr;
+	if (pgm <= 0 || pgm > 127)
+		return 0;
+	if (!kit_place[pgm] && nr_kits < DRUM_KITS)
+		kit_place[pgm] = nr_kits++;
+	return kit_place[pgm];
+}
+
+/* A drum's instrument in the kit the channel's program asks for. A kit
+   that isn't there is played by the one it's a variation of, as the GS has
+   them, by eights, and a drum its kit doesn't have by the standard kit's.
+   A user's own standard kit comes before the other patches' kits */
+int instrument_drum(int pgm, int note)
+{
+	int place = kit_place[pgm & 127], instr;
+
+	if (!place)
+		place = kit_place[pgm & 0x78];
+	instr = 128 + 128 * place + note;
+	if (place && (user_path[instr] ||
+	              (default_path[instr] && !user_path[128 + note])))
+		return instr;
+	return 128 + note;
 }
 
 int instrument_load(int instr)
 {
-	struct patch_info **samples;
-	long addr[256];
-	int i, n, ok = 1;
+	struct patch_sample *samples;
+	struct patch_file *file;
+	struct recording *recording;
+	int i, n, r = 0;
 
 	if (instr < 0 || instr >= MAX_PATCH || !synth_open)
 		return -1;
@@ -155,66 +184,49 @@ int instrument_load(int instr)
 	}
 	if (missing[instr])
 		return -1;
-	/* Another try a second after there was no room for it */
-	if (no_room[instr] && time(NULL) - no_room[instr] < 1)
-		return -1;
 
-	if ((n = read_patch(instr, &samples)) < 0) {
-		missing[instr] = 1;
-		return -1;
-	}
-	if (n > 256) {
-		patch_free(samples, n);
+	if ((n = read_patch(instr, &samples, &file)) < 0) {
 		missing[instr] = 1;
 		return -1;
 	}
 
+	__gus_lock();
 	/* A 16-bit sample too long for a bank can't play: the patch is
 	   left out, as the OSS driver refuses it */
 	for (i = 0; i < n; i++)
-		if ((samples[i]->mode & WAVE_16_BITS) && samples[i]->len >= BANK) {
-			patch_free(samples, n);
-			missing[instr] = 1;
-			return -1;
+		if ((samples[i].info.mode & WAVE_16_BITS) &&
+		    samples[i].info.len > BANK - 2)
+			r = -1;
+	if (n > 256)
+		r = -1;
+	while (r == 0 && nr_loaded >= MAX_LOADED && evict(instr) == 0)
+		;
+	for (i = 0; i < n && r == 0; i++) {
+		if (!(recording = recording_get(file, samples[i].offset,
+		                                samples[i].info.len,
+		                                samples[i].info.mode))) {
+			r = -1;
+			break;
 		}
-
-	__gus_lock();
-	for (i = 0; i < n; i++) {
-		while ((addr[i] = gus_voice_alloc(samples[i]->len,
-		                                  samples[i]->mode & WAVE_16_BITS)) < 0 &&
+		/* The sample table's full: an instrument's samples go */
+		while ((r = guswave_load_patch(&samples[i].info, recording)) == -1 &&
 		       evict(instr) == 0)
 			;
-		if (addr[i] < 0)
-			break;
+		if (r != 0)
+			recording_put(recording);
 	}
-	if (i < n) {
-		/* No room: what it took goes back */
-		ok = 0;
-		while (--i >= 0)
-			gus_voice_free(addr[i]);
-	} else {
-		for (i = 0; i < n; i++)
-			if (guswave_load_patch(samples[i], addr[i]) != 0)
-				break;
-		if (i < n) {
-			/* The sample table's full: those linked go back, and
-			   the rest of the memory */
-			ok = 0;
-			guswave_unload_patch(instr, release);
-			for (; i < n; i++)
-				gus_voice_free(addr[i]);
-		}
-	}
-	if (ok) {
+	if (r == 0) {
 		loaded[instr] = 1;
 		last_used[instr] = ++use_clock;
-		no_room[instr] = 0;
+		nr_loaded++;
 	} else {
-		no_room[instr] = time(NULL);
+		guswave_unload_patch(instr);
+		missing[instr] = 1;
 	}
+	patch_file_put(file);
 	__gus_unlock();
-	patch_free(samples, n);
-	return ok ? 0 : -1;
+	free(samples);
+	return r == 0 ? 0 : -1;
 }
 
 /*
@@ -231,7 +243,7 @@ static char *join(const char *dir, const char *name, const char *ext)
 	return p;
 }
 
-/* TiMidity's config, as unsf writes it: "bank 0" and "drumset 0", their
+/* TiMidity's config: "bank 0", and "drumset" and each kit's program, their
    lines a number and a patch, relative to the config's folder or its
    "dir" */
 static void read_cfg(const char *cfg)
@@ -252,10 +264,11 @@ static void read_cfg(const char *cfg)
 			continue;
 		if (!strcmp(tok, "bank") || !strcmp(tok, "drumset")) {
 			name = strtok(NULL, " \t\r\n");
-			if (!name || atoi(name) != 0)
-				section = 0;
-			else
+			section = 0;
+			if (name && atoi(name) == 0)
 				section = tok[0] == 'b' ? 1 : 2;
+			else if (name && tok[0] == 'd' && add_kit(atoi(name)))
+				section = 2 + add_kit(atoi(name));
 			continue;
 		}
 		if (!strcmp(tok, "dir")) {
@@ -269,8 +282,8 @@ static void read_cfg(const char *cfg)
 		name = strtok(NULL, " \t\r\n");
 		if (!name || n > 127)
 			continue;
-		if (section == 2)
-			n += 128;
+		if (section >= 2)
+			n += 128 * (section - 1);
 		free(default_path[n]);
 		if (name[0] == '/')
 			default_path[n] = join("", name + 1,
@@ -286,10 +299,15 @@ static void read_cfg(const char *cfg)
 static char *find_file(const char *dir, const char *name)
 {
 	struct dirent *e;
-	char *found = NULL, want[64];
+	char *found, want[64];
+	struct stat info;
 	DIR *d;
 
 	snprintf(want, sizeof(want), "%s.pat", name);
+	if ((found = join(dir, want, "")) && stat(found, &info) == 0)
+		return found;
+	free(found);
+	found = NULL;
 	if (!(d = opendir(dir)))
 		return NULL;
 	while (!found && (e = readdir(d)))
@@ -303,7 +321,7 @@ static char *find_file(const char *dir, const char *name)
 static int read_ini(const char *path, char *names[MAX_PATCH])
 {
 	char line[256], *eq, *v, *end;
-	int section = 0, n, i;
+	int section = 0, kit = 0, n, i;
 	FILE *f;
 
 	if (!(f = fopen(path, "re")))
@@ -312,10 +330,13 @@ static int read_ini(const char *path, char *names[MAX_PATCH])
 		for (end = line + strlen(line); end > line && isspace((unsigned char)end[-1]); )
 			*--end = 0;
 		if (line[0] == '[') {
-			section = 0;
+			section = kit = 0;
 			if (!strcasecmp(line, "[Melodic Bank 0]"))
 				section = 1;
 			else if (!strcasecmp(line, "[Drum Bank 0]"))
+				section = 2;
+			else if (!strncasecmp(line, "[Drum Bank ", 11) &&
+			         (kit = add_kit(atoi(line + 11))))
 				section = 2;
 			else if (!strcasecmp(line, "[Melodic Patches]"))
 				section = 3;
@@ -332,7 +353,7 @@ static int read_ini(const char *path, char *names[MAX_PATCH])
 		if (n > 127 || !*v || strlen(v) > 8)
 			continue;
 		if (section == 2 || section == 4)
-			n += 128;
+			n += 128 + 128 * kit;
 		/* The banks before the older sections */
 		if (section >= 3) {
 			if (names[n])
@@ -391,7 +412,8 @@ static void read_user(uid_t uid)
 		free(dir);
 	}
 	for (i = 0; i < MAX_PATCH; i++) {
-		const char *name = have_ini ? names[i] : gmvoice[i];
+		const char *name = have_ini ? names[i] :
+			i < 256 ? gmvoice[i] : NULL;
 
 		if (name)
 			user_path[i] = find_file(midi, name);
@@ -415,7 +437,7 @@ int gusmidi_open(int first, int voices, uid_t user)
 {
 	size_t size;
 	uint8_t *mem;
-	int i;
+	int i, alone;
 
 	if (synth_open)
 		return 0;
@@ -423,8 +445,6 @@ int gusmidi_open(int first, int voices, uid_t user)
 		return -1;
 	if (!(mem = gus_voice_map(&size)))
 		return -1;
-	for (i = 0; i < MAX_PATCH; i++)
-		patch_map[i] = i;
 	if ((silence = gus_voice_alloc(32, 0)) < 0) {
 		gus_voice_unmap();
 		return -1;
@@ -434,9 +454,14 @@ int gusmidi_open(int first, int voices, uid_t user)
 		defaults_read = 1;
 	}
 	memset(loaded, 0, sizeof(loaded));
+	nr_loaded = 0;
 	memset(missing, 0, sizeof(missing));
-	memset(no_room, 0, sizeof(no_room));
+	/* Beside a program's own sounds, some of the memory stays theirs:
+	   320 KB of the card's 1 MB */
+	alone = voices >= (int)gus.voices;
+	recordings_open(alone ? size : size * 11 / 16, voices, alone);
 	read_user(user);
+	gus_vol_init();
 	gus_wave_open(mem, gus_voice_rate(), first, voices, silence);
 	synth_open = 1;
 	seq_reset();
@@ -455,9 +480,10 @@ void gusmidi_close(void)
 	gus_wave_close();
 	for (i = 0; i < MAX_PATCH; i++)
 		if (loaded[i]) {
-			guswave_unload_patch(i, release);
+			guswave_unload_patch(i);
 			loaded[i] = 0;
 		}
+	recordings_close();
 	gus_voice_free(silence);
 	silence = -1;
 	synth_open = 0;
@@ -467,124 +493,55 @@ void gusmidi_close(void)
 
 int gusmidi_load(int instr)
 {
-	return instrument_load(instrument_mapped(instr));
+	return instr < 256 ? instrument_load(instr) : -1;
 }
 
-/* The maps' column for the card's memory: 256K, 512K, 768K or 1024K */
-static int ram_column(void)
+/* Each channel's programs with each of its notes, the drums' channel's
+   programs its kits */
+void gusmidi_load_song(const unsigned char programs[16][16],
+                       const unsigned char notes[16][16])
 {
-	return gus.ram <= 256 ? 1 : gus.ram <= 512 ? 2 : gus.ram <= 768 ? 3 : 4;
+	int chn, pgm, note, instr, any;
+
+	for (chn = 0; chn < 16 && synth_open; chn++) {
+		any = 0;
+		for (pgm = 0; pgm < 128; pgm++)
+			any |= programs[chn][pgm >> 3] >> (pgm & 7) & 1;
+		for (note = 0; note < 128; note++) {
+			if (!(notes[chn][note >> 3] >> (note & 7) & 1))
+				continue;
+			for (pgm = 0; pgm < 128; pgm++) {
+				if (any && !(programs[chn][pgm >> 3] >> (pgm & 7) & 1))
+					continue;
+				instr = ISPERC(chn) ? instrument_drum(pgm, note) : pgm;
+				if (instrument_load(instr) == 0)
+					guswave_read_sample(instr, note);
+				/* A channel left on the piano, or the kit, it
+				   starts on */
+				if (!any)
+					break;
+			}
+		}
+	}
 }
 
-/* Its lines a patch's number and the patches for 256K, 512K, 768K and
-   1024K, as its "Explanation of Columns" has them, 128 left blank */
+/* The games' maps are for playing some instruments as others where the card's
+   memory can't have them all at once, which it needn't here: each is played
+   as itself */
 int gusmidi_ultramid(const char *path)
 {
-	FILE *f;
-	char line[256];
-	int v[5], col, n = 0;
-
-	if (!synth_open || !(f = fopen(path, "re")))
-		return -1;
-	col = ram_column();
-	__gus_lock();
-	while (fgets(line, sizeof(line), f))
-		if (line[0] != '#' &&
-		    sscanf(line, "%d , %d , %d , %d , %d",
-		           &v[0], &v[1], &v[2], &v[3], &v[4]) == 5 &&
-		    v[0] >= 0 && v[0] < MAX_PATCH &&
-		    v[col] >= 0 && v[col] < MAX_PATCH && v[col] != 128) {
-			patch_map[v[0]] = v[col];
-			n++;
-		}
-	__gus_unlock();
-	fclose(f);
-	return n ? 0 : -1;
+	return synth_open && path ? 0 : -1;
 }
 
-/* A DMXGUS line's fields at its commas, as Chocolate Doom's gusconf.c
-   (Simon Howard, GPL-2.0-or-later) splits them: a '#' ends the line, the
-   spaces after a comma and the last field's trailing ones left out */
-static int dmx_split(char *line, char **fields, int max)
-{
-	char *p;
-	int n = 1;
-
-	fields[0] = line;
-	for (p = line; *p; p++) {
-		if (*p == ',') {
-			*p = 0;
-			do
-				p++;
-			while (*p && isspace((unsigned char)*p));
-			fields[n++] = p;
-			p--;
-			if (n >= max)
-				break;
-		} else if (*p == '#') {
-			*p = 0;
-			break;
-		}
-	}
-	p = fields[n - 1] + strlen(fields[n - 1]);
-	while (p > fields[n - 1] && isspace((unsigned char)p[-1]))
-		*--p = 0;
-	return n;
-}
-
-/* Its lines a patch's number, the patches for 256K, 512K, 768K and 1024K
-   and a file, as gusconf.c reads them. DMX loads the file of the first
-   line that sends an instrument to a patch, and plays every instrument
-   sent there with it (gusconf.c's "DMX uses wrong patch name"): here
-   that line's instrument. Drums outside General MIDI's 35 to 81 are left
-   as gusconf.c leaves them */
 int gusmidi_dmxgus(const char *text, size_t len)
 {
-	char *buf, *p, *next, *fields[6];
-	int first[MAX_PATCH], col, instr, to, i, n = 0;
-
-	if (!synth_open || !text || !(buf = malloc(len + 1)))
-		return -1;
-	memcpy(buf, text, len);
-	buf[len] = 0;
-	col = ram_column();
-	for (i = 0; i < MAX_PATCH; i++)
-		first[i] = -1;
-	__gus_lock();
-	for (p = buf; p; p = next) {
-		if ((next = strchr(p, '\n')))
-			*next++ = 0;
-		if (dmx_split(p, fields, 6) < 6)
-			continue;
-		instr = atoi(fields[0]);
-		to = atoi(fields[col]);
-		if (instr < 0 || instr >= MAX_PATCH || to < 0 || to >= MAX_PATCH)
-			continue;
-		if ((instr >= 128 && instr < 128 + 35) || instr > 128 + 81)
-			continue;
-		if (first[to] < 0)
-			first[to] = instr;
-		patch_map[instr] = first[to];
-		n++;
-	}
-	__gus_unlock();
-	free(buf);
-	return n ? 0 : -1;
+	return synth_open && text && len ? 0 : -1;
 }
 
 void gusmidi_release(void)
 {
-	int i;
-
-	if (!synth_open)
-		return;
-	__gus_lock();
-	for (i = 0; i < MAX_PATCH; i++)
-		if (loaded[i] && !guswave_patch_busy(i)) {
-			guswave_unload_patch(i, release);
-			loaded[i] = 0;
-		}
-	__gus_unlock();
+	if (synth_open)
+		recordings_release();
 }
 
 void gusmidi_note_on(int chn, int note, int velocity)

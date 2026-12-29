@@ -12,16 +12,22 @@
  * The synth takes the voices it's given, and the card's memory from
  * libgus's allocator, sharing it with the program's sounds.
  *
- * The patches: TimGM6mb's (/usr/share/midi/timgm6mb, its TiMidity
- * config's bank 0 and drum set 0). A user's own patches, laid out as
- * Gravis's installer leaves C:\ULTRASND, go in ~/ultrasnd: the patches in
+ * The patches: TimGM6mb's (/usr/share/midi/timgm6mb, its TiMidity config's
+ * bank 0 and drum sets). A user's own patches, laid out as Gravis's
+ * installer leaves C:\ULTRASND, go in ~/ultrasnd: the patches in
  * ~/ultrasnd/midi, named by ULTRASND.INI's GM banks ([Melodic Bank 0],
- * [Drum Bank 0], or the older [Melodic Patches] and [Drum Patches]), or
- * without it by the GM names playmidi has. Whatever is there is played in
- * place of TimGM6mb's, an instrument at a time. Instruments load as a
+ * [Drum Bank 0] and other kits', or the older [Melodic Patches] and [Drum
+ * Patches]), or without it by the GM names playmidi has. Whatever is there
+ * is played in place of TimGM6mb's, an instrument at a time, and a standard
+ * drum kit there in place of all of its kits. Instruments are read as a
  * program change asks for them (a drum at its first note), or before, by
- * gusmidi_load; one that doesn't fit makes room by dropping those played
- * longest ago that no voice is playing.
+ * gusmidi_load; their recordings as a note first plays them, or before, by
+ * gusmidi_load_song. A program that has the whole song uses it, so nothing
+ * is read from the disk while the song plays. The recordings go into the
+ * card's memory as notes play them, making room by dropping those played
+ * longest ago that no voice is playing. Beside a program's own voices the
+ * synth sets aside 704 KB of the memory for them as it opens, or what
+ * there is of it, so that neither's sounds take the other's.
  *
  * Each call takes libgus's lock.
  *
@@ -47,27 +53,29 @@ extern "C" {
 
 /* The synth on the card's voices first to first + voices - 1 (of those
    gus_reset gave it), the user's patches those of user (read as them if
-   the program runs as root), or TimGM6mb's alone if user is 0; 0, or -1
-   if the card isn't open or has no room */
+   the program runs as root), or TimGM6mb's alone if user is 0; 0, or
+   -1 if the card isn't open or has no room */
 int gusmidi_open(int first, int voices, uid_t user);
-/* Its voices stopped and its instruments out of the card's memory */
+/* Its voices stopped, its instruments dropped and the card's memory freed */
 void gusmidi_close(void);
 
-/* An instrument into the card's memory before it's played: 0 to 127 the
-   melodic programs, 128 + note channel 10's drums; 0, or -1 if it can't
-   be. gusmidi_release lets go of all of them that no voice is playing */
+/* An instrument read before it's played: 0 to 127 the melodic programs,
+   128 + note channel 10's drums; 0, or -1 if it can't be. gusmidi_release
+   frees the card's memory of all that no voice is playing */
 int gusmidi_load(int instr);
 void gusmidi_release(void);
+/* A song's instruments and their recordings read before it's played: the
+   programs each channel sets and the notes it plays, a bit for each, bit
+   n & 7 of byte n >> 3. A channel that sets none has the piano, 0 */
+void gusmidi_load_song(const unsigned char programs[16][16],
+                       const unsigned char notes[16][16]);
 
-/* A game's own patch map, Gravis's ULTRAMID.INI, for the card's memory
-   (its 256K, 512K, 768K or 1024K column): each instrument played as the
-   one the map names, those it leaves blank (128) as themselves; 0, or -1
-   if it can't be read. Until gusmidi_close */
+/* A game's own patch map, Gravis's ULTRAMID.INI, or a DMX game's, its WAD's
+   DMXGUS lump, the text and its length. They play some instruments as others
+   for a card that can't have them all in its memory at once, which this synth
+   doesn't need, so every instrument is still played as itself; 0, or -1 if
+   the synth isn't open */
 int gusmidi_ultramid(const char *path);
-
-/* A DMX game's own patch map, its WAD's DMXGUS lump, the text and its
-   length: each instrument played as DMX plays it on a card with this
-   memory; 0, or -1 if there's no map in it. Until gusmidi_close */
 int gusmidi_dmxgus(const char *text, size_t len);
 
 /* MIDI channel messages: channel 0 to 15, the rest 7 bits but the pitch

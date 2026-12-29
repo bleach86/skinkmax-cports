@@ -31,9 +31,8 @@
  * the specification has it, and the GM System On message resets as the GS
  * one does. GM's master volume (the MIDI 1.0 specification's universal
  * real time message, as jfaudiolib's ALSA driver sends its games' music
- * volume) sets the mixer's synth level, its full scale the driver's
- * default, for the notes after it, as the mixer did; it's the default
- * again for each program.
+ * volume) is the notes' after it, as the driver's mixer level was, and
+ * full again for each program.
  */
 
 #include <string.h>
@@ -71,7 +70,6 @@ static unsigned char ctrl_def_values[128] =
 static int rpn1[16], rpn2[16];
 static char sustained[SYNTH_MAX_VOICES];
 
-#define ISPERC(chn)	((chn) == 9)
 
 static int find_voice(int chn, int note)
 {
@@ -126,7 +124,7 @@ void seq_reset(void)
 		reset_channel(chn);
 	}
 	memset(sustained, 0, sizeof(sustained));
-	gus_set_synth_level(GUS_SYNTH_LEVEL);
+	gus_set_master_volume(16383);
 	__gus_unlock();
 }
 
@@ -142,10 +140,11 @@ void seq_note_on(int chn, int note, int velocity)
 	if (note > 127)
 		return;
 
-	/* The instrument into the card's memory first, without the lock, as
+	/* The instrument read first, if it wasn't, without the lock, as
 	   the game's map has it; a missing program played by the first one
 	   there, as playmidi's seq_set_patch does */
-	instr = instrument_mapped(ISPERC(chn) ? 128 + note : chn_info[chn].pgm_num);
+	instr = ISPERC(chn) ? instrument_drum(chn_info[chn].pgm_num, note) :
+		chn_info[chn].pgm_num;
 	if (instrument_load(instr) != 0)
 	{
 		if (ISPERC(chn))
@@ -156,6 +155,9 @@ void seq_note_on(int chn, int note, int velocity)
 		if (instr == 128)
 			return;
 	}
+
+	if (guswave_read_sample(instr, note) != 0)
+		return;
 
 	__gus_lock();
 	voice = find_voice(chn, note);
@@ -215,7 +217,7 @@ void seq_program(int chn, int pgm)
 
 	/* Loaded now, before its notes come */
 	if (!ISPERC(chn))
-		instrument_load(instrument_mapped(pgm));
+		instrument_load(pgm);
 }
 
 /* A channel's voices stopped at once */
@@ -362,7 +364,7 @@ void seq_master_volume(int level)
 	if (level > 16383)
 		level = 16383;
 	__gus_lock();
-	gus_set_synth_level((GUS_SYNTH_LEVEL * level + 8191) / 16383);
+	gus_set_master_volume(level);
 	__gus_unlock();
 }
 

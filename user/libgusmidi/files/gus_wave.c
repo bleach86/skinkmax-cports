@@ -18,11 +18,10 @@
  * InterWave), its voices, envelopes, volumes, pitch and voice allocation
  * as they were. The registers are libgus's, and cli() its lock (which
  * the GF1 interrupt, read at /dev/gus by libgus's thread, holds while
- * do_loop_irq and do_volume_irq run). The samples go straight into the
- * card's memory, mapped, rather than by DMA (each line then poked, for
- * the core's cache to see it with the chip running), unsigned ones made
- * signed as the driver's PIO path makes them. The sample table takes
- * back an instrument's samples when libgusmidi.c makes room
+ * do_loop_irq and do_volume_irq run). A sample's wave data is a recording
+ * (recordings.c), which goes into the card's memory as a note starts on
+ * it, not as its instrument is loaded. The sample table takes back an
+ * instrument's samples when libgusmidi.c makes room
  * (guswave_unload_patch), its slots reused. The output rate is the
  * card's (libgus), as freq_div_table has it. Pan on a playing note takes
  * the controller's 7 bits, as guswave_setup_voice does for a new one.
@@ -44,7 +43,6 @@
 #include "synth.h"
 
 #define MAX_SAMPLE	1023
-#define GUS_BANK_SIZE	(256 * 1024)
 
 #define NOT_SAMPLE	0xffff
 
@@ -72,9 +70,9 @@ struct voice_info
 	unsigned char   env_offset[6];
 
 	/*
-	 * Volume computation parameters for gus_adagio_vol()
+	 * Volume computation parameters for gus_volume()
 	 */
-	int		main_vol, expression_vol, patch_vol;
+	int		main_vol, expression_vol;
 
 	/* Variables for "Ultraclick" removal */
 	int             note_pending, volume_pending,
@@ -94,21 +92,22 @@ static void     (*other_wave_irq)(unsigned int, unsigned int, unsigned int);
 static void     (*other_volume_irq)(unsigned int, unsigned int, unsigned int);
 static unsigned gus_rate;
 static uint8_t *gus_memory;
-static int      volume_base, volume_scale, volume_method;
 
 static struct voice_info voices[32];
 
 static struct patch_info samples[MAX_SAMPLE + 1];
-static long     sample_ptrs[MAX_SAMPLE + 1];
+static struct recording *sample_recordings[MAX_SAMPLE + 1];
 static int      sample_map[32];
+/* What each voice is playing, in the card's memory until it stops */
+static struct recording *playing[32];
+/* What it plays once it's quiet (VMODE_START_NOTE), kept there until then */
+static struct recording *waiting[32];
 static unsigned short free_samples[MAX_SAMPLE];
 static int      nr_free_samples;
 
 static int      patch_table[MAX_PATCH];
 static int      patch_map[32];
 
-extern unsigned short gus_adagio_vol(int vel, int mainv, int xpn, int voicev);
-extern unsigned short gus_linear_vol(int vol, int mainvol);
 int note_to_freq(int note_num);
 unsigned long compute_finetune(unsigned long base_freq, int bend, int range,
 		 int vibrato_cents);
@@ -129,7 +128,7 @@ static void reset_sample_memory(void)
 	int i;
 
 	for (i = 0; i <= MAX_SAMPLE; i++)
-		sample_ptrs[i] = -1;
+		sample_recordings[i] = NULL;
 	for (i = 0; i < 32; i++)
 		sample_map[i] = -1;
 	for (i = 0; i < 32; i++)
@@ -272,6 +271,20 @@ static void gus_rampoff(void)
 	gus_write8(0x0d, 0x03);
 }
 
+static void stop_playing(int voice)
+{
+	if (playing[voice])
+		recording_stop(playing[voice]);
+	playing[voice] = NULL;
+}
+
+static void stop_waiting(int voice)
+{
+	if (waiting[voice])
+		recording_stop(waiting[voice]);
+	waiting[voice] = NULL;
+}
+
 static void gus_voice_init(int voice)
 {
 	unsigned long   flags;
@@ -286,6 +299,8 @@ static void gus_voice_init(int voice)
 	gus_write8(0x0d, 0x03);	/* Ramping off */
 	voice_alloc.map[voice] = 0;
 	voice_alloc.alloc_times[voice] = 0;
+	stop_playing(voice);
+	stop_waiting(voice);
 	restore_flags(flags);
 
 }
@@ -306,10 +321,42 @@ static void gus_voice_init2(int voice)
 	voices[voice].volume_irq_parm = 0;
 	voices[voice].env_phase = 0;
 	voices[voice].main_vol = 127;
-	voices[voice].patch_vol = 127;
 	voices[voice].expression_vol = 127;
 	voices[voice].sample_pending = -1;
 	voices[voice].fixed_pitch = 0;
+}
+
+/* The volume its envelope has it at: an offset is a volume's top 8 bits,
+   as the DOS drivers take it, so what it's short of full comes off the
+   note's */
+static unsigned int envelope_volume(int voice)
+{
+	int phase = voices[voice].env_phase, vol = voices[voice].initial_volume;
+
+	if ((voices[voice].mode & WAVE_ENVELOPES) && phase >= 0 && phase < 6)
+		vol -= (255 - voices[voice].env_offset[phase]) * 16;
+	return vol > 0 ? vol : 0;
+}
+
+/* Its volume ramped on to vol, with an interrupt there; the voice selected
+   and the lock held */
+static void ramp_to(int voice, unsigned int prev_vol, unsigned int vol)
+{
+	if (vol > prev_vol)
+	{
+		if (vol >= (4096 - 64))
+			vol = 4096 - 65;
+		gus_ramp_range(0, vol);
+		gus_rampon(0x20);	/* Increasing volume, with IRQ */
+	}
+	else
+	{
+		if (vol <= 64)
+			vol = 65;
+		gus_ramp_range(vol, 4030);
+		gus_rampon(0x60);	/* Decreasing volume, with IRQ */
+	}
+	voices[voice].current_volume = vol;
 }
 
 static void step_envelope(int voice)
@@ -339,7 +386,7 @@ static void step_envelope(int voice)
 	prev_vol = voices[voice].current_volume;
 	phase = ++voices[voice].env_phase;
 	compute_volume(voice, voices[voice].midi_volume);
-	vol = voices[voice].initial_volume * voices[voice].env_offset[phase] / 255;
+	vol = envelope_volume(voice);
 	rate = voices[voice].env_rate[phase];
 
 	save_flags(flags);
@@ -359,21 +406,7 @@ static void step_envelope(int voice)
 		step_envelope(voice);		/* Continue the envelope on the next step */
 		return;
 	}
-	if (vol > prev_vol)
-	{
-		if (vol >= (4096 - 64))
-			vol = 4096 - 65;
-		gus_ramp_range(0, vol);
-		gus_rampon(0x20);	/* Increasing volume, with IRQ */
-	}
-	else
-	{
-		if (vol <= 64)
-			vol = 65;
-		gus_ramp_range(vol, 4030);
-		gus_rampon(0x60);	/* Decreasing volume, with IRQ */
-	}
-	voices[voice].current_volume = vol;
+	ramp_to(voice, prev_vol, vol);
 	restore_flags(flags);
 }
 
@@ -447,9 +480,6 @@ static void gus_wave_reset(void)
 	int i;
 
 	gus_select_max_voices(nr_voices);
-	volume_base = 3071;
-	volume_scale = 4;
-	volume_method = VOL_METHOD_ADAGIO;
 
 	for (i = 0; i < nr_voices; i++)
 	{
@@ -480,7 +510,7 @@ int guswave_set_instr(int voice, int instr_no)
 	{
 		return -1;	/* Patch not defined */
 	}
-	if (sample_ptrs[sample_no] == -1)	/* Sample not loaded */
+	if (!sample_recordings[sample_no])	/* Sample not loaded */
 	{
 		return -1;
 	}
@@ -515,23 +545,9 @@ static void compute_volume(int voice, int volume)
 	if (volume < 128)
 		voices[voice].midi_volume = volume;
 
-	switch (volume_method)
-	{
-		case VOL_METHOD_ADAGIO:
-			voices[voice].initial_volume =
-				gus_adagio_vol(voices[voice].midi_volume, voices[voice].main_vol,
-					voices[voice].expression_vol,
-					voices[voice].patch_vol);
-			break;
-
-		case VOL_METHOD_LINEAR:	/* Totally ignores patch-volume and expression */
-			voices[voice].initial_volume = gus_linear_vol(volume, voices[voice].main_vol);
-			break;
-
-		default:
-			voices[voice].initial_volume = volume_base +
-				(voices[voice].midi_volume * volume_scale);
-	}
+	voices[voice].initial_volume =
+		gus_volume(voices[voice].midi_volume, voices[voice].main_vol,
+			voices[voice].expression_vol);
 
 	if (voices[voice].initial_volume > 4030)
 		voices[voice].initial_volume = 4030;
@@ -543,7 +559,7 @@ static void compute_and_set_volume(int voice, int volume, int ramp_time)
 	unsigned long flags;
 
 	compute_volume(voice, volume);
-	voices[voice].current_volume = voices[voice].initial_volume;
+	voices[voice].current_volume = target = envelope_volume(voice);
 
 	save_flags(flags);
 	cli();
@@ -554,7 +570,6 @@ static void compute_and_set_volume(int voice, int volume, int ramp_time)
 	gus_select_voice(voice);
 
 	curr = gus_read16(0x09) >> 4;
-	target = voices[voice].initial_volume;
 
 	if (ramp_time == INSTANT_RAMP)
 	{
@@ -597,6 +612,7 @@ static void compute_and_set_volume(int voice, int volume, int ramp_time)
 static void dynamic_volume_change(int voice)
 {
 	unsigned char status;
+	int vol, prev_vol;
 	unsigned long flags;
 
 	save_flags(flags);
@@ -632,7 +648,21 @@ static void dynamic_volume_change(int voice)
 	if (voices[voice].env_phase < 0)
 		return;
 
+	/* On its way to the next phase: from here, and to there, louder or
+	   quieter by the change */
+	prev_vol = voices[voice].initial_volume;
 	compute_volume(voice, voices[voice].midi_volume);
+	if (voices[voice].volume_irq_mode != VMODE_ENVELOPE)
+		return;
+	save_flags(flags);
+	cli();
+	gus_select_voice(voice);
+	gus_rampoff();
+	vol = (gus_read16(0x09) >> 4) + (int) voices[voice].initial_volume - prev_vol;
+	vol = vol < 0 ? 0 : vol > 4030 ? 4030 : vol;
+	gus_voice_volume(vol);
+	ramp_to(voice, vol, envelope_volume(voice));
+	restore_flags(flags);
 
 }
 
@@ -668,12 +698,9 @@ void guswave_controller(int voice, int ctrl_num, int value)
 		case CTL_EXPRESSION:
 			value /= 128;
 		case CTRL_EXPRESSION:
-			if (volume_method == VOL_METHOD_ADAGIO)
-			{
-				voices[voice].expression_vol = value;
-				if (voices[voice].volume_irq_mode != VMODE_START_NOTE)
-					dynamic_volume_change(voice);
-			}
+			voices[voice].expression_vol = value;
+			if (voices[voice].volume_irq_mode != VMODE_START_NOTE)
+				dynamic_volume_change(voice);
 			break;
 
 		case CTL_PAN:
@@ -683,7 +710,7 @@ void guswave_controller(int voice, int ctrl_num, int value)
 			break;
 
 		case CTL_MAIN_VOLUME:
-			value = (value * 100) / 16383;
+			value /= 128;
 
 		case CTRL_MAIN_VOLUME:
 			voices[voice].main_vol = value;
@@ -696,40 +723,18 @@ void guswave_controller(int voice, int ctrl_num, int value)
 	}
 }
 
-static int guswave_start_note2(int voice, int note_num, int volume)
+/*
+ * Find a sample within a patch so that the note_freq is between low_note
+ * and high_note.
+ */
+static int find_sample(int patch, unsigned long note_freq)
 {
-	int sample, best_sample, best_delta, delta_freq;
-	int is16bits, samplep, patch, pan;
-	unsigned long   note_freq, base_note, freq, flags;
-	unsigned char   mode = 0;
+	int sample, best_sample, best_delta, delta_freq, samplep;
 
-	if (voice < 0 || voice > 31)
-	{
-		return -1;
-	}
-	if (note_num == 255)
-	{
-		if (voices[voice].mode & WAVE_ENVELOPES)
-		{
-			voices[voice].midi_volume = volume;
-			dynamic_volume_change(voice);
-			return 0;
-		}
-		compute_and_set_volume(voice, volume, 1);
-		return 0;
-	}
-	if ((patch = patch_map[voice]) == -1)
-		return -1;
 	if ((samplep = patch_table[patch]) == NOT_SAMPLE)
 	{
 		return -1;
 	}
-	note_freq = note_to_freq(note_num);
-
-	/*
-	 * Find a sample within a patch so that the note_freq is between low_note
-	 * and high_note.
-	 */
 	sample = -1;
 
 	best_sample = samplep;
@@ -754,13 +759,50 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 	  }
 	if (sample == -1)
 		sample = best_sample;
+	return sample;
+}
 
-	if (sample == -1)
+int guswave_read_sample(int instr, int note)
+{
+	int sample;
+
+	__gus_lock();
+	sample = find_sample(instr, note_to_freq(note));
+	__gus_unlock();
+	return sample < 0 ? -1 : recording_read(&sample_recordings[sample]);
+}
+
+static int guswave_start_note2(int voice, int note_num, int volume)
+{
+	int sample;
+	int is16bits, halved, len, loop_start, loop_end, patch, pan;
+	unsigned long   note_freq, base_note, freq, flags;
+	unsigned char   mode = 0;
+	long            addr;
+
+	if (voice < 0 || voice > 31)
 	{
-		return 0;	/* Should play default patch ??? */
+		return -1;
+	}
+	if (note_num == 255)
+	{
+		if (voices[voice].mode & WAVE_ENVELOPES)
+		{
+			voices[voice].midi_volume = volume;
+			dynamic_volume_change(voice);
+			return 0;
+		}
+		compute_and_set_volume(voice, volume, 1);
+		return 0;
+	}
+	if ((patch = patch_map[voice]) == -1)
+		return -1;
+	note_freq = note_to_freq(note_num);
+	if ((sample = find_sample(patch, note_freq)) == -1)
+	{
+		return -1;
 	}
 	voices[voice].mode = samples[sample].mode;
-	voices[voice].patch_vol = samples[sample].volume;
 
 	if (voices[voice].mode & WAVE_ENVELOPES)
 	{
@@ -797,17 +839,12 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 				voices[voice].bender_range, 0);
 	voices[voice].current_freq = freq;
 
-	is16bits = (samples[sample].mode & WAVE_16_BITS) ? 1 : 0;	/* 8 or 16 bits */
-
 	pan = (samples[sample].panning + voices[voice].panning) / 32;
 	pan += 7;
 	if (pan < 0)
 		pan = 0;
 	if (pan > 15)
 		pan = 15;
-
-	if (samples[sample].mode & WAVE_16_BITS)
-		mode |= 0x04;	/* 16 bits */
 
 	/*************************************************************************
 	 *    CAUTION!        Interrupts disabled. Don't return before enabling
@@ -818,6 +855,29 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 	gus_select_voice(voice);
 	gus_voice_off();
 	gus_rampoff();
+
+	/* The recording into the card's memory, if it isn't there. A stopped
+	   voice still puts out the sample it's on, so this one is silent
+	   before what it played can go */
+	gus_voice_volume(0);
+	stop_playing(voice);
+	addr = recording_play(sample_recordings[sample], &is16bits);
+	if (addr < 0)
+	{
+		gus_voice_init(voice);
+		restore_flags(flags);
+		return -1;
+	}
+	playing[voice] = sample_recordings[sample];
+	stop_waiting(voice);
+
+	/* It can be there as 8-bit though it's 16-bit: half the bytes */
+	halved = (samples[sample].mode & WAVE_16_BITS) && !is16bits;
+	len = samples[sample].len >> halved;
+	loop_start = samples[sample].loop_start >> halved;
+	loop_end = samples[sample].loop_end >> halved;
+	if (is16bits)
+		mode |= 0x04;	/* 16 bits */
 
 	restore_flags(flags);
 
@@ -836,10 +896,10 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 	gus_select_voice(voice);
 
 	if (samples[sample].mode & WAVE_LOOP_BACK)
-		gus_write_addr(0x0a, sample_ptrs[sample] + samples[sample].len -
+		gus_write_addr(0x0a, addr + len -
 			voices[voice].offset_pending, 0, is16bits);	/* start=end */
 	else
-		gus_write_addr(0x0a, sample_ptrs[sample] + voices[voice].offset_pending, 0, is16bits);	/* Sample start=begin */
+		gus_write_addr(0x0a, addr + voices[voice].offset_pending, 0, is16bits);	/* Sample start=begin */
 
 	if (samples[sample].mode & WAVE_LOOPING)
 	{
@@ -850,14 +910,14 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 
 		if (samples[sample].mode & WAVE_LOOP_BACK)
 		{
-			gus_write_addr(0x0a, sample_ptrs[sample] + samples[sample].loop_end -
+			gus_write_addr(0x0a, addr + loop_end -
 					   voices[voice].offset_pending,
 					   (samples[sample].fractions >> 4) & 0x0f, is16bits);
 			mode |= 0x40;
 		}
-		gus_write_addr(0x02, sample_ptrs[sample] + samples[sample].loop_start,
+		gus_write_addr(0x02, addr + loop_start,
 			samples[sample].fractions & 0x0f, is16bits);	/* Loop start location */
-		gus_write_addr(0x04, sample_ptrs[sample] + samples[sample].loop_end,
+		gus_write_addr(0x04, addr + loop_end,
 			(samples[sample].fractions >> 4) & 0x0f, is16bits);	/* Loop end location */
 	}
 	else
@@ -865,8 +925,8 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 		mode |= 0x20;	/* Loop IRQ at the end */
 		voices[voice].loop_irq_mode = LMODE_FINISH;	/* Ramp down at the end */
 		voices[voice].loop_irq_parm = 1;
-		gus_write_addr(0x02, sample_ptrs[sample], 0, is16bits);	/* Loop start location */
-		gus_write_addr(0x04, sample_ptrs[sample] + samples[sample].len - 1,
+		gus_write_addr(0x02, addr, 0, is16bits);	/* Loop start location */
+		gus_write_addr(0x04, addr + len - 1,
 			(samples[sample].fractions >> 4) & 0x0f, is16bits);	/* Loop end location */
 	}
 	gus_voice_freq(freq);
@@ -886,7 +946,7 @@ static int guswave_start_note2(int voice, int note_num, int volume)
 int guswave_start_note(int voice, int note_num, int volume)
 {
 	long int flags;
-	int mode;
+	int mode, sample;
 	int ret_val = 0;
 
 	save_flags(flags);
@@ -932,6 +992,14 @@ int guswave_start_note(int voice, int note_num, int volume)
 			voices[voice].note_pending = note_num;
 			voices[voice].volume_pending = volume;
 			voices[voice].volume_irq_mode = VMODE_START_NOTE;
+			stop_waiting(voice);
+			if (patch_map[voice] != -1 &&
+			    (sample = find_sample(patch_map[voice],
+						  note_to_freq(note_num))) != -1)
+			{
+				waiting[voice] = sample_recordings[sample];
+				recording_wait(waiting[voice]);
+			}
 
 			gus_rampoff();
 			gus_ramp_range(2000, 4065);
@@ -961,11 +1029,47 @@ void guswave_stop_voice(int voice)
 	gus_voice_init(voice);
 }
 
-int guswave_load_patch(const struct patch_info *patch_in, uint32_t addr)
+/* A voice's order to be stopped for another's room: 0 its note is over
+   and dying away, 1 it isn't, 2 its next note is about to start */
+static int stop_order(int voice)
+{
+	if (voices[voice].volume_irq_mode == VMODE_START_NOTE)
+		return 2;
+	if ((voices[voice].mode & WAVE_ENVELOPES) ?
+	    voices[voice].env_phase > 2 :
+	    voices[voice].volume_irq_mode == VMODE_HALT)
+		return 0;
+	return 1;
+}
+
+int guswave_stop_one(void)
+{
+	int v, best = -1, order, best_order = 0, bytes;
+
+	for (v = 0; v < nr_voices; v++)
+	{
+		if (!playing[v])
+			continue;
+		order = stop_order(v);
+		if (best < 0 || order < best_order || (order == best_order &&
+		    voice_alloc.alloc_times[v] < voice_alloc.alloc_times[best]))
+		{
+			best = v;
+			best_order = order;
+		}
+	}
+	if (best < 0)
+		return -1;
+	bytes = recording_bytes(playing[best]);
+	gus_voice_init(best);
+	return bytes;
+}
+
+int guswave_load_patch(const struct patch_info *patch_in,
+		       struct recording *recording)
 {
 	struct patch_info patch;
 	int instr, slot;
-	long i;
 
 	memcpy(&patch, patch_in, sizeof(patch));
 
@@ -975,43 +1079,32 @@ int guswave_load_patch(const struct patch_info *patch_in, uint32_t addr)
 	}
 
 	if (patch.mode & WAVE_ROM)
-		return -1;
+		return -2;
 
 	instr = patch.instr_no;
 
 	if (instr < 0 || instr >= MAX_PATCH)
 	{
-		return -1;
+		return -2;
 	}
 	if (patch.len <= 0)
 	{
-		return -1;
+		return -2;
 	}
 	if (patch.mode & WAVE_LOOPING)
 	{
 		if (patch.loop_start < 0 || patch.loop_start >= patch.len)
 		{
-			return -1;
+			return -2;
 		}
 		if (patch.loop_end < patch.loop_start || patch.loop_end > patch.len)
 		{
-			return -1;
-		}
-	}
-	if (patch.mode & WAVE_16_BITS)
-	{
-		/*
-		 * 16 bit samples must fit one 256k bank.
-		 */
-		if (patch.len >= GUS_BANK_SIZE ||
-		    (addr / GUS_BANK_SIZE) != ((addr + patch.len) / GUS_BANK_SIZE))
-		{
-			return -1;
+			return -2;
 		}
 	}
 
 	slot = free_samples[--nr_free_samples];
-	sample_ptrs[slot] = addr;
+	sample_recordings[slot] = recording;
 
 	/*
 	 * Tremolo is not possible with envelopes
@@ -1033,40 +1126,18 @@ int guswave_load_patch(const struct patch_info *patch_in, uint32_t addr)
 	samples[slot].key = patch_table[instr];
 	patch_table[instr] = slot;
 
-	/*
-	 * The wave data to the DRAM, signed
-	 */
-
-	for (i = 0; i < patch.len; i++)
-	{
-		unsigned char data = patch_in->data[i];
-
-		if (patch.mode & WAVE_UNSIGNED)
-			if (!(patch.mode & WAVE_16_BITS) || (i & 0x01))
-				data ^= 0x80;	/* Convert to signed */
-		gus_memory[addr + i] = data;
-	}
-
-	/* The chip reads its memory through the core's cache of 16-byte
-	   lines, which sees memory written directly only when the chip is
-	   started; a poke empties its line. Each line written is poked with
-	   the byte it holds, once the writes are out */
-	__asm__ __volatile__("fence iorw, iorw" ::: "memory");
-	for (i = addr & ~15L; i < addr + patch.len; i += 16)
-		__gus_poke(i, gus_memory[i]);
-
 	return 0;
 }
 
-void guswave_unload_patch(int instr, void (*release)(uint32_t addr, int len))
+void guswave_unload_patch(int instr)
 {
 	int s, next, v;
 
 	for (s = patch_table[instr]; s != 0 && s != NOT_SAMPLE; s = next)
 	{
 		next = samples[s].key;
-		release(sample_ptrs[s], samples[s].len);
-		sample_ptrs[s] = -1;
+		recording_put(sample_recordings[s]);
+		sample_recordings[s] = NULL;
 		free_samples[nr_free_samples++] = s;
 		for (v = 0; v < 32; v++)
 			if (sample_map[v] == s)
@@ -1104,7 +1175,7 @@ void guswave_setup_voice(int voice, int chn)
 
 	guswave_set_instr(voice, info->pgm_num);
 	voices[voice].expression_vol = info->controllers[CTL_EXPRESSION];	/* Just MSB */
-	voices[voice].main_vol = (info->controllers[CTL_MAIN_VOLUME] * 100) / (unsigned) 128;
+	voices[voice].main_vol = info->controllers[CTL_MAIN_VOLUME];
 	voices[voice].panning = (info->controllers[CTL_PAN] * 2) - 128;
 	voices[voice].bender = 0;
 	voices[voice].bender_range = info->bender_range;

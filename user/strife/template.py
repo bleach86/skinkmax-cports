@@ -1,6 +1,6 @@
 pkgname = "strife"
 pkgver = "3.1.1"
-pkgrel = 11
+pkgrel = 12
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Strife alone, as heretic
@@ -15,7 +15,7 @@ makedepends = [
     "libskinkmax-txt-devel",
 ]
 depends = [
-    "libgusmidi>=1.0-r2",
+    "libgusmidi>=1.0-r3",
     "libskinkmax-txt>=1.1",
     "libskinkmax>=1.2-r1",
 ]

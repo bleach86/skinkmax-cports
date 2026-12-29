@@ -293,19 +293,19 @@ static void *PlayerThread(void *arg)
     return NULL;
 }
 
-// The song's instruments into the card's memory: the programs its
-// channels play, the piano those that never change it, and its drums
+// The song's instruments and the recordings of its notes, read before it
+// plays: the programs each channel sets and the notes it plays, a bit each
 
 static void LoadInstruments(midi_file_t *file)
 {
-    boolean wanted[256];
-    boolean changed[MIDI_CHANNELS_PER_TRACK];
+    unsigned char programs[16][16];
+    unsigned char notes[16][16];
     midi_track_iter_t *iter;
     midi_event_t *event;
-    unsigned int i, chn;
+    unsigned int i, chn, number;
 
-    memset(wanted, 0, sizeof(wanted));
-    memset(changed, 0, sizeof(changed));
+    memset(programs, 0, sizeof(programs));
+    memset(notes, 0, sizeof(notes));
 
     for (i = 0; i < MIDI_NumTracks(file); ++i)
     {
@@ -313,38 +313,24 @@ static void LoadInstruments(midi_file_t *file)
 
         while (MIDI_GetNextEvent(iter, &event))
         {
-            chn = event->data.channel.channel;
+            chn = event->data.channel.channel & 15;
+            number = event->data.channel.param1 & 0x7f;
 
-            if (event->event_type == MIDI_EVENT_PROGRAM_CHANGE
-             && chn != DRUM_CHANNEL)
+            if (event->event_type == MIDI_EVENT_PROGRAM_CHANGE)
             {
-                wanted[event->data.channel.param1 & 0x7f] = true;
-                changed[chn] = true;
+                programs[chn][number >> 3] |= 1 << (number & 7);
             }
             else if (event->event_type == MIDI_EVENT_NOTE_ON
                   && event->data.channel.param2 > 0)
             {
-                if (chn == DRUM_CHANNEL)
-                {
-                    wanted[128 + (event->data.channel.param1 & 0x7f)] = true;
-                }
-                else if (!changed[chn])
-                {
-                    wanted[0] = true;
-                }
+                notes[chn][number >> 3] |= 1 << (number & 7);
             }
         }
 
         MIDI_FreeIterator(iter);
     }
 
-    for (i = 0; i < arrlen(wanted); ++i)
-    {
-        if (wanted[i])
-        {
-            gusmidi_load(i);
-        }
-    }
+    gusmidi_load_song(programs, notes);
 }
 
 // The patch map the game's setup gave DMX for the card, from the IWAD:

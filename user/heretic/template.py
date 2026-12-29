@@ -1,6 +1,6 @@
 pkgname = "heretic"
 pkgver = "3.1.1"
-pkgrel = 12
+pkgrel = 13
 archs = ["riscv64"]
 build_style = "makefile"
 # files/skinkmax/Makefile: Chocolate Heretic alone, on Skink Max's
@@ -20,7 +20,7 @@ makedepends = [
 # the shareware episode, so it plays as installed
 depends = [
     "heretic-shareware",
-    "libgusmidi>=1.0-r2",
+    "libgusmidi>=1.0-r3",
     "libskinkmax-txt>=1.1",
     "libskinkmax>=1.2-r1",
 ]

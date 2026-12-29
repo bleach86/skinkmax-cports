@@ -1,0 +1,15 @@
+A 16-bit sample's address, in samples within its 256 KB bank: the address
+here has four bits of fraction, which upstream's mask leaves out, so that
+one past the card's first 16 KB was played from somewhere else.
+
+--- a/drivers/dos/dosgus.h
++++ b/drivers/dos/dosgus.h
+@@ -391,7 +391,7 @@ extern void __gus_delay();
+ 
+ static unsigned long __gus_convert_addr16(unsigned long address)
+ {
+-	return ((address & 0x0003ffff) >> 1) | (address & ~0x0003ffff);
++	return ((address & 0x003fffff) >> 1) | (address & ~0x003fffffUL);
+ }
+ 
+ /* The XXX_slow routines cannot be used outside IRQ handler! */

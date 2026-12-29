@@ -41,12 +41,22 @@ void gus_voice_close(void);
 uint8_t *gus_voice_map(size_t *size);
 void gus_voice_unmap(void);
 
+/* From now on gus_memory_alloc writes its samples straight into the
+   card's memory, for a program that opened the card with gus_open: many
+   times faster than through the DRAM port, a byte at a time. 0, or -1 if
+   the memory can't be mapped. Until gus_voice_unmap */
+int gus_voice_transfer(void);
+
 /* A block of the card's memory from the library's allocator, the one
    gus_memory_alloc takes its samples' from: a 16-bit sample's (bits16)
    within one 256 KB bank and 32-byte aligned, an 8-bit one's 16-byte
    aligned. Its address, or -1 if there's no room */
 long gus_voice_alloc(unsigned size, int bits16);
 void gus_voice_free(long addr);
+/* A signed sample into a block of it, the card's memory mapped
+   (gus_voice_open or gus_voice_map), its voices running or not; 0, or -1
+   outside the memory */
+int gus_voice_write(long addr, const void *data, size_t size);
 
 /* The rate the card mixes its voices at: 44100 Hz for 14 */
 unsigned gus_voice_rate(void);

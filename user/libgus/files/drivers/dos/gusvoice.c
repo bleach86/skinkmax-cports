@@ -17,6 +17,7 @@
 
 #include "gusvoice.h"
 
+#include <string.h>
 #include <sys/mman.h>
 #include <time.h>
 
@@ -24,12 +25,18 @@
 
 /* /dev/gus: the ports' page, then the memory */
 #define GUS_PORTS_SIZE 4096
+/* The core's cache of the card's memory: 512 lines of 16 bytes, one place
+   for each address */
+#define CACHE_SIZE 8192
 
 static uint8_t *memory;
 static size_t memory_size;
 static int voices;
 /* The memory mapped by gus_voice_map, the card not ours */
 static int mapped_only;
+/* The library's own transfer, through the DRAM port */
+static void (*port_transfer)(unsigned long, unsigned char *, unsigned long,
+                             int);
 
 /* dosgus.c's memory manager (patches/03) */
 unsigned int __gus_mem_alloc(unsigned int size, int bits16);
@@ -102,10 +109,73 @@ uint8_t *gus_voice_map(size_t *size)
 	return memory;
 }
 
+/* As the library's own through the DRAM port, but into the mapped memory:
+   eight bytes at a time, from an address of the allocator's, which is
+   aligned. The chip reads the memory through the core's cache of 16-byte
+   lines, which only a poke empties: each line is poked with a byte it
+   holds, once the writes are out. A poke empties the line at its place
+   whatever that holds, so a cache's worth of pokes empties it all, and a
+   longer sample needs no more */
+static void transfer(unsigned long address, unsigned char *source,
+                     unsigned long size, int flags)
+{
+	volatile uint8_t *to = memory + address;
+	uint64_t flip = 0;
+	unsigned long i = 0, end;
+
+	if (flags & GUS_WAVE_INVERT)
+		flip = flags & GUS_WAVE_16BIT ? 0x8000800080008000ULL
+		                              : 0x8080808080808080ULL;
+	if ((address & 7) == 0)
+		for (; i + 8 <= size; i += 8) {
+			uint64_t eight;
+
+			memcpy(&eight, source + i, 8);
+			*(volatile uint64_t *)(volatile void *)(to + i) = eight ^ flip;
+		}
+	for (; i < size; i++)
+		to[i] = source[i] ^ (uint8_t)(flip >> (i & 7) * 8);
+	__asm__ volatile("fence iorw, iorw" ::: "memory");
+	i = address & ~15UL;
+	end = address + size;
+	if (end > i + CACHE_SIZE)
+		end = i + CACHE_SIZE;
+	for (; i < end; i += 16)
+		__gus_poke(i, memory[i]);
+}
+
+int gus_voice_transfer(void)
+{
+	if (!gus_voice_map(NULL))
+		return -1;
+	__gus_lock();
+	if (gus.transfer != transfer) {
+		port_transfer = gus.transfer;
+		gus.transfer = transfer;
+	}
+	__gus_unlock();
+	return 0;
+}
+
+int gus_voice_write(long addr, const void *data, size_t size)
+{
+	if (!memory || addr < 0 || size > memory_size ||
+	    (size_t)addr > memory_size - size)
+		return -1;
+	__gus_lock();
+	transfer(addr, (unsigned char *)data, size, 0);
+	__gus_unlock();
+	return 0;
+}
+
 void gus_voice_unmap(void)
 {
 	if (!memory || !mapped_only)
 		return;
+	__gus_lock();
+	if (gus.transfer == transfer)
+		gus.transfer = port_transfer;
+	__gus_unlock();
 	munmap(memory, memory_size);
 	memory = NULL;
 	mapped_only = 0;

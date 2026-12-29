@@ -1,6 +1,6 @@
 pkgname = "libgus"
 pkgver = "3.3.18"
-pkgrel = 0
+pkgrel = 1
 build_style = "makefile"
 make_use_env = True
 pkgdesc = "Library for Skink Max's Gravis Ultrasound"
@@ -16,7 +16,8 @@ sha256 = "5d875a9e15a5579bf35fbbda163f7dc5ac445d50afd67e6bb726e2c72d15439a"
 # that drive the card themselves; ours (files/drivers/dos/), on the
 # library's open, reset and registers: gusvoice.h, the voices and memory
 # driven directly, and gusspeaker.h, the PC speaker on a voice; dosgus.c's
-# memory manager open to gusvoice.c, which shares it out (03)
+# memory manager open to gusvoice.c, which shares it out (03); 16-bit
+# samples played from where they are (04)
 # no tests
 options = ["!check"]
 

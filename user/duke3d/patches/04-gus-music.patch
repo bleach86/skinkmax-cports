@@ -1,3 +1,16 @@
+diff --git a/src/actors.c b/src/actors.c
+index cd86a52..596a19f 100644
+--- a/src/actors.c
++++ b/src/actors.c
+@@ -1213,7 +1213,7 @@ void movefx(void)
+                         x = dist(&sprite[ps[screenpeek].i],s);
+                         if( x < ht && T1 == 0 && FX_VoiceAvailable(soundpr[s->lotag]-1) )
+                         {
+-                            if(numenvsnds == NumVoices)
++                            if(numenvsnds == EffectVoices)
+                             {
+                                 j = headspritestat[11];
+                                 while(j >= 0)
 diff --git a/src/game.c b/src/game.c
 index 87e0e1f..f1ba56b 100644
 --- a/src/game.c
@@ -50,14 +63,22 @@ index 87e0e1f..f1ba56b 100644
  
  if (VOLUMEONE) {
 diff --git a/src/sounds.c b/src/sounds.c
-index cd5d215..5225432 100644
+index cd5d215..558d2ca 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
-@@ -46,6 +46,21 @@ static int MusicLen = 0;
+@@ -46,6 +46,29 @@ static int MusicLen = 0;
  static int MusicVoice = -1;
  static int MusicPaused = 0;
  
++// Skink Max: the voices the effects opened with, for the sounds that wait
++// for a free one. Beside the music on the GUS they're 8 at most, whatever
++// the config file has: with the music's 16 the card plays at 25.7 kHz,
++// where 32 voices are 19.3 kHz
++int EffectVoices;
++
 +#ifdef SKINKMAX
++#include <unistd.h>
++
 +extern int CommandOPL3;
 +
 +// Skink Max: the game's own patch map for the GUS, ULTRAMID.INI, where
@@ -75,7 +96,31 @@ index cd5d215..5225432 100644
  
  /*
  ===================
-@@ -136,6 +151,23 @@ void MusicStartup( void )
+@@ -61,6 +84,8 @@ void SoundStartup( void )
+     int fxdevicetype;
+     void * initdata = 0;
+ 
++   EffectVoices = NumVoices;
++
+    // if they chose None lets return
+     if (FXDevice < 0) {
+         return;
+@@ -74,7 +99,13 @@ void SoundStartup( void )
+     initdata = (void *) win_gethwnd();
+     #endif
+ 
+-   status = FX_Init( fxdevicetype, NumVoices, &NumChannels, &NumBits, &MixRate, initdata );
++#ifdef SKINKMAX
++   if (fxdevicetype == ASS_AutoDetect && !CommandOPL3 &&
++       (MusicDevice == 0 || MusicDevice == ASS_GUS + 1) &&
++       access("/dev/gus", F_OK) == 0)
++      EffectVoices = min(NumVoices, 8);
++#endif
++   status = FX_Init( fxdevicetype, EffectVoices, &NumChannels, &NumBits, &MixRate, initdata );
+    if ( status == FX_Ok ) {
+       FX_SetVolume( FXVolume );
+       FX_SetReverseStereo(ReverseStereo);
+@@ -136,6 +167,23 @@ void MusicStartup( void )
        musicdevicetype = MusicDevice - 1;
     }
     
@@ -99,3 +144,115 @@ index cd5d215..5225432 100644
     status = MUSIC_Init( musicdevicetype, MusicParams );
  
     if ( status == MUSIC_Ok )
+diff --git a/src/sounds.h b/src/sounds.h
+index 967df6a..d8d0a6e 100644
+--- a/src/sounds.h
++++ b/src/sounds.h
+@@ -1,53 +1,54 @@
+-//-------------------------------------------------------------------------
+-/*
+-Copyright (C) 1996, 2003 - 3D Realms Entertainment
+-
+-This file is part of Duke Nukem 3D version 1.5 - Atomic Edition
+-
+-Duke Nukem 3D is free software; you can redistribute it and/or
+-modify it under the terms of the GNU General Public License
+-as published by the Free Software Foundation; either version 2
+-of the License, or (at your option) any later version.
+-
+-This program is distributed in the hope that it will be useful,
+-but WITHOUT ANY WARRANTY; without even the implied warranty of
+-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+-
+-See the GNU General Public License for more details.
+-
+-You should have received a copy of the GNU General Public License
+-along with this program; if not, write to the Free Software
+-Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+-
+-Original Source: 1996 - Todd Replogle
+-Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
+-Modifications for JonoF's port by Jonathon Fowler (jf@jonof.id.au)
+-*/
+-//-------------------------------------------------------------------------
+-
+-//****************************************************************************
+-//
+-// sounds.h
+-//
+-//****************************************************************************
+-
+-#ifndef _sounds_public_
+-#define _sounds_public_
+-
+-extern int32 FXDevice;
+-extern int32 MusicDevice;
+-extern int32 FXVolume;
+-extern int32 MusicVolume;
+-extern int32 NumVoices;
+-extern int32 NumChannels;
+-extern int32 NumBits;
+-extern int32 MixRate;
+-extern int32 ReverseStereo;
+-
+-void SoundStartup( void );
+-void SoundShutdown( void );
+-void MusicStartup( void );
+-void MusicShutdown( void );
+-void MusicPause( int onf );
+-
+-#endif
++//-------------------------------------------------------------------------
++/*
++Copyright (C) 1996, 2003 - 3D Realms Entertainment
++
++This file is part of Duke Nukem 3D version 1.5 - Atomic Edition
++
++Duke Nukem 3D is free software; you can redistribute it and/or
++modify it under the terms of the GNU General Public License
++as published by the Free Software Foundation; either version 2
++of the License, or (at your option) any later version.
++
++This program is distributed in the hope that it will be useful,
++but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++
++See the GNU General Public License for more details.
++
++You should have received a copy of the GNU General Public License
++along with this program; if not, write to the Free Software
++Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
++
++Original Source: 1996 - Todd Replogle
++Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
++Modifications for JonoF's port by Jonathon Fowler (jf@jonof.id.au)
++*/
++//-------------------------------------------------------------------------
++
++//****************************************************************************
++//
++// sounds.h
++//
++//****************************************************************************
++
++#ifndef _sounds_public_
++#define _sounds_public_
++
++extern int32 FXDevice;
++extern int32 MusicDevice;
++extern int32 FXVolume;
++extern int32 MusicVolume;
++extern int32 NumVoices;
++extern int EffectVoices;
++extern int32 NumChannels;
++extern int32 NumBits;
++extern int32 MixRate;
++extern int32 ReverseStereo;
++
++void SoundStartup( void );
++void SoundShutdown( void );
++void MusicStartup( void );
++void MusicShutdown( void );
++void MusicPause( int onf );
++
++#endif

@@ -1,0 +1,110 @@
+diff --git a/src/midi.c b/src/midi.c
+index 77bdc0d..5db3265 100644
+--- a/src/midi.c
++++ b/src/midi.c
+@@ -1448,7 +1448,7 @@ int MIDI_PlaySong
+ 
+    _MIDI_InitEMIDI();
+ 
+-   if ( _MIDI_Funcs->LoadPatch )
++   if ( _MIDI_Funcs->LoadPatch || _MIDI_Funcs->LoadSong )
+       {
+       MIDI_LoadTimbres();
+       }
+@@ -2129,7 +2129,9 @@ static void _MIDI_InitEMIDI
+ /*---------------------------------------------------------------------
+    Function: MIDI_LoadTimbres
+ 
+-   Preloads the timbres on cards that use patch-caching.
++   Preloads the timbres on cards that use patch-caching: each
++   instrument, or the whole song's, the programs and notes of its
++   channels a bit each.
+ ---------------------------------------------------------------------*/
+ 
+ void MIDI_LoadTimbres
+@@ -2145,12 +2147,19 @@ void MIDI_LoadTimbres
+    int    Finished;
+    track *Track;
+    int    tracknum;
++   unsigned char programs[ 16 ][ 16 ];
++   unsigned char notes[ 16 ][ 16 ];
++   int    number;
++
++   memset( programs, 0, sizeof( programs ) );
++   memset( notes, 0, sizeof( notes ) );
+ 
+    Track = _MIDI_TrackPtr;
+    tracknum = 0;
+    while( ( tracknum < _MIDI_NumTracks ) && ( Track != NULL ) )
+       {
+-      Finished = FALSE;
++      // One for other cards isn't played
++      Finished = !Track->EMIDI_IncludeTrack;
+       while ( !Finished )
+          {
+          GET_NEXT_EVENT( Track, event );
+@@ -2209,13 +2218,24 @@ void MIDI_LoadTimbres
+ 
+             if ( *Track->pos == EMIDI_PROGRAM_CHANGE )
+                {
+-               _MIDI_Funcs->LoadPatch( *( Track->pos + 1 ) );
++               number = *( Track->pos + 1 ) & 0x7f;
++               programs[ channel ][ number >> 3 ] |= 1 << ( number & 7 );
++               if ( _MIDI_Funcs->LoadPatch )
++                  {
++                  _MIDI_Funcs->LoadPatch( number );
++                  }
+                }
+             }
+ 
++         if ( command == MIDI_NOTE_ON )
++            {
++            number = *Track->pos & 0x7f;
++            notes[ channel ][ number >> 3 ] |= 1 << ( number & 7 );
++            }
++
+          if ( channel == MIDI_RHYTHM_CHANNEL )
+             {
+-            if ( command == MIDI_NOTE_ON )
++            if ( ( command == MIDI_NOTE_ON ) && _MIDI_Funcs->LoadPatch )
+                {
+                _MIDI_Funcs->LoadPatch( 128 + *Track->pos );
+                }
+@@ -2224,7 +2244,12 @@ void MIDI_LoadTimbres
+             {
+             if ( command == MIDI_PROGRAM_CHANGE )
+                {
+-               _MIDI_Funcs->LoadPatch( *Track->pos );
++               number = *Track->pos & 0x7f;
++               programs[ channel ][ number >> 3 ] |= 1 << ( number & 7 );
++               if ( _MIDI_Funcs->LoadPatch )
++                  {
++                  _MIDI_Funcs->LoadPatch( number );
++                  }
+                }
+             }
+          Track->pos += length;
+@@ -2234,6 +2259,11 @@ void MIDI_LoadTimbres
+       tracknum++;
+       }
+ 
++   if ( _MIDI_Funcs->LoadSong )
++      {
++      _MIDI_Funcs->LoadSong( programs, notes );
++      }
++
+    _MIDI_ResetTracks();
+    }
+ 
+diff --git a/src/midifuncs.h b/src/midifuncs.h
+index 7b85a49..97157e2 100644
+--- a/src/midifuncs.h
++++ b/src/midifuncs.h
+@@ -31,6 +31,7 @@ typedef struct
+    void ( *PitchBend )( int channel, int lsb, int msb );
+    void ( *ReleasePatches )( void );
+    void ( *LoadPatch )( int number );
++   void ( *LoadSong )( const unsigned char programs[ 16 ][ 16 ], const unsigned char notes[ 16 ][ 16 ] );
+    void ( *SetVolume )( int volume );
+    int  ( *GetVolume )( void );
+    void ( *SysEx )( const unsigned char * data, int length );

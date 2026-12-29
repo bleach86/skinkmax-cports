@@ -17,13 +17,12 @@
  * The music on Skink Max's GUS (/dev/gus), played by libgusmidi's synth:
  * its patches in the card's memory, the card's voices playing them, as
  * the Apogee Sound System played a song on an UltraSound. With the sound
- * effects on the card (fx_gus.c), the music takes the voices past
- * theirs, as many as there are to 24, all 32 then being the card's, and
- * shares its memory; with the effects elsewhere it has the card, 24
- * voices of it. The song's EMIDI tracks are the UltraSound's, its
- * instruments loaded before it plays and let go of after, as the game's
- * own patch map has them (its ULTRAMID.INI, the driver's parameters), and
- * its events timed as the OPL3's are (miditimer.c).
+ * effects on the card (fx_gus.c), the music takes the 16 voices past
+ * theirs and shares its memory; with the effects elsewhere it has the
+ * card, 24 voices of it. The song's EMIDI tracks are the UltraSound's,
+ * its instruments and the recordings of its notes read before it plays,
+ * so nothing's read from the disk during it, and its events timed as the
+ * OPL3's are (miditimer.c).
  */
 
 #include <string.h>
@@ -40,6 +39,8 @@
 /* The card's voices the music has at most: its fewest, 14, play at
    44.1 kHz, 24 at 25.7 kHz, 32 at 19.3 kHz */
 #define MAX_VOICES 24
+/* And beside the effects: 8 of theirs and these keep the card at 25.7 kHz */
+#define SHARED_VOICES 16
 
 enum {
     GUSErr_Error = -1,
@@ -101,10 +102,11 @@ static void PitchBend(int channel, int lsb, int msb)
     gusmidi_pitch_bend(channel, (lsb & 0x7f) | ((msb & 0x7f) << 7));
 }
 
-/* The song's instruments: 0 to 127 its programs, 128 + note its drums */
-static void LoadPatch(int number)
+/* The song's instruments, and the recordings of its notes */
+static void LoadSong(const unsigned char programs[16][16],
+                     const unsigned char notes[16][16])
 {
-    gusmidi_load(number);
+    gusmidi_load_song(programs, notes);
 }
 
 static void ReleasePatches(void)
@@ -138,7 +140,7 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
     GUSDrv_MIDI_Shutdown();
     memset(funcs, 0, sizeof(midifuncs));
 
-    voices = GUSFX_ShareCard(MAX_VOICES, &first, Closing);
+    voices = GUSFX_ShareCard(SHARED_VOICES, &first, Closing);
     if (voices > 0) {
         opened = 1;
     } else {
@@ -169,8 +171,7 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
         else
             ASS_Message("GUSDrv: can't read the patch map %s\n", params);
     }
-    /* The piano the synth opened with, from its own map: the songs load
-       what they play, and the effects need the memory */
+    /* The piano the synth opened with: the songs load what they play */
     gusmidi_release();
 
     MIDITimer_Init();
@@ -184,7 +185,7 @@ int GUSDrv_MIDI_Init(midifuncs *funcs, const char *params)
     funcs->ChannelAftertouch = NULL;
     funcs->PitchBend         = PitchBend;
     funcs->ReleasePatches    = ReleasePatches;
-    funcs->LoadPatch         = LoadPatch;
+    funcs->LoadSong          = LoadSong;
     funcs->SetVolume         = SetVolume;
     funcs->GetVolume         = NULL;
     funcs->SysEx             = SysEx;

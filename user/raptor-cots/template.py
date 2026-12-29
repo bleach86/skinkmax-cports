@@ -1,6 +1,6 @@
 pkgname = "raptor-cots"
 pkgver = "0.8.2"
-pkgrel = 10
+pkgrel = 11
 archs = ["riscv64"]
 build_style = "makefile"
 make_build_args = ["-f", "skinkmax/Makefile"]
@@ -14,7 +14,7 @@ makedepends = [
 ]
 # the shareware episode, so it plays as installed
 depends = [
-    "libgusmidi>=1.0-r2",
+    "libgusmidi>=1.0-r3",
     "libskinkmax-txt>=1.1",
     "libskinkmax>=1.2",
     "raptor-shareware",

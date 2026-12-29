@@ -6,9 +6,9 @@
 // then mixed at 20.6 kHz, and shares its memory; without them it has the
 // card, 16 voices of it.
 //
-// A song's instruments, those its MUS header lists, go into the card's
-// memory as it starts, as DMX loaded them, the effects that aren't
-// playing making room. The events are musapi.cpp's player's, MUS's, made
+// A song's instruments and the recordings of its notes are read before
+// it starts, the effects that aren't playing making room for them on the
+// card. The events are musapi.cpp's player's, MUS's, made
 // MIDI as upstream's MIDI devices make them (mpuwinmm.cpp), at
 // libskinkmax's timer's ticks, under SND_Lock.
 
@@ -26,9 +26,8 @@
 // The card's voices the music has
 #define GUS_MUSIC_VOICES 16
 
-// The MUS header's instruments: their count's offset, and the list's
-#define MUS_INSTR_COUNT 12
-#define MUS_INSTR_LIST 16
+// Where the MUS header has the offset of the song's events
+#define MUS_SCORE_START 6
 
 static int gus_open;    // 1: beside the effects, 2: the card its own
 
@@ -136,8 +135,8 @@ GUS_DeInit(
 }
 
 /***************************************************************************
-GUS_LoadSong() - The song's instruments into the card's memory: MUS's
-programs 0 to 127, and its drums, 135 to 181 those of notes 35 to 81
+GUS_LoadSong() - The song's instruments and the recordings of its notes
+read before it plays, from its events, MUS_Service's
  ***************************************************************************/
 static void
 GUS_LoadSong(
@@ -145,7 +144,8 @@ GUS_LoadSong(
 )
 {
     const uint8_t *mus = (const uint8_t*)song;
-    unsigned int count, start, i, instr;
+    unsigned char programs[16][16] = {}, notes[16][16] = {};
+    unsigned int cmd, chan;
 
     if (!gus_open)
         return;
@@ -155,19 +155,42 @@ GUS_LoadSong(
     if (gus_open == 1)
         DSP_FreeSounds();
 
-    count = mus[MUS_INSTR_COUNT] | (mus[MUS_INSTR_COUNT + 1] << 8);
-    start = mus[6] | (mus[7] << 8);
+    mus += mus[MUS_SCORE_START] | (mus[MUS_SCORE_START + 1] << 8);
 
-    for (i = 0; i < count && MUS_INSTR_LIST + 2 * i + 2 <= start; i++)
+    do
     {
-        instr = mus[MUS_INSTR_LIST + 2 * i]
-              | (mus[MUS_INSTR_LIST + 2 * i + 1] << 8);
+        cmd = *mus++;
+        chan = GUS_MapChannel(cmd & 15) & 15;
 
-        if (instr < 128)
-            gusmidi_load(instr);
-        else if (instr >= 135 && instr <= 181)
-            gusmidi_load(128 + instr - 100);
-    }
+        switch ((cmd >> 4) & 7)
+        {
+            case 1:
+                notes[chan][(*mus & 127) >> 3] |= 1 << (*mus & 7);
+                if (*mus++ & 128)
+                    mus++;
+                break;
+
+            case 4:
+                if (mus[0] == 0)
+                    programs[chan][(mus[1] & 127) >> 3] |= 1 << (mus[1] & 7);
+                mus += 2;
+                break;
+
+            case 0:
+            case 2:
+            case 3:
+                mus++;
+                break;
+        }
+
+        if (cmd & 128)
+        {
+            while (*mus++ & 128)
+                ;
+        }
+    } while (((cmd >> 4) & 7) != 6);
+
+    gusmidi_load_song(programs, notes);
 }
 
 static void

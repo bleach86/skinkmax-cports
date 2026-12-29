@@ -38,14 +38,22 @@ index 580f777..084c4ae 100644
              {
              netparam = ++i;
 diff --git a/src/sounds.c b/src/sounds.c
-index 2b086c2..4ffc0fc 100644
+index 2b086c2..5b19139 100644
 --- a/src/sounds.c
 +++ b/src/sounds.c
-@@ -1205,12 +1205,28 @@ void FlipStereo(void)
+@@ -1205,6 +1205,29 @@ void FlipStereo(void)
      FX_SetReverseStereo(gs.FlipStereo);
      }
  
++// Skink Max: the voices the effects opened with, for the sounds that wait
++// for a free one. Beside the music on the GUS they're 8 at most, whatever
++// the config file has: with the music's 16 the card plays at 25.7 kHz,
++// where 32 voices are 19.3 kHz
++static int EffectVoices;
++
 +#ifdef SKINKMAX
++#include <unistd.h>
++
 +extern int CommandOPL3;
 +
 +// Skink Max: the game's own patch map for the GUS, ULTRAMID.INI, where
@@ -63,31 +71,32 @@ index 2b086c2..4ffc0fc 100644
  void
  SoundStartup(void)
      {
-     int32 status;
+@@ -1212,6 +1235,8 @@ SoundStartup(void)
      void * initdata = 0;
      int fxdevicetype;
-+    int numvoices = NumVoices;
  
++    EffectVoices = NumVoices;
++
      // if they chose None lets return
      if (FXDevice < 0) {
-@@ -1228,7 +1244,15 @@ SoundStartup(void)
+         gs.FxOn = FALSE;
+@@ -1228,7 +1253,14 @@ SoundStartup(void)
  
      //gs.FxOn = TRUE;
  
 -        status = FX_Init(fxdevicetype, NumVoices, &NumChannels, &NumBits, &MixRate, initdata);
 +#ifdef SKINKMAX
-+    // Skink Max: the effects on the GUS (found by FX_Init) and the music
-+    // beside them (MusicStartup), half the card's 32 voices each
 +    if (fxdevicetype == ASS_AutoDetect && !CommandOPL3 &&
-+        (MusicDevice == 0 || MusicDevice == ASS_GUS + 1))
-+        numvoices = min(numvoices, 16);
++        (MusicDevice == 0 || MusicDevice == ASS_GUS + 1) &&
++        access("/dev/gus", F_OK) == 0)
++        EffectVoices = min(NumVoices, 8);
 +#endif
 +
-+        status = FX_Init(fxdevicetype, numvoices, &NumChannels, &NumBits, &MixRate, initdata);
++        status = FX_Init(fxdevicetype, EffectVoices, &NumChannels, &NumBits, &MixRate, initdata);
          if (status == FX_Ok)
              {
              FxInitialized = TRUE;
-@@ -1336,6 +1360,23 @@ void MusicStartup( void )
+@@ -1336,6 +1368,23 @@ void MusicStartup( void )
          CDInitialized = TRUE;
          }
  
@@ -111,7 +120,7 @@ index 2b086c2..4ffc0fc 100644
      status = MUSIC_Init( devicetype, MusicParams );
  
      if ( status == MUSIC_Ok )
-@@ -1350,9 +1391,15 @@ void MusicStartup( void )
+@@ -1350,9 +1399,15 @@ void MusicStartup( void )
          gs.MusicOn = FALSE;
          }
  
@@ -127,3 +136,30 @@ index 2b086c2..4ffc0fc 100644
      }
  
  void COVER_SetReverb(int amt)
+@@ -1696,7 +1751,7 @@ DoTimedSound(VOC3D_INFOp p)
+ 
+             // Sound was bumped from active sounds list, try to play again.
+             // Don't bother if voices are already maxed out.
+-            if (FX_SoundsPlaying() < NumVoices)
++            if (FX_SoundsPlaying() < EffectVoices)
+                 {
+                 if (p->flags & v3df_follow)
+                     {
+@@ -1946,7 +2001,7 @@ DoUpdateSounds3D(void)
+                 //if (FX_SoundsPlaying() < NumVoices && dist <= 255)
+                 if (dist <= 255)
+                     {
+-                        for(i=0; i<min((int)SIZ(TmpVocArray), NumVoices); i++)
++                        for(i=0; i<min((int)SIZ(TmpVocArray), EffectVoices); i++)
+                         {
+                             if(p->priority >= TmpVocArray[i].priority)
+                             {
+@@ -1974,7 +2029,7 @@ DoUpdateSounds3D(void)
+     // Only update these sounds 5x per second!  Woo hoo!, aren't we optimized now?
+     //if(MoveSkip8==0)
+     //    {
+-        for(i=0; i<min((int)SIZ(TmpVocArray), NumVoices); i++)
++        for(i=0; i<min((int)SIZ(TmpVocArray), EffectVoices); i++)
+             {
+             int handle; (void)handle;
+ 

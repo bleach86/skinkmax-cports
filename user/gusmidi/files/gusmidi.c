@@ -44,6 +44,8 @@
 #define VOICES 24
 /* The card let go this long after the last program goes */
 #define IDLE_SECONDS 3
+/* Events the port holds, the most the sequencer allows */
+#define POOL_EVENTS 2000
 
 static snd_seq_t *seq;
 static int my_client, my_port;
@@ -244,6 +246,10 @@ int main(void)
 		return 1;
 	}
 	snd_seq_set_client_name(seq, NAME);
+	/* A song sets up all its channels at once, several hundred events, and
+	   they wait here while the first instruments load: the sequencer's
+	   own 200 lost some, their channels left on the piano */
+	snd_seq_set_client_pool_input(seq, POOL_EVENTS);
 	my_client = snd_seq_client_id(seq);
 	my_port = snd_seq_create_simple_port(seq, NAME,
 	    SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE,

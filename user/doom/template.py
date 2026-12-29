@@ -1,6 +1,6 @@
 pkgname = "doom"
 pkgver = "3.1.1"
-pkgrel = 2
+pkgrel = 3
 archs = ["riscv64"]
 build_style = "makefile"
 # heretic's patches and files (links): Chocolate Doom alone, as heretic
@@ -17,7 +17,7 @@ makedepends = [
 # the shareware episode, so it plays as installed
 depends = [
     "doom-wad-shareware",
-    "libgusmidi>=1.0-r2",
+    "libgusmidi>=1.0-r3",
     "libskinkmax-txt>=1.1",
     "libskinkmax>=1.2-r1",
 ]
